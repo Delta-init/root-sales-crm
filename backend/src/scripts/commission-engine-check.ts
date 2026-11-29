@@ -21,6 +21,7 @@
  *   Case 11 compare INR  the compare with the lines' rupee amounts (2026-11-20): a sale differing only in INR differs, one
  *                        the same in both is the same; My Pay's INR parts beside the AED ones, compared where the CRM
  *                        gives them
+ *   Case 8b Remote's     the same for Remote CRM (2026-11-28): a team's own course amounts and Sales Staff slab; no TL slab
  *   Case 8  team plans   a team on a plan of its own in the Sales CRM (2026-11-03): its course amounts on its sales
  *                        (others on the portal's), its Sales Staff / TL slabs from this month (past months as they
  *                        were, someone in two teams and the SM on the portal's), back on the portal's, refusals
@@ -214,6 +215,8 @@ async function main() {
   check("no month → 400", (await call("GET", "/service/commission/pay", as("delta"))).status === 400);
   check("a bad month → 400 (the CRM route and the compare)", (await call("GET", "/service/commission/pay?month=2026-13", as("delta"))).status === 400
     && (await call("GET", "/commission-plans/delta/compare?month=oct", root)).status === 400);
+  // Kept, to be put back for Remote's team plans (Case 8b).
+  const remotePlanDoc = await mongoose.connection.db!.collection("commissionplans").findOne({ portal: "remote" });
   await mongoose.connection.db!.collection("commissionplans").deleteOne({ portal: "remote" });
   r = await call("POST", "/service/commission/resolve", as("remote"), { closer: String(R.users.ria) });
   check("a CRM whose plan isn't in Root → 409", r.status === 409, show(r.body));
@@ -328,6 +331,36 @@ async function main() {
   const titansAfter = views?.find((p: Json) => p.code === "delta")?.root?.teams?.find((t: Json) => t.name === "Titans");
   check("…the page: Titans with no course rows, its own TL slab still in force", titansAfter?.courses?.length === 0 && titansAfter.slabs.tl.length === 2
     && titansAfter.slabs.sales.length === 0 && titansAfter.slabs.from === month, show(titansAfter));
+
+  step("Case 8b — a Remote CRM team on a plan of its own (2026-11-28)");
+  await mongoose.connection.db!.collection("commissionplans").insertOne(remotePlanDoc!);
+  const rTeam = `/commission-plans/remote/teams/${R.teams.titans}`;
+  const rBase = await resolve("remote", { closer: String(R.users.mo), team: String(R.teams.titans), course: String(R.courses.mbt) });
+  const rGladBase = await resolve("remote", { closer: String(R.users.ria), team: String(R.teams.glad), course: String(R.courses.mbt) });
+  put = await call("PUT", `${rTeam}/courses/${R.courses.mbt}`, root, { sales: 310, tl: 110, sm: 140 });
+  r = await resolve("remote", { closer: String(R.users.mo), team: String(R.teams.titans), course: String(R.courses.mbt) });
+  check("Remote: Titans' own MBT amounts on a Titans sale — 310 / Tom 110 / SM 140, the MT5 credit Remote's",
+    put.status === 200 && /^sales:Mo:310 tl:Tom:110 sm:\S+:140$/.test(lines(r)) && r.plan.creditUsd === rBase.plan.creditUsd, show([put.body?.message, r, rBase]));
+  r = await resolve("remote", { closer: String(R.users.ria), team: String(R.teams.glad), course: String(R.courses.mbt) });
+  check("…a Remote Gladiators sale stays on Remote's own amounts", lines(r) === lines(rGladBase), show([r, rGladBase]));
+  r = await resolve("delta", { closer: String(D.users.mo), team: String(D.teams.titans), course: String(D.courses.mbt) });
+  check("…the Sales CRM's Titans are untouched: still on the Sales CRM's 230 / 85 / 100", lines(r) === "sales:Mo:230 tl:Tom:85 sm:Abrar:100", show(r));
+  views = (await call("GET", "/commission-plans", root)).body?.data;
+  const rTitans = views?.find((p: Json) => p.code === "remote")?.root?.teams?.find((t: Json) => t.name === "Titans");
+  check("the page lists Remote's teams, Titans with its MBT row", rTitans?.courses?.[0]?.sales === 310 && views.find((p: Json) => p.code === "remote").root.teams.length === 5, show(rTitans));
+  const rSalesBefore = row((await call("GET", `/service/commission/pay?month=${month}`, as("remote"))).body?.data, "Mo");
+  put = await call("PUT", `${rTeam}/slabs/sales`, root, { rows: [{ name: "Base", target: 0, salary: 3300, percent: 100 }] });
+  now = (await call("GET", `/service/commission/pay?month=${month}`, as("remote"))).body?.data;
+  check(`Remote Titans' own Sales Staff slab from ${month}: Mo on 3,300 + 100%, on Titans' slab`,
+    put.status === 200 && row(now, "Mo")?.salary === 3300 && row(now, "Mo")?.percent === 100 && row(now, "Mo")?.slabTeam === "Titans", show([put.body?.message, row(now, "Mo"), rSalesBefore]));
+  check("…Remote's Gladiators on Remote's own Sales Staff slab", row(now, "Ria")?.slabTeam === null, show(row(now, "Ria")));
+  check("a Remote team's own Team Leader slab: refused — Remote has none", (await call("PUT", `${rTeam}/slabs/tl`, root, { rows: [{ name: "Base", target: 0, salary: 1, percent: 1 }] })).status === 400);
+  r = await call("DELETE", `${rTeam}/slabs/sales`, root);
+  now = (await call("GET", `/service/commission/pay?month=${month}`, as("remote"))).body?.data;
+  check("Remote Titans back on Remote's slab: Mo as before", r.status === 200 && row(now, "Mo")?.salary === rSalesBefore?.salary && row(now, "Mo")?.slabTeam === null, show([row(now, "Mo"), rSalesBefore]));
+  r = await call("DELETE", `${rTeam}/courses/${R.courses.mbt}`, root);
+  const rBack = await resolve("remote", { closer: String(R.users.mo), team: String(R.teams.titans), course: String(R.courses.mbt) });
+  check("…and MBT back on Remote's amounts", r.status === 200 && lines(rBack) === lines(rBase), show([rBack, rBase]));
 
   step("Case 9 — a course's rupee amounts: the part of a sale paid in rupees earns them (2026-11-13)");
   const inrLines = (x: Json) => (x?.lines ?? []).map((l: Json) => `${l.role}:${l.amount}:${l.amountInr}`).join(" ");

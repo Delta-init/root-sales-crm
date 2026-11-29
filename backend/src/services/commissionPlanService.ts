@@ -133,8 +133,12 @@ export const BUILT_IN: Record<PlanPortal, { tlSlab: boolean; tlPaidOnOwnClose: b
 };
 /** The month the built-in slabs are dated from in Root: before any saved version. */
 export const BUILT_IN_FROM = "2000-01";
-/** The portals whose teams can be put on a plan of their own (the user, 2026-11-03: the Sales CRM's). */
-export const TEAM_PLAN_PORTALS: PlanPortal[] = ["delta"];
+/**
+ * The portals whose teams can be put on a plan of their own: the Sales CRM's (the user, 2026-11-03), and Remote's
+ * (2026-11-28: "team plan also needed for Remote, same as Dubai"). Remote has no Team Leader slab — its leaders are on
+ * the Sales Staff slab — so a Remote team's own plan is its course amounts and its Sales Staff slab.
+ */
+export const TEAM_PLAN_PORTALS: PlanPortal[] = ["delta", "remote"];
 /** A team's own slabs: Sales Staff, and Team Leader where the portal has a TL slab — never the Sales Manager's. */
 export const teamSlabRolesOf = (portal: PlanPortal): PlanSlabRole[] => slabRolesOf(portal).filter((r) => r !== "sm");
 const SLAB_KEYS: PlanSlabRole[] = ["sales", "tl", "sm"];
