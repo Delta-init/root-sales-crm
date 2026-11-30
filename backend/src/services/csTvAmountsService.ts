@@ -52,12 +52,18 @@ async function ask<T>(path: string, init: { method: "GET" | "POST"; body?: unkno
   }
 }
 
-/** A month's amounts (YYYY-MM, Dubai's; this month when it isn't one), with the Bangalore CSs and the courses to pick from. */
-export async function csTvAmounts(month: unknown) {
+/** Whose employees: Bangalore's, or Dubai's (the user, 2026-11-30: "we can select Dubai employee also"). */
+export type TvLocation = "dubai" | "bangalore";
+export const tvLocation = (v: unknown): TvLocation => (v === "dubai" ? "dubai" : "bangalore");
+
+/** A month's amounts (YYYY-MM, Dubai's; this month when it isn't one), with one location's CSs and the courses to pick from. */
+export async function csTvAmounts(month: unknown, location: TvLocation = "bangalore") {
   const m = typeof month === "string" && MONTH.test(month) ? month : "";
-  const d = await ask<PortalList>(`/cs-tv-amounts${m ? `?month=${m}` : ""}`, { method: "GET", verb: "list the TV amounts" });
+  const d = await ask<PortalList & { location?: string }>(`/cs-tv-amounts?location=${location}${m ? `&month=${m}` : ""}`, { method: "GET", verb: "list the TV amounts" });
   return {
     month: d.month,
+    // CS Portal from before 2026-11-30 answers Bangalore's whatever is asked: then Dubai's can't be picked yet.
+    location: d.location === "dubai" ? "dubai" : "bangalore",
     amounts: (d.extras ?? []).map(view),
     employees: (d.cs ?? []).map((c) => ({ id: c.id, name: c.name, team: c.team, addedByName: c.tv_only === true })),
     courses: d.products ?? [],
@@ -98,7 +104,7 @@ function fields(body: Record<string, unknown>, all: boolean) {
 export async function addCsTvAmount(body: Record<string, unknown>, by: string) {
   const employeeId = String(body.employeeId ?? "");
   if (!ID.test(employeeId)) throw httpError("Pick the employee", 400);
-  return ask<{ id: string }>("/cs-tv-amounts", { method: "POST", body: { cs_id: employeeId, ...fields(body, true), by }, verb: "add the amount" });
+  return ask<{ id: string }>("/cs-tv-amounts", { method: "POST", body: { cs_id: employeeId, ...fields(body, true), location: tvLocation(body.location), by }, verb: "add the amount" });
 }
 
 /** { aed?, course?, showOn?, at? } — whose it is stays: remove it and add another. */
@@ -106,7 +112,7 @@ export async function updateCsTvAmount(id: string, body: Record<string, unknown>
   if (!ID.test(id)) throw httpError("No such amount", 404);
   const set = fields(body, false);
   if (!Object.keys(set).length) throw httpError("Nothing to change", 400);
-  return ask<{ id: string }>("/cs-tv-amounts/update", { method: "POST", body: { id, ...set, by }, verb: "change the amount" });
+  return ask<{ id: string }>("/cs-tv-amounts/update", { method: "POST", body: { id, ...set, location: tvLocation(body.location), by }, verb: "change the amount" });
 }
 
 /** { name, teamId?, email? } — somebody with no CS account in CS Portal, to be picked like the team's CSs. */
@@ -118,16 +124,16 @@ export async function addCsTvPerson(body: Record<string, unknown>, by: string) {
   if (teamId && !ID.test(teamId)) throw httpError("Pick the team", 400);
   const email = String(body.email ?? "").trim().toLowerCase();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError("That email isn't right", 400);
-  return ask<{ id: string }>("/cs-tv-people", { method: "POST", body: { name, ...(teamId ? { team_id: teamId } : {}), ...(email ? { email } : {}), by }, verb: "add them" });
+  return ask<{ id: string }>("/cs-tv-people", { method: "POST", body: { name, ...(teamId ? { team_id: teamId } : {}), ...(email ? { email } : {}), location: tvLocation(body.location), by }, verb: "add them" });
 }
 
 /** Takes them off the list, with every amount added for them. */
-export async function removeCsTvPerson(id: string) {
+export async function removeCsTvPerson(id: string, location: TvLocation = "bangalore") {
   if (!ID.test(id)) throw httpError("No such person", 404);
-  return ask<{ removed: boolean }>("/cs-tv-people/remove", { method: "POST", body: { id }, verb: "remove them" });
+  return ask<{ removed: boolean }>("/cs-tv-people/remove", { method: "POST", body: { id, location }, verb: "remove them" });
 }
 
-export async function removeCsTvAmount(id: string) {
+export async function removeCsTvAmount(id: string, location: TvLocation = "bangalore") {
   if (!ID.test(id)) throw httpError("No such amount", 404);
-  return ask<{ removed: boolean }>("/cs-tv-amounts/remove", { method: "POST", body: { id }, verb: "remove the amount" });
+  return ask<{ removed: boolean }>("/cs-tv-amounts/remove", { method: "POST", body: { id, location }, verb: "remove the amount" });
 }

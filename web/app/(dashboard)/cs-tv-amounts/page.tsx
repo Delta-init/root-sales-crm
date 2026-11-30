@@ -27,10 +27,18 @@ import { api, apiErrorMessage } from "@/lib/axios";
  */
 
 type ShowOn = "dubai" | "bangalore" | "both";
+/** Whose employees the page is for (the user, 2026-11-30: "we can select Dubai employee also"). */
+type Place = "bangalore" | "dubai";
+const PLACES: Array<{ value: Place; label: string }> = [
+  { value: "bangalore", label: "Bangalore employees" },
+  { value: "dubai", label: "Dubai employees" },
+];
 interface Amount { id: string; employeeId: string; employee: string; aed: number; course: string; at: string; showOn: ShowOn; addedBy: string; addedAt: string }
 interface Employee { id: string; name: string; team: string; addedByName?: boolean }
 interface Person { id: string; name: string; team: string; addedBy: string; addedAt: string }
 interface Overview {
+  /** Whose employees CS Portal answered with: an older server answers Bangalore's whatever is asked. */
+  location?: Place;
   month: string; amounts: Amount[]; employees: Employee[]; courses: string[]; totalAed: number;
   /** The people added by name, the teams one can be shown under, and whether CS Portal's server takes them yet. */
   people?: Person[]; teams?: Array<{ id: string; name: string }>; canAddPeople?: boolean;
@@ -59,18 +67,29 @@ const SELECT = "h-10 w-full rounded-md border border-input bg-background px-3 te
 export default function CsTvAmountsPage() {
   const qc = useQueryClient();
   const [month, setMonth] = useState(thisMonth());
+  const [place, setPlace] = useState<Place>("bangalore");
+  const placeName = place === "dubai" ? "Dubai" : "Bangalore";
   const q = useQuery({
-    queryKey: ["cs-tv-amounts", month],
-    queryFn: async () => (await api.get("/cs-tv-amounts", { params: { month } })).data.data as Overview,
+    queryKey: ["cs-tv-amounts", place, month],
+    queryFn: async () => (await api.get("/cs-tv-amounts", { params: { month, location: place } })).data.data as Overview,
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["cs-tv-amounts"] });
   const o = q.data;
+  // Asked for Dubai's, answered with Bangalore's: CS Portal's server is from before Dubai's could be picked.
+  const placeNotYet = !!o && place === "dubai" && o.location !== "dubai";
+  const choosePlace = (p: Place) => {
+    setPlace(p);
+    // Another location's people: nobody picked, and its own TV first.
+    setForm((f) => ({ ...f, employeeId: "", showOn: "dubai" }));
+    setPerson({ name: "", teamId: "", email: "" });
+    setEditing(null);
+  };
 
   // ── Add ──
   const [form, setForm] = useState({ employeeId: "", aed: "", course: "", showOn: "dubai" as ShowOn, date: "", time: "" });
   const add = useMutation({
     mutationFn: async () => (await api.post("/cs-tv-amounts", {
-      employeeId: form.employeeId, aed: Number(form.aed), course: form.course.trim(), showOn: form.showOn,
+      employeeId: form.employeeId, aed: Number(form.aed), course: form.course.trim(), showOn: form.showOn, location: place,
       ...(form.date ? { at: toIso(form.date, form.time) } : {}),
     })).data,
     onSuccess: () => {
@@ -91,7 +110,7 @@ export default function CsTvAmountsPage() {
     mutationFn: async () => {
       if (!editing) return null;
       return (await api.patch(`/cs-tv-amounts/${editing.id}`, {
-        aed: Number(editing.aedText), course: editing.course.trim(), showOn: editing.showOn, at: toIso(editing.date, editing.time),
+        aed: Number(editing.aedText), course: editing.course.trim(), showOn: editing.showOn, at: toIso(editing.date, editing.time), location: place,
       })).data;
     },
     onSuccess: () => { toast.success("Saved"); setEditing(null); refresh(); },
@@ -103,7 +122,7 @@ export default function CsTvAmountsPage() {
   const teams = o?.teams ?? [];
   const addPerson = useMutation({
     mutationFn: async () => (await api.post("/cs-tv-amounts/people", {
-      name: person.name.trim(), ...(person.teamId ? { teamId: person.teamId } : {}), ...(person.email.trim() ? { email: person.email.trim() } : {}),
+      name: person.name.trim(), location: place, ...(person.teamId ? { teamId: person.teamId } : {}), ...(person.email.trim() ? { email: person.email.trim() } : {}),
     })).data.data as { id: string },
     onSuccess: (r) => {
       toast.success(`${person.name.trim()} added, and picked in the form above. Type their amount there`);
@@ -117,7 +136,7 @@ export default function CsTvAmountsPage() {
   const personProblem = person.name.trim().length < 2 ? "Give the name" : teams.length > 1 && !person.teamId ? "Pick the team" : "";
   const [removingPerson, setRemovingPerson] = useState<string | null>(null);
   const removePerson = useMutation({
-    mutationFn: async (id: string) => (await api.delete(`/cs-tv-amounts/people/${id}`)).data,
+    mutationFn: async (id: string) => (await api.delete(`/cs-tv-amounts/people/${id}`, { params: { location: place } })).data,
     onSuccess: (_r, id) => {
       toast.success("Removed, with their amounts");
       setRemovingPerson(null);
@@ -129,7 +148,7 @@ export default function CsTvAmountsPage() {
 
   const [removing, setRemoving] = useState<string | null>(null);
   const remove = useMutation({
-    mutationFn: async (id: string) => (await api.delete(`/cs-tv-amounts/${id}`)).data,
+    mutationFn: async (id: string) => (await api.delete(`/cs-tv-amounts/${id}`, { params: { location: place } })).data,
     onSuccess: () => { toast.success("Removed from the TV"); setRemoving(null); refresh(); },
     onError: (e) => { toast.error(apiErrorMessage(e, "Not removed")); setRemoving(null); refresh(); },
   });
@@ -138,7 +157,7 @@ export default function CsTvAmountsPage() {
     <div className="space-y-8">
       <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }}>
         <h2 className="flex flex-wrap items-center gap-2 text-2xl font-bold text-foreground">
-          <MonitorUp className="h-6 w-6 text-primary" /> CS TV amounts <Badge variant="secondary">Bangalore employees</Badge>
+          <MonitorUp className="h-6 w-6 text-primary" /> CS TV amounts <Badge variant="secondary">{placeName} employees</Badge>
         </h2>
         <p className="mt-1 max-w-3xl text-muted-foreground">
           An amount added here shows on the CS TV like a course payment the employee collected: in the ranking, the totals and the
@@ -147,7 +166,20 @@ export default function CsTvAmountsPage() {
         </p>
       </motion.div>
 
-      {notYet(q.error) && (
+      {/* Whose employees: Bangalore's or Dubai's — the form, the people added by name and the month's list follow it */}
+      <div className="inline-flex rounded-lg border border-border bg-card p-0.5" role="tablist" aria-label="Whose employees">
+        {PLACES.map((p) => (
+          <button key={p.value} type="button" role="tab" aria-selected={place === p.value} onClick={() => choosePlace(p.value)}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${place === p.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+            {p.label}
+          </button>
+        ))}
+      </div>
+      {placeNotYet && (
+        <Card><CardContent className="pt-6 text-sm text-muted-foreground">CS Portal&apos;s server is still on the previous version, so Dubai&apos;s employees can&apos;t be picked yet. It works once that server is updated.</CardContent></Card>
+      )}
+
+      {!placeNotYet && notYet(q.error) && (
         <Card><CardContent className="pt-6 text-sm text-muted-foreground">The portal&apos;s server is still on the previous version, so this page has nothing to show yet. It works once the server is updated.</CardContent></Card>
       )}
       {q.error && !forbidden(q.error) && !notYet(q.error) && (
@@ -158,14 +190,14 @@ export default function CsTvAmountsPage() {
       )}
 
       {/* Add an amount */}
-      <Card>
+      {!placeNotYet && <Card>
         <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Plus className="h-4 w-4" /> Add an amount</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           {q.isLoading ? <Skeleton className="h-24 w-full" /> : (
             <>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="space-y-1.5 text-sm">
-                  <span className="block text-muted-foreground">Bangalore employee</span>
+                  <span className="block text-muted-foreground">{placeName} employee</span>
                   <select id="tv-amount-employee" value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} className={SELECT} disabled={!o}>
                     <option value="">Choose…</option>
                     {(o?.employees ?? []).map((c) => <option key={c.id} value={c.id}>{c.name} · {c.team}{c.addedByName ? " · added by name" : ""}</option>)}
@@ -199,20 +231,21 @@ export default function CsTvAmountsPage() {
                   {add.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />} Add to the TV
                 </Button>
                 <p className="max-w-md text-xs text-muted-foreground">
-                  On the Dubai TV the employee stands among Dubai&apos;s CSs with only the amounts added here, in AED. The Bangalore TV shows
-                  the same amount in rupees, on top of their own payments.
+                  {place === "dubai"
+                    ? "On the Dubai TV the amount counts on top of the CS's own payments, in AED. On the Bangalore TV they stand among Bangalore's CSs with only the amounts added here, in rupees."
+                    : "On the Dubai TV the employee stands among Dubai's CSs with only the amounts added here, in AED. The Bangalore TV shows the same amount in rupees, on top of their own payments."}
                 </p>
               </div>
               {o && o.employees.length === 0 && (
-                <p className="text-sm text-muted-foreground">CS Portal has no active CS in a Bangalore team, so there is nobody to pick. Add somebody by name below.</p>
+                <p className="text-sm text-muted-foreground">CS Portal has no active CS in a {placeName} team, so there is nobody to pick. Add somebody by name below.</p>
               )}
             </>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* Somebody who isn't in the list */}
-      {o && (
+      {o && !placeNotYet && (
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><UserPlus className="h-4 w-4" /> Somebody who isn&apos;t in the list</CardTitle></CardHeader>
           <CardContent className="space-y-4">
@@ -221,7 +254,7 @@ export default function CsTvAmountsPage() {
             ) : (
               <>
                 <p className="max-w-3xl text-sm text-muted-foreground">
-                  The list above has the CSs of CS Portal&apos;s Bangalore team. For anybody else, add their name here once. No account is made
+                  The list above has the CSs of CS Portal&apos;s {placeName} teams. For anybody else, add their name here once. No account is made
                   for them: they only become somebody to pick above, and show on the TV under the team while they have an amount.
                 </p>
                 <div className="flex flex-wrap items-end gap-4">
@@ -247,7 +280,7 @@ export default function CsTvAmountsPage() {
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {teams.length === 1 ? `Shown under ${teams[0]!.name}. ` : teams.length === 0 ? "CS Portal has no Bangalore team, so they show with no team. " : ""}
+                  {teams.length === 1 ? `Shown under ${teams[0]!.name}. ` : teams.length === 0 ? `CS Portal has no ${placeName} team, so they show with no team. ` : ""}
                   Without an email the HRMS is asked for a photo by the name, which must match exactly; with none found the TV shows initials.
                 </p>
                 {(o.people ?? []).length > 0 && (
@@ -278,7 +311,7 @@ export default function CsTvAmountsPage() {
       )}
 
       {/* The month's amounts */}
-      <Card>
+      {!placeNotYet && <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0">
           <CardTitle className="text-base">Added for {monthLabel(o?.month ?? month)}</CardTitle>
           <div className="flex items-center gap-3">
@@ -328,7 +361,7 @@ export default function CsTvAmountsPage() {
               </div>
             )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* Change one */}
       <Dialog open={!!editing} onOpenChange={(open) => { if (!open) setEditing(null); }}>

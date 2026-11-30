@@ -71,7 +71,7 @@ const stand = createServer((req, res) => {
     }
     if (req.method === "GET") {
       return send(200, { success: true, data: {
-        location: "bangalore", month: url.searchParams.get("month") ?? "2026-11",
+        location: url.searchParams.get("location") === "dubai" ? "dubai" : "bangalore", month: url.searchParams.get("month") ?? "2026-11",
         extras: [{ id: AMOUNT, cs_id: BELA, cs_name: "Bela", aed: 9000, product: "MSNR", at: "2026-11-13T10:00:00.000Z", show_on: "dubai", added_by: "root@cs-tv-amounts-e2e.test (Root)", added_at: "2026-11-13T10:00:01.000Z" }],
         cs: noPeople ? [{ id: BELA, name: "Bela", team: "Team Bangalore" }] : [{ id: BELA, name: "Bela", team: "Team Bangalore", tv_only: false }, { id: NILA, name: "Nila", team: "Team Bangalore", tv_only: true }],
         products: ["DGMP", "MSNR"], total_aed: 9000,
@@ -123,38 +123,52 @@ async function main() {
   step("Case 1 — happy path");
   r = await call("GET", "/cs-tv-amounts?month=2026-11", root);
   same("the month's amounts, in this portal's words", r.body?.data, {
-    month: "2026-11",
+    month: "2026-11", location: "bangalore",
     amounts: [{ id: AMOUNT, employeeId: BELA, employee: "Bela", aed: 9000, course: "MSNR", at: "2026-11-13T10:00:00.000Z", showOn: "dubai", addedBy: "root@cs-tv-amounts-e2e.test (Root)", addedAt: "2026-11-13T10:00:01.000Z" }],
     employees: [{ id: BELA, name: "Bela", team: "Team Bangalore", addedByName: false }, { id: NILA, name: "Nila", team: "Team Bangalore", addedByName: true }],
     courses: ["DGMP", "MSNR"], totalAed: 9000,
     people: [{ id: NILA, name: "Nila", team: "Team Bangalore", addedBy: "root@cs-tv-amounts-e2e.test (Root)", addedAt: "2026-11-14T08:00:00.000Z" }],
     teams: [{ id: TEAM, name: "Team Bangalore" }], canAddPeople: true,
   });
-  check("…asked of CS Portal with the secret, for that month", last().method === "GET" && last().path === "/cs-tv-amounts?month=2026-11" && last().secret, show(last()));
+  check("…asked of CS Portal with the secret, for that month", last().method === "GET" && last().path === "/cs-tv-amounts?location=bangalore&month=2026-11" && last().secret, show(last()));
 
   r = await call("POST", "/cs-tv-amounts", root, { employeeId: BELA, aed: 12000, course: " MSNR ", showOn: "dubai", at: "2026-11-13T12:30:00+04:00" });
   check("adding one: 200 with its id", r.status === 200 && r.body?.data?.id === AMOUNT, show(r.body));
-  same("…as CS Portal takes it, with who added it", last().body, { cs_id: BELA, aed: 12000, product: "MSNR", show_on: "dubai", at: "2026-11-13T08:30:00.000Z", by: "root@cs-tv-amounts-e2e.test" });
+  same("…as CS Portal takes it, with who added it", last().body, { cs_id: BELA, aed: 12000, product: "MSNR", show_on: "dubai", at: "2026-11-13T08:30:00.000Z", location: "bangalore", by: "root@cs-tv-amounts-e2e.test" });
   check("…POST /cs-tv-amounts", last().method === "POST" && last().path === "/cs-tv-amounts" && last().secret, show(last()));
 
   r = await call("PATCH", `/cs-tv-amounts/${AMOUNT}`, root, { aed: 15000, course: "DGMP", showOn: "both", at: "2026-11-13T09:00:00.000Z" });
   check("changing it: 200", r.status === 200, show(r.body));
-  same("…as CS Portal takes it", last().body, { id: AMOUNT, aed: 15000, product: "DGMP", show_on: "both", at: "2026-11-13T09:00:00.000Z", by: "root@cs-tv-amounts-e2e.test" });
+  same("…as CS Portal takes it", last().body, { id: AMOUNT, aed: 15000, product: "DGMP", show_on: "both", at: "2026-11-13T09:00:00.000Z", location: "bangalore", by: "root@cs-tv-amounts-e2e.test" });
   check("…POST /cs-tv-amounts/update", last().path === "/cs-tv-amounts/update", show(last()));
 
   r = await call("DELETE", `/cs-tv-amounts/${AMOUNT}`, root);
   check("removing it: 200", r.status === 200 && r.body?.data?.removed === true, show(r.body));
-  same("…POST /cs-tv-amounts/remove with its id", [last().path, last().body], ["/cs-tv-amounts/remove", { id: AMOUNT }]);
+  same("…POST /cs-tv-amounts/remove with its id", [last().path, last().body], ["/cs-tv-amounts/remove", { id: AMOUNT, location: "bangalore" }]);
+
+  step("Case 1b — Dubai's employees (2026-11-30)");
+  r = await call("GET", "/cs-tv-amounts?month=2026-11&location=dubai", root);
+  check("Dubai's asked for: CS Portal asked for Dubai's, and the answer says so", last().path === "/cs-tv-amounts?location=dubai&month=2026-11" && r.body?.data?.location === "dubai", show({ path: last().path, loc: r.body?.data?.location }));
+  r = await call("POST", "/cs-tv-amounts", root, { employeeId: BELA, aed: 4000, course: "MSNR", showOn: "dubai", location: "dubai" });
+  check("adding for a Dubai CS: sent with location dubai", r.status === 200 && last().body?.location === "dubai", show(last()));
+  r = await call("PATCH", `/cs-tv-amounts/${AMOUNT}`, root, { aed: 4500, location: "dubai" });
+  check("changing it: location dubai", r.status === 200 && last().body?.location === "dubai", show(last()));
+  r = await call("DELETE", `/cs-tv-amounts/${AMOUNT}?location=dubai`, root);
+  same("removing it: location dubai", [last().path, last().body], ["/cs-tv-amounts/remove", { id: AMOUNT, location: "dubai" }]);
+  r = await call("POST", "/cs-tv-amounts/people", root, { name: "Dina", location: "dubai" });
+  check("adding somebody by name for Dubai: location dubai", r.status === 200 && last().body?.location === "dubai", show(last()));
+  await call("GET", "/cs-tv-amounts?location=elsewhere", root);
+  check("a location that isn't one: Bangalore's, as before", last().path === "/cs-tv-amounts?location=bangalore", show(last()));
 
   step("Case 2 — edges");
   await call("GET", "/cs-tv-amounts?month=2026-13", root);
-  check("a month that isn't one: not passed on (CS Portal gives this month's)", last().path === "/cs-tv-amounts", show(last()));
+  check("a month that isn't one: not passed on (CS Portal gives this month's)", last().path === "/cs-tv-amounts?location=bangalore", show(last()));
   await call("GET", "/cs-tv-amounts", root);
-  check("no month: none passed on", last().path === "/cs-tv-amounts", show(last()));
+  check("no month: none passed on", last().path === "/cs-tv-amounts?location=bangalore", show(last()));
   await call("POST", "/cs-tv-amounts", root, { employeeId: BELA, aed: "2500.5", course: "MSNR", showOn: "bangalore" });
-  same("no time given: none sent — CS Portal's now", last().body, { cs_id: BELA, aed: 2500.5, product: "MSNR", show_on: "bangalore", by: "root@cs-tv-amounts-e2e.test" });
+  same("no time given: none sent — CS Portal's now", last().body, { cs_id: BELA, aed: 2500.5, product: "MSNR", show_on: "bangalore", location: "bangalore", by: "root@cs-tv-amounts-e2e.test" });
   await call("PATCH", `/cs-tv-amounts/${AMOUNT}`, root, { showOn: "bangalore" });
-  same("a change of the TV alone carries only that", last().body, { id: AMOUNT, show_on: "bangalore", by: "root@cs-tv-amounts-e2e.test" });
+  same("a change of the TV alone carries only that", last().body, { id: AMOUNT, show_on: "bangalore", location: "bangalore", by: "root@cs-tv-amounts-e2e.test" });
 
   step("Case 3 — errors");
   const before = hits.length;
@@ -189,9 +203,9 @@ async function main() {
   r = await call("POST", "/cs-tv-amounts/people", root, { name: "  Nila   Guest ", teamId: TEAM, email: " Nila@HRMS-e2e.test " });
   check("adding one: 200 with their id", r.status === 200 && r.body?.data?.id === NILA, show(r.body));
   same("…as CS Portal takes it: the name tidied, the team, the email for the photo, who added", [last().method, last().path, last().body],
-    ["POST", "/cs-tv-people", { name: "Nila Guest", team_id: TEAM, email: "nila@hrms-e2e.test", by: "root@cs-tv-amounts-e2e.test" }]);
+    ["POST", "/cs-tv-people", { name: "Nila Guest", team_id: TEAM, email: "nila@hrms-e2e.test", location: "bangalore", by: "root@cs-tv-amounts-e2e.test" }]);
   await call("POST", "/cs-tv-amounts/people", root, { name: "Nila" });
-  same("a name alone: nothing else sent — CS Portal picks the one team", last().body, { name: "Nila", by: "root@cs-tv-amounts-e2e.test" });
+  same("a name alone: nothing else sent — CS Portal picks the one team", last().body, { name: "Nila", location: "bangalore", by: "root@cs-tv-amounts-e2e.test" });
   const beforePeople = hits.length;
   for (const [label, body] of [["no name", { name: " " }], ["one letter", { name: "N" }], ["a team that isn't an id", { name: "Nila", teamId: "bangalore" }], ["an email that isn't one", { name: "Nila", email: "nila-at-hrms" }]] as [string, unknown][]) {
     const bad = await call("POST", "/cs-tv-amounts/people", root, body);
@@ -203,7 +217,7 @@ async function main() {
   check("CS Portal's own refusal (already a CS), in its words", r.status === 409 && /is a CS here already/.test(r.body?.message ?? ""), show(r.body));
   r = await call("DELETE", `/cs-tv-amounts/people/${NILA}`, root);
   check("taking one away: 200", r.status === 200 && r.body?.data?.removed === true, show(r.body));
-  same("…POST /cs-tv-people/remove with their id", [last().path, last().body], ["/cs-tv-people/remove", { id: NILA }]);
+  same("…POST /cs-tv-people/remove with their id", [last().path, last().body], ["/cs-tv-people/remove", { id: NILA, location: "bangalore" }]);
   r = await call("DELETE", `/cs-tv-amounts/people/${AMOUNT}`, root);
   check("somebody already gone: CS Portal's words", r.status === 409 && /no longer there/.test(r.body?.message ?? ""), show(r.body));
   noPeople = true;
