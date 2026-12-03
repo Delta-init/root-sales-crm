@@ -210,6 +210,35 @@ async function main() {
   check("March: the 75 % of Q2 paid then earns 150 there, and nothing else",
     piaMar?.amount === 150 && JSON.stringify(piaMar?.lines?.map((l: Json) => [l.student, l.amount, l.waiting])) === JSON.stringify([["Q2", 150, 0]]), show(piaMar));
 
+  step("Case 7c — the mentors' meeting fees (2026-12-03): each mentor once, across the CRMs");
+  const withMentor = (doc: ReturnType<typeof sale>, email: string, name: string, cuts: number[], extra: Json = {}) => ({
+    ...doc, lines: doc.lines.map((l, i) => ({ ...l, ...(cuts[i] ? { mentorCut: cuts[i] } : {}) })), mentor: { email, name, amount: 35 }, ...extra,
+  });
+  const apr = (student: string, state = "counted") => sale({ date: "2027-04-05T08:00:00Z", month: "2027-04", state, student, lines: [["sales", pia, "Pia", 200], ["tl", dilshad, "dilshad", 0], ["sm", dilshad, "dilshad", 180]] });
+  await remoteDb.collection("commissionsales").insertMany([
+    withMentor(apr("M1"), "Vin@x.test", "VIN", [30, 0, 5]),
+    withMentor(apr("M3"), "vin@x.test", "VIN", [30, 0, 5], { owedShare: 0.5, collections: [{ paidAt: new Date("2027-04-05T00:00:00Z"), share: 0.5 }] }),
+    withMentor(apr("M4", "reversed"), "vin@x.test", "VIN", [30, 0, 5]),
+    withMentor(apr("M5"), "wai@x.test", "Mentor Wai", [30, 0, 5], { plan: { partPays: true }, owedShare: 0.2, collections: [{ paidAt: new Date("2027-04-05T00:00:00Z"), share: 0.8 }] }),
+    apr("M6"),
+  ]);
+  await drawDb.collection("commissionsales").insertMany([withMentor(apr("M2"), "vin@x.test", "Mentor Vin", [30, 0, 5])]);
+  const apr7 = (await ask("2027-04")).body?.data ?? {};
+  const vin = apr7.mentors?.people?.find((p: Json) => p.email === "vin@x.test");
+  check("one Vin from two CRMs, whatever case or name: 70 earned on M1 and M2, 35 waiting on M3; the reversed sale left out",
+    vin?.amount === 70 && vin?.waiting === 35 && vin?.sales === 3 && vin?.name === "Mentor Vin" && apr7.mentors.people.filter((p: Json) => /vin/i.test(p.email)).length === 1, show(vin));
+  check("a course that pays on part payments: 28 of Wai's 35, 7 waiting", apr7.mentors?.people?.find((p: Json) => p.email === "wai@x.test")?.amount === 28
+    && apr7.mentors?.people?.find((p: Json) => p.email === "wai@x.test")?.waiting === 7, show(apr7.mentors));
+  const m1 = vin?.lines?.find((l: Json) => l.student === "M1");
+  check("the line says its CRM and what came off whom", m1?.crm === "remote" && JSON.stringify(m1?.cuts) === JSON.stringify([{ role: "sales", name: "Pia", amount: 30 }, { role: "sm", name: "dilshad", amount: 5 }]), show(m1));
+  const piaApr = apr7.crms?.find((c: Json) => c.code === "remote")?.people?.find((p: Json) => p.name === "Pia");
+  check("the salesperson's line names the mentor and her 30; a sale with none says nothing", piaApr?.lines?.find((l: Json) => l.student === "M1")?.mentorCut === 30
+    && piaApr?.lines?.find((l: Json) => l.student === "M1")?.mentorName === "VIN" && !("mentorName" in (piaApr?.lines?.find((l: Json) => l.student === "M6") ?? { mentorName: 1 })), show(piaApr?.lines));
+  check("nobody's own commission moves for it: Pia still 200 a sale", piaApr?.lines?.find((l: Json) => l.student === "M1")?.amount === 200);
+  check("Banglore can't be read: its plan isn't in Root, the mentors are whole", apr7.mentors?.error === null, show(apr7.mentors?.error));
+  const { mentorsOf } = await import("../services/crmCommissionService.js");
+  check("a CRM with meeting fees that can't be read: says so", /Draw/.test(mentorsOf([], [{ code: "draw", name: "Draw", error: "down" }]).error ?? ""));
+
   step("Case 8 — the sale's salesperson and team leader on each line (2026-10-31)");
   const lenaS3 = lenaRow?.lines?.find((l: Json) => l.student === "S3" && l.role === "tl");
   const abrarS1 = delta.people?.find((p: Json) => p.name === "Abrar")?.lines?.find((l: Json) => l.student === "S1");

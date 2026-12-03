@@ -3,6 +3,7 @@ import { getSources } from "./crmConnections.js";
 import { resolveTarget, callTarget } from "../lib/targetClient.js";
 import { inrPerAed } from "./bangaloreRevenue.js";
 import { rupeeShareOf, splitByCurrency } from "./commissionEngine.js";
+import { isPortal } from "./commissionPlanService.js";
 
 /**
  * GET /service/crm-commission?month=YYYY-MM — finance's CRM commission tab (the user, 2026-10-21: "commission of each
@@ -47,7 +48,25 @@ export interface CommissionLine {
    * `amount` is the whole line as before.
    */
   amountInr: number; rupeeShare: number; plan: number; planInr: number;
+  /** A sale made with a mentor's meeting (2026-12-03): who held it, and what its fee took off this line, AED. Absent: none. */
+  mentorName?: string; mentorCut?: number;
 }
+
+/**
+ * The mentors' meeting fees (the user, 2026-12-03: "add the mentor commission showing on this page also"): each mentor
+ * once — by email, whatever name a close wrote — with every CRM's sales made with a meeting they held. The fee is what
+ * the sale keeps (taken off the sales, TL and SM lines, so nothing more is paid); always AED, no slab level, and earned
+ * as the lines are: once the client has paid in full (or by share, on a course that pays on part payments).
+ */
+export interface MentorLine {
+  saleId: string; saleDate: string; student: string; course: string; invoiceNumber: string; role: "mentor";
+  amount: number; waiting: number; paidInFullAt: string | null; salesName: string; tlName: string; studentId: string;
+  /** The CRM the sale is in, and what came off whom for the fee. */
+  crm: string; crmName: string; cuts: { role: string; name: string; amount: number }[];
+}
+export interface MentorPerson { email: string; name: string; amount: number; waiting: number; sales: number; lines: MentorLine[] }
+export interface MentorCommission { error: string | null; people: MentorPerson[]; total: number; waitingTotal: number }
+
 export interface CommissionPerson {
   userId: string; name: string; roles: string[]; amount: number; sales: number; lines: CommissionLine[];
   /** Commission waiting for clients to pay in full. */
@@ -123,7 +142,8 @@ export function validMonth(v: unknown): v is string {
   return typeof v === "string" && MONTH.test(v);
 }
 
-export async function crmCommission(month: string): Promise<{ month: string; crms: CrmCommission[] }> {
+export async function crmCommission(month: string): Promise<{ month: string; crms: CrmCommission[]; mentors: MentorCommission }> {
+  const mentorLines: Array<{ email: string; name: string; line: MentorLine }> = [];
   const { sources, failures } = await getSources();
   const crms: CrmCommission[] = await Promise.all(sources.map(async (src) => {
     const { org, conn } = src;
@@ -138,7 +158,7 @@ export async function crmCommission(month: string): Promise<{ month: string; crm
       const [counted, progress, waiting] = await Promise.all([
         sales.find(
           { state: "counted", $or: [{ month }, { collections: { $elemMatch: { paidAt: { $gte: from, $lte: to } } } }] },
-          { projection: { student: 1, studentName: 1, courseName: 1, invoiceNumber: 1, saleDate: 1, month: 1, lines: 1, owedShare: 1, collections: 1, closerName: 1, "plan.partPays": 1 } },
+          { projection: { student: 1, studentName: 1, courseName: 1, invoiceNumber: 1, saleDate: 1, month: 1, lines: 1, owedShare: 1, collections: 1, closerName: 1, "plan.partPays": 1, mentor: 1 } },
         ).sort({ saleDate: 1 }).toArray(),
         sales.countDocuments({ month, state: "progress" }),
         sales.countDocuments({ month, state: "waiting" }),
@@ -158,6 +178,20 @@ export async function crmCommission(month: string): Promise<{ month: string; crm
         const sold = new Set<string>();
         // How much of what the client paid came in rupees (2026-11-13): that share of each line is earned in INR.
         const rupeeShare = rupeeShareOf(s);
+        const share = (n: number, of: number) => Math.round(n * of * 100) / 100;
+        // The mentor's meeting fee on it (2026-12-03): its own line, for the mentors' list.
+        const mentorFee = Number(s.mentor?.amount) || 0, mentorEmail = String(s.mentor?.email ?? "").trim().toLowerCase();
+        const mentorName = String(s.mentor?.name ?? "").trim() || mentorEmail;
+        const hasMentor = mentorFee > 0 && !!mentorEmail;
+        if (hasMentor) {
+          mentorLines.push({ email: mentorEmail, name: mentorName, line: {
+            saleId: String(s._id), saleDate: new Date(s.saleDate).toISOString(), student: String(s.studentName ?? ""), course: String(s.courseName ?? ""),
+            invoiceNumber: String(s.invoiceNumber ?? ""), role: "mentor", amount: share(mentorFee, earnedShare), waiting: share(mentorFee, waitingShare),
+            paidInFullAt: fullAt ? fullAt.toISOString() : null, salesName, tlName, studentId: s.student ? String(s.student) : "", crm: org.code, crmName: org.name,
+            cuts: (s.lines ?? []).filter((l: Record<string, unknown>) => Number(l.mentorCut) > 0)
+              .map((l: Record<string, unknown>) => ({ role: String(l.role), name: String(l.userName ?? ""), amount: Number(l.mentorCut) })),
+          } });
+        }
         for (const l of s.lines ?? []) {
           const amount = Number(l.amount) || 0, planInr = Number(l.amountInr) || 0;
           // A salesperson's own sale stays even at 0 — a course with no commission on the plan still counts toward
@@ -186,6 +220,7 @@ export async function crmCommission(month: string): Promise<{ month: string; crm
             invoiceNumber: String(s.invoiceNumber ?? ""), role: String(l.role), amount: earned, waiting: held,
             paidInFullAt: fullAt ? fullAt.toISOString() : null, salesName, tlName, studentId: s.student ? String(s.student) : "",
             amountInr: earnedInr, rupeeShare: planInr > 0 ? rupeeShare : 0, plan: amount, planInr,
+            ...(hasMentor ? { mentorName, mentorCut: Number(l.mentorCut) || 0 } : {}),
           });
           byPerson.set(id, p);
         }
@@ -211,5 +246,31 @@ export async function crmCommission(month: string): Promise<{ month: string; crm
     }
   }));
   for (const f of failures) crms.push({ code: f.code, name: f.name, currency: "AED", error: f.error, people: [], total: 0, pending: { progress: 0, waiting: 0 }, waitingTotal: 0, payableTotal: null, payError: null, inrPerAed: null, totalInr: 0, payableInrTotal: null });
-  return { month, crms };
+  return { month, crms, mentors: mentorsOf(mentorLines, crms) };
+}
+
+/**
+ * Each mentor once, every CRM's sales together. A CRM that couldn't be read, of those whose plan is kept in Root (the
+ * only ones with meeting fees), makes the list incomplete: `error` says which, so nothing is approved short.
+ */
+export function mentorsOf(found: Array<{ email: string; name: string; line: MentorLine }>, crms: Array<{ code: string; name: string; error: string | null }>): MentorCommission {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const by = new Map<string, MentorPerson>();
+  for (const { email, name, line } of found) {
+    const p = by.get(email) ?? { email, name, amount: 0, waiting: 0, sales: 0, lines: [] };
+    // A name typed from the email's first part gives way to one with a space in it.
+    if (!p.name.includes(" ") && name.includes(" ")) p.name = name;
+    p.amount = r2(p.amount + line.amount);
+    p.waiting = r2(p.waiting + line.waiting);
+    p.sales++;
+    p.lines.push(line);
+    by.set(email, p);
+  }
+  const people = [...by.values()].sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
+  for (const p of people) p.lines.sort((a, b) => a.saleDate.localeCompare(b.saleDate));
+  const unread = crms.filter((c) => c.error && isPortal(c.code)).map((c) => c.name);
+  return {
+    error: unread.length ? `${unread.join(", ")} can't be read right now — the mentors' figures may be short` : null,
+    people, total: r2(people.reduce((t, p) => t + p.amount, 0)), waitingTotal: r2(people.reduce((t, p) => t + p.waiting, 0)),
+  };
 }
