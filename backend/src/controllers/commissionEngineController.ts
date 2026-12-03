@@ -42,6 +42,8 @@ const resolveSchema = z.object({
   amounts: z.object({
     sales: amount, tl: amount, sm: amount, creditUsd: amount.optional(),
     salesInr: rupees.optional(), tlInr: rupees.optional(), smInr: rupees.optional(),
+    // …and whether it was held on a course that pays on part payments (2026-12-03).
+    partPays: z.boolean().optional(),
   }).nullable().optional(),
   // The mentor's meeting the sale was made with (2026-11-18): its fee comes off the lines.
   meeting: z.object({

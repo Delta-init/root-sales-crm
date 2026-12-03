@@ -107,6 +107,18 @@ function paidInFullAt(s: { owedShare?: unknown; collections?: unknown; saleDate?
   return new Date(Math.max(...list.map((c) => new Date(c.paidAt as string).getTime())));
 }
 
+/** The share of the fee received between two instants; a sale not followed payment by payment, all of it on its sale day. */
+function receivedShare(s: { collections?: unknown; saleDate?: unknown }, from: Date, to: Date): number {
+  if (!Array.isArray(s.collections)) {
+    const at = s.saleDate ? new Date(s.saleDate as string) : null;
+    return at && at >= from && at <= to ? 1 : 0;
+  }
+  const sum = (s.collections as { paidAt?: unknown; share?: unknown }[])
+    .filter((c) => c.paidAt && new Date(c.paidAt as string) >= from && new Date(c.paidAt as string) <= to)
+    .reduce((t, c) => t + (Number(c.share) || 0), 0);
+  return Math.round(sum * 10000) / 10000;
+}
+
 export function validMonth(v: unknown): v is string {
   return typeof v === "string" && MONTH.test(v);
 }
@@ -126,7 +138,7 @@ export async function crmCommission(month: string): Promise<{ month: string; crm
       const [counted, progress, waiting] = await Promise.all([
         sales.find(
           { state: "counted", $or: [{ month }, { collections: { $elemMatch: { paidAt: { $gte: from, $lte: to } } } }] },
-          { projection: { student: 1, studentName: 1, courseName: 1, invoiceNumber: 1, saleDate: 1, month: 1, lines: 1, owedShare: 1, collections: 1, closerName: 1 } },
+          { projection: { student: 1, studentName: 1, courseName: 1, invoiceNumber: 1, saleDate: 1, month: 1, lines: 1, owedShare: 1, collections: 1, closerName: 1, "plan.partPays": 1 } },
         ).sort({ saleDate: 1 }).toArray(),
         sales.countDocuments({ month, state: "progress" }),
         sales.countDocuments({ month, state: "waiting" }),
@@ -135,9 +147,12 @@ export async function crmCommission(month: string): Promise<{ month: string; crm
       for (const s of counted as Record<string, any>[]) {
         // Earned here: paid in full in this month. Waiting here: still owed, and sold or paid into in this month.
         const fullAt = paidInFullAt(s);
-        const earnedHere = !!fullAt && fullAt >= from && fullAt <= to;
-        const waitingHere = !fullAt;
-        if (!earnedHere && !waitingHere) continue;   // paid in full in another month: earned there
+        // A course that pays on part payments (2026-12-03): the share of the fee received in this month is earned in
+        // it, and only the share still owed waits.
+        const partPays = s.plan?.partPays === true;
+        const earnedShare = partPays ? receivedShare(s, from, to) : fullAt && fullAt >= from && fullAt <= to ? 1 : 0;
+        const waitingShare = partPays ? (typeof s.owedShare === "number" && s.owedShare > 0 ? Math.min(1, s.owedShare) : 0) : fullAt ? 0 : 1;
+        if (!(earnedShare > 0) && !(waitingShare > 0)) continue;   // paid in full in another month: earned there
         const nameAs = (role: string) => String((s.lines ?? []).find((l: Record<string, unknown>) => l.role === role)?.userName ?? "");
         const salesName = nameAs("sales") || String(s.closerName ?? ""), tlName = nameAs("tl");
         const sold = new Set<string>();
@@ -160,7 +175,8 @@ export async function crmCommission(month: string): Promise<{ month: string; crm
           if (!p.roles.includes(String(l.role))) p.roles.push(String(l.role));
           // Earned: split by how the client paid. Waiting: all in dirhams until they have paid — how they pay the rest decides.
           const by = splitByCurrency(amount, planInr, rupeeShare);
-          const earned = earnedHere ? by.aed : 0, earnedInr = earnedHere ? by.inr : 0, held = waitingHere ? amount : 0;
+          const part = (n: number, share: number) => Math.round(n * share * 100) / 100;
+          const earned = part(by.aed, earnedShare), earnedInr = part(by.inr, earnedShare), held = part(amount, waitingShare);
           p.amount += earned;
           p.amountInr += earnedInr;
           p.waiting += held;

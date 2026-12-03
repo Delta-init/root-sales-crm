@@ -367,6 +367,20 @@ async function main() {
   put = await call("PUT", `/commission-plans/delta/courses/${D.courses.mbt}`, root, { sales: 230, tl: 85, sm: 100, creditUsd: 500, salesInr: 5000, tlInr: 2000, smInr: 2500 });
   r = await resolve("delta", { closer: String(D.users.ria), team: String(D.teams.glad), course: String(D.courses.mbt) });
   check("a sale's lines carry the course's rupee amounts beside the AED ones", put.status === 200 && inrLines(r) === "sales:230:5000 tl:85:2000 sm:100:2500" && r.plan.salesInr === 5000 && r.plan.smInr === 2500, show(r));
+  // Part payments earn commission (2026-12-03): the course's switch, kept by a save that leaves it out.
+  const planCourse = async () => (await call("GET", `/service/commission/plan?month=${month}`, as("delta"))).body?.data?.courses?.find((c: Json) => c.courseId === String(D.courses.mbt));
+  check("a course pays in full first until its switch is on: no partPays on the sale's plan or the CRM's", !r.plan.partPays && !(await planCourse())?.partPays, show(r.plan));
+  put = await call("PUT", `/commission-plans/delta/courses/${D.courses.mbt}`, root, { sales: 230, tl: 85, sm: 100, creditUsd: 500, salesInr: 5000, tlInr: 2000, smInr: 2500, partPays: true });
+  let rp = await resolve("delta", { closer: String(D.users.ria), team: String(D.teams.glad), course: String(D.courses.mbt) });
+  check("switched on: the sale's plan says its part payments earn, and the CRM reads it with the plan", put.status === 200 && rp.plan.partPays === true && (await planCourse())?.partPays === true, show(rp.plan));
+  put = await call("PUT", `/commission-plans/delta/courses/${D.courses.mbt}`, root, { sales: 230, tl: 85, sm: 100, creditUsd: 500 });
+  rp = await resolve("delta", { closer: String(D.users.ria), team: String(D.teams.glad), course: String(D.courses.mbt) });
+  check("…a save that leaves it out (an older page) keeps it on", put.status === 200 && rp.plan.partPays === true, show(rp.plan));
+  rp = await resolve("delta", { closer: String(D.users.ria), team: String(D.teams.glad), course: String(D.courses.mbt), amounts: { sales: 200, tl: 70, sm: 90, partPays: true } });
+  check("…a held sale settles with the switch it was held at", rp.plan.partPays === true && rp.plan.sales === 200, show(rp.plan));
+  put = await call("PUT", `/commission-plans/delta/courses/${D.courses.mbt}`, root, { sales: 230, tl: 85, sm: 100, creditUsd: 500, salesInr: 5000, tlInr: 2000, smInr: 2500, partPays: false });
+  rp = await resolve("delta", { closer: String(D.users.ria), team: String(D.teams.glad), course: String(D.courses.mbt) });
+  check("…and switched off again: back to paid in full first", put.status === 200 && !rp.plan.partPays, show(rp.plan));
   check("…and the CRM reads them with the plan",
     (await call("GET", `/service/commission/plan?month=${month}`, as("delta"))).body?.data?.courses?.find((c: Json) => c.courseId === String(D.courses.mbt))?.tlInr === 2000);
   r = await resolve("delta", { closer: String(D.users.nina), team: String(D.teams.managers), course: String(D.courses.mbt) });

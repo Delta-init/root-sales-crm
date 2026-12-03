@@ -75,7 +75,8 @@ export interface SaleMeeting { mentorEmail: string; mentorName?: string | null; 
  * the lines could not carry it all — with the course's row it came from. The mentor is not one of the CRM's people.
  */
 export interface EngineMentor { email: string; name: string; meetingId: string; at: string; amount: number; plan: IPlanMeeting }
-type Row = { sales: number; tl: number; sm: number; creditUsd: number; salesInr: number; tlInr: number; smInr: number };
+/** `partPays` (2026-12-03): the course pays on part payments — the CRM keeps it on the sale, and it decides when the lines are earned. */
+type Row = { sales: number; tl: number; sm: number; creditUsd: number; salesInr: number; tlInr: number; smInr: number; partPays?: boolean };
 export interface Resolved {
   state: SaleState;
   reason: string;
@@ -142,13 +143,15 @@ export function teamPlanOf(plan: ICommissionPlan, teamId: string): IPlanTeam | n
 export function courseRow(plan: ICommissionPlan, courseId: string, teamId = ""): Row {
   const r = plan.courses.find((c) => c.courseId === courseId);
   const inrOf = (x?: { salesInr?: number; tlInr?: number; smInr?: number }) => ({ salesInr: positive(x?.salesInr), tlInr: positive(x?.tlInr), smInr: positive(x?.smInr) });
-  const base = { sales: positive(r?.sales), tl: positive(r?.tl), sm: positive(r?.sm), creditUsd: positive(r?.creditUsd), ...inrOf(r) };
+  // Part payments earn (2026-12-03): the portal's switch for the course, whatever team sold it.
+  const part = r?.partPays === true ? { partPays: true } : {};
+  const base = { sales: positive(r?.sales), tl: positive(r?.tl), sm: positive(r?.sm), creditUsd: positive(r?.creditUsd), ...inrOf(r), ...part };
   const own = teamPlanOf(plan, teamId)?.courses.find((c) => c.courseId === courseId);
   if (!own) return base;
   // The rupee amounts (2026-11-13): the team's own where its row has any, else the portal's.
   const mine = inrOf(own);
   const inr = mine.salesInr + mine.tlInr + mine.smInr > 0 ? mine : inrOf(r);
-  return { sales: positive(own.sales), tl: positive(own.tl), sm: positive(own.sm), creditUsd: base.creditUsd, ...inr };
+  return { sales: positive(own.sales), tl: positive(own.tl), sm: positive(own.sm), creditUsd: base.creditUsd, ...inr, ...part };
 }
 
 /**
@@ -213,7 +216,7 @@ export async function resolveSale(
     /** A bundle (Draw): every course of the sale — their rows added up, as the CRM adds them. */
     courses?: string[] | null;
     /** The amounts a held sale was held at (2026-11-01, stage 3): used instead of the course's row. */
-    amounts?: { sales: number; tl: number; sm: number; creditUsd?: number; salesInr?: number; tlInr?: number; smInr?: number } | null;
+    amounts?: { sales: number; tl: number; sm: number; creditUsd?: number; salesInr?: number; tlInr?: number; smInr?: number; partPays?: boolean } | null;
     /** The mentor's meeting the sale was made with (2026-11-18): its fee comes off the lines once it counts. */
     meeting?: SaleMeeting | null;
   },
@@ -238,12 +241,15 @@ export async function resolveSale(
     ? {
       sales: positive(input.amounts.sales), tl: positive(input.amounts.tl), sm: positive(input.amounts.sm), creditUsd: positive(input.amounts.creditUsd),
       salesInr: positive(input.amounts.salesInr), tlInr: positive(input.amounts.tlInr), smInr: positive(input.amounts.smInr),
+      ...(input.amounts.partPays === true ? { partPays: true } : {}),
     }
     : input.courses?.length
       ? input.courses.map((c) => courseRow(plan, idOf(c), teamId)).reduce<Row>((t, r) => ({
         sales: t.sales + r.sales, tl: t.tl + r.tl, sm: t.sm + r.sm, creditUsd: t.creditUsd + r.creditUsd,
         salesInr: t.salesInr + r.salesInr, tlInr: t.tlInr + r.tlInr, smInr: t.smInr + r.smInr,
-      }), { sales: 0, tl: 0, sm: 0, creditUsd: 0, salesInr: 0, tlInr: 0, smInr: 0 })
+        // A bundle pays on part payments only when every course of it does.
+        ...(t.partPays && r.partPays ? { partPays: true } : {}),
+      }), { sales: 0, tl: 0, sm: 0, creditUsd: 0, salesInr: 0, tlInr: 0, smInr: 0, partPays: true })
       : courseRow(plan, idOf(input.course), teamId);
   const rules = rulesOf(plan);
   const none = { team: null, teamName: "", lines: [] as EngineLine[], plan: rowOn("") };
@@ -302,6 +308,8 @@ type SaleDoc = {
   _id: Types.ObjectId;
   student?: unknown; closer?: unknown; team?: unknown; state?: string; month?: string; fee?: number; saleDate?: Date;
   owedShare?: number | null; collections?: Collection[] | null; lines?: Array<{ user?: unknown; amount?: number; amountInr?: number }>;
+  /** The plan row the sale was decided at: `partPays` makes its part payments earn (2026-12-03). */
+  plan?: { partPays?: boolean } | null;
 };
 
 /** The share of the fee received between two instants; a sale not followed yet, all of it on its sale day. */
@@ -325,8 +333,14 @@ function paidInFullAt(s: SaleDoc): Date | null {
   if (!list.length) return s.saleDate ?? null;
   return new Date(Math.max(...list.map((c) => new Date(c.paidAt).getTime())));
 }
-const earnedShareBetween = (s: SaleDoc, from: Date, to: Date) => { const at = paidInFullAt(s); return at && at >= from && at <= to ? 1 : 0; };
-const waitingShareOf = (s: SaleDoc) => (owedShareOf(s) > 0 ? 1 : 0);
+/* A course that pays on part payments (2026-12-03): each payment earns its share in its month, only what is owed waits. */
+const partPaysOf = (s: SaleDoc) => s.plan?.partPays === true;
+const earnedShareBetween = (s: SaleDoc, from: Date, to: Date) => {
+  if (partPaysOf(s)) return shareBetween(s, from, to);
+  const at = paidInFullAt(s);
+  return at && at >= from && at <= to ? 1 : 0;
+};
+const waitingShareOf = (s: SaleDoc) => (partPaysOf(s) ? owedShareOf(s) : owedShareOf(s) > 0 ? 1 : 0);
 const partOf = (amount: number, share: number) => round2(amount * share);
 
 type Level = IPlanSlabRow & { index: number };
@@ -407,7 +421,7 @@ export async function payRows(db: Connection, plan: ICommissionPlan, month: stri
   const active = teams.filter((t) => t.status === "active");
   const sales = await db.collection<SaleDoc>("commissionsales").find(
     { state: { $ne: "reversed" }, $or: [{ month }, { collections: { $elemMatch: { paidAt: { $gte: from, $lte: to } } } }] },
-    { projection: { student: 1, closer: 1, team: 1, state: 1, lines: 1, fee: 1, saleDate: 1, month: 1, owedShare: 1, collections: 1 }, maxTimeMS: QUERY_MS },
+    { projection: { student: 1, closer: 1, team: 1, state: 1, lines: 1, fee: 1, saleDate: 1, month: 1, owedShare: 1, collections: 1, "plan.partPays": 1 }, maxTimeMS: QUERY_MS },
   ).toArray();
 
   const ids = sales.map((s) => s.student).filter(Boolean) as Types.ObjectId[];

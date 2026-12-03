@@ -188,6 +188,28 @@ async function main() {
     && JSON.stringify(nadiaNov?.lines?.map((l: Json) => l.student)) === JSON.stringify(["P2"]), show(nadiaNov));
   check("a sale with no payments followed (older ones) earns in its sale month, as before", delta.people?.find((p: Json) => p.name === "Ria")?.lines?.every((l: Json) => l.waiting === 0 && l.paidInFullAt), show(delta.people?.[0]?.lines));
 
+  step("Case 7b — a course that pays on part payments (2026-12-03): each payment earns its share in its month");
+  const pia = new Types.ObjectId();
+  const partSale = (o: { date: string; month: string; student: string; owed: number; paid: Array<[string, number]>; partPays?: boolean }) => ({
+    ...sale({ date: o.date, month: o.month, state: "counted", student: o.student, lines: [["sales", pia, "Pia", 200], ["sm", dilshad, "dilshad", 80]] }),
+    owedShare: o.owed, paidShare: 1 - o.owed, collections: o.paid.map(([at, share]) => ({ paidAt: new Date(at), share })),
+    plan: { sales: 200, tl: 0, sm: 80, creditUsd: 0, ...(o.partPays === false ? {} : { partPays: true }) },
+  });
+  await remoteDb.collection("commissionsales").insertMany([
+    partSale({ date: "2027-02-05T08:00:00Z", month: "2027-02", student: "Q1", owed: 0.2, paid: [["2027-02-05T00:00:00Z", 0.8]] }),                               // 80 % paid, still owing
+    partSale({ date: "2027-02-06T08:00:00Z", month: "2027-02", student: "Q2", owed: 0, paid: [["2027-02-06T00:00:00Z", 0.25], ["2027-03-04T00:00:00Z", 0.75]] }), // finished in March
+    partSale({ date: "2027-02-07T08:00:00Z", month: "2027-02", student: "Q3", owed: 0.2, paid: [["2027-02-07T00:00:00Z", 0.8]], partPays: false }),              // the switch off: waits whole
+  ]);
+  const feb7 = (await ask("2027-02")).body?.data?.crms?.find((c: Json) => c.code === "remote") ?? {};
+  const piaFeb = feb7.people?.find((p: Json) => p.name === "Pia");
+  check("February: Pia earns 80 % of Q1 (160) and 25 % of Q2 (50); 40 of Q1 and all 200 of Q3 wait",
+    piaFeb?.amount === 210 && piaFeb?.waiting === 240, show(piaFeb));
+  check("…its lines: each sale with what it earned here and what still waits",
+    JSON.stringify(piaFeb?.lines?.map((l: Json) => [l.student, l.amount, l.waiting])) === JSON.stringify([["Q1", 160, 40], ["Q2", 50, 0], ["Q3", 0, 200]]), show(piaFeb?.lines));
+  const piaMar = ((await ask("2027-03")).body?.data?.crms?.find((c: Json) => c.code === "remote") ?? {}).people?.find((p: Json) => p.name === "Pia");
+  check("March: the 75 % of Q2 paid then earns 150 there, and nothing else",
+    piaMar?.amount === 150 && JSON.stringify(piaMar?.lines?.map((l: Json) => [l.student, l.amount, l.waiting])) === JSON.stringify([["Q2", 150, 0]]), show(piaMar));
+
   step("Case 8 — the sale's salesperson and team leader on each line (2026-10-31)");
   const lenaS3 = lenaRow?.lines?.find((l: Json) => l.student === "S3" && l.role === "tl");
   const abrarS1 = delta.people?.find((p: Json) => p.name === "Abrar")?.lines?.find((l: Json) => l.student === "S1");

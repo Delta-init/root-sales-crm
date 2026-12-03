@@ -58,7 +58,7 @@ export interface TeamPlanView {
 export interface RootPlanView {
   tlSlab: boolean;
   /** `…Inr`: what the part of a sale paid in rupees pays each position (2026-11-13); 0 = none set, paid at the AED amount. */
-  courses: Array<PlanRow & { salesInr: number; tlInr: number; smInr: number; set: boolean; inCrm: boolean; updatedAt: string | null; updatedByEmail: string }>;
+  courses: Array<PlanRow & { salesInr: number; tlInr: number; smInr: number; /** Part payments earn commission (2026-12-03). */ partPays: boolean; set: boolean; inCrm: boolean; updatedAt: string | null; updatedByEmail: string }>;
   salesManager: IPlanPerson | null;
   excluded: IPlanPerson[];
   slabs: { from: string; sales: SlabRow[]; tl: SlabRow[]; sm: SlabRow[]; updatedAt: string | null; updatedByEmail: string };
@@ -276,14 +276,14 @@ async function rootView(src: CrmSource | null, doc: ICommissionPlan): Promise<Ro
     const r = rows.get(id);
     return {
       id, name: String(c.name ?? r?.name ?? ""), fee: num(c.amount), status: String(c.status ?? ""),
-      sales: r?.sales ?? 0, tl: r?.tl ?? 0, sm: r?.sm ?? 0, creditUsd: r?.creditUsd ?? 0, ...inrOf({}, r), meeting: meetingOf(r),
+      sales: r?.sales ?? 0, tl: r?.tl ?? 0, sm: r?.sm ?? 0, creditUsd: r?.creditUsd ?? 0, ...inrOf({}, r), meeting: meetingOf(r), partPays: r?.partPays === true,
       set: !!r, inCrm: true, updatedAt: iso(r?.updatedAt), updatedByEmail: r?.updatedByEmail ?? "",
     };
   });
   for (const r of doc.courses) {
     if (seen.has(r.courseId)) continue;
     courses.push({
-      id: r.courseId, name: r.name, fee: 0, status: "", sales: r.sales, tl: r.tl, sm: r.sm, creditUsd: r.creditUsd, ...inrOf({}, r), meeting: meetingOf(r),
+      id: r.courseId, name: r.name, fee: 0, status: "", sales: r.sales, tl: r.tl, sm: r.sm, creditUsd: r.creditUsd, ...inrOf({}, r), meeting: meetingOf(r), partPays: r.partPays === true,
       set: true, inCrm: !src, updatedAt: iso(r.updatedAt), updatedByEmail: r.updatedByEmail,
     });
   }
@@ -405,6 +405,8 @@ export async function saveCourse(
   input: { sales: number; tl: number; sm: number; creditUsd: number } & InrAmounts & {
     /** The mentor's meeting amounts (2026-11-18): null takes them off; left out keeps what the row has. */
     meeting?: IPlanMeeting | null;
+    /** Part payments earn commission (2026-12-03); left out keeps what the row has. */
+    partPays?: boolean;
   },
   by: string,
 ): Promise<string> {
@@ -434,12 +436,15 @@ export async function saveCourse(
   const inr = inrOf(input, row);
   const meetingBefore = meetingOf(row);
   const meeting = input.meeting === undefined ? meetingBefore : input.meeting ? meetingOf({ meeting: input.meeting }) : null;
-  const next = { courseId, name, ...input, ...inr, meeting, updatedAt: new Date(), updatedByEmail: by };
+  const partBefore = row?.partPays === true;
+  const partPays = input.partPays ?? partBefore;
+  const partChange = partPays === partBefore ? "" : partPays ? " · part payments now earn commission" : " · back to paid in full first";
+  const next = { courseId, name, ...input, ...inr, meeting, partPays, updatedAt: new Date(), updatedByEmail: by };
   if (row) Object.assign(row, next);
   else doc.courses.push(next);
   doc.updatedByEmail = by;
   await doc.save();
-  return `${nameOf(portal)} · ${name}: ${before} → ${aedOf(input.sales)} / ${aedOf(input.tl)} / ${aedOf(input.sm)} / $${input.creditUsd} (sales / TL / SM / credit)${inrChange(inrBefore, inr)}${meetingChange(meetingBefore, meeting)}`;
+  return `${nameOf(portal)} · ${name}: ${before} → ${aedOf(input.sales)} / ${aedOf(input.tl)} / ${aedOf(input.sm)} / $${input.creditUsd} (sales / TL / SM / credit)${inrChange(inrBefore, inr)}${meetingChange(meetingBefore, meeting)}${partChange}`;
 }
 
 /** A position's slab rows, in force from this month (UAE) on; the other positions carried as they stand. */
@@ -735,7 +740,7 @@ export async function planForCrm(code: string, month: string) {
     tlPaidOnOwnClose: BUILT_IN[plan.portal].tlPaidOnOwnClose,
     salesManager: plan.salesManager,
     excluded: plan.excluded,
-    courses: plan.courses.map((c) => ({ courseId: c.courseId, name: c.name, sales: c.sales, tl: c.tl, sm: c.sm, creditUsd: c.creditUsd, ...inrOf({}, c), meeting: meetingOf(c) })),
+    courses: plan.courses.map((c) => ({ courseId: c.courseId, name: c.name, sales: c.sales, tl: c.tl, sm: c.sm, creditUsd: c.creditUsd, ...inrOf({}, c), meeting: meetingOf(c), partPays: c.partPays === true })),
     month,
     slabsFrom: from,
     slabs,

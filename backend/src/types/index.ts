@@ -468,6 +468,8 @@ export interface IPlanCourse {
   tlInr?: number;
   smInr?: number;
   creditUsd: number;
+  /** Part payments earn commission (2026-12-03); absent or false: paid in full first. */
+  partPays?: boolean;
   updatedAt: Date | null;
   updatedByEmail: string;
 }

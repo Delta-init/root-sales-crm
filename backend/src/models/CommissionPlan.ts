@@ -63,6 +63,12 @@ const courseRowSchema = new Schema(
     tlInr: { type: Number, default: 0, min: 0 },
     smInr: { type: Number, default: 0, min: 0 },
     creditUsd: { type: Number, default: 0, min: 0 },
+    /**
+     * Part payments earn commission (the user, 2026-12-03: "for the AI Academy course a partial payment gets commission
+     * also"): each payment on a sale of the course earns its share as it comes in, instead of all of it waiting for the
+     * full payment. The portal's row only — a team's own row keeps the portal's switch. Kept on a sale when it is decided.
+     */
+    partPays: { type: Boolean, default: false },
     updatedAt: { type: Date, default: null },
     updatedByEmail: { type: String, default: "" },
   },

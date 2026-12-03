@@ -390,6 +390,7 @@ function RootPlanSection({ code, name, tlPaid, crm, root }: { code: string; name
                       {c.updatedAt && c.updatedByEmail && !c.updatedByEmail.startsWith("copied") && (
                         <span className="block text-[11px] text-muted-foreground">changed {when(c.updatedAt)} by {c.updatedByEmail}</span>
                       )}
+                      {c.partPays && <Badge variant="outline" className="ml-2">Part payments earn</Badge>}
                       {c.set && !hasInr(c, tlPaid) && <span className="block text-[11px] text-muted-foreground">No INR amounts yet — a rupee payment pays the AED ones</span>}
                     </td>
                     <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground">{aed(c.fee)}</td>
@@ -499,6 +500,8 @@ function CourseDialog({ code, tlPaid, course, onClose }: { code: string; tlPaid:
   const [meet, setMeet] = useState({
     mentor: String(course.meeting?.mentor ?? 0), sales: String(course.meeting?.sales ?? 0), tl: String(course.meeting?.tl ?? 0), sm: String(course.meeting?.sm ?? 0),
   });
+  // Part payments earn commission (2026-12-03): each payment earns its share, instead of waiting for the full payment.
+  const [partPays, setPartPays] = useState(course.partPays === true);
   const m = { mentor: Number(meet.mentor), sales: Number(meet.sales), tl: tlPaid ? Number(meet.tl) : 0, sm: Number(meet.sm) };
   const meetBad = meetingOn && (Object.values(m).some((n) => !Number.isFinite(n) || n < 0) || !(m.mentor > 0));
   const meetSum = Math.round((m.sales + m.tl + m.sm) * 100) / 100;
@@ -542,11 +545,23 @@ function CourseDialog({ code, tlPaid, course, onClose }: { code: string; tlPaid:
             </>
           )}
         </div>
+        <div className="space-y-1 rounded-md border border-border p-3">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={partPays} onChange={(e) => setPartPays(e.target.checked)} />
+            Part payments earn commission
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {partPays
+              ? "Each payment on a sale of this course earns its share of the commission in the month it comes in."
+              : "Off: a sale earns nothing until the client has paid in full, then all of it in that month."}
+            {" "}Only for sales counted from now on.
+          </p>
+        </div>
         {bad && !meetOff && <p className="text-sm text-destructive">Amounts are numbers, 0 or more{meetingOn ? ", and the mentor's fee more than 0" : ""}.</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={bad || save.isPending}
-            onClick={() => save.mutate({ path: `courses/${course.id}`, body: { ...values, tl: tlPaid ? values.tl : 0, tlInr: tlPaid ? values.tlInr : 0, meeting: meetingOn ? m : null } })}>
+            onClick={() => save.mutate({ path: `courses/${course.id}`, body: { ...values, tl: tlPaid ? values.tl : 0, tlInr: tlPaid ? values.tlInr : 0, meeting: meetingOn ? m : null, partPays } })}>
             {save.isPending ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>

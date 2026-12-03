@@ -625,7 +625,7 @@ export interface PlanPerson { id: string; name: string }
 export interface RootCommissionPlan {
   tlSlab: boolean;
   /** `…Inr` (2026-11-13): what the part of a sale paid in rupees pays each position; 0 or absent (a server before) = none set. */
-  courses: Array<CommissionPlanRow & CommissionInrAmounts & { set: boolean; inCrm: boolean; updatedAt: string | null; updatedByEmail: string }>;
+  courses: Array<CommissionPlanRow & CommissionInrAmounts & { /** Part payments earn commission (2026-12-03). */ partPays?: boolean; set: boolean; inCrm: boolean; updatedAt: string | null; updatedByEmail: string }>;
   salesManager: PlanPerson | null;
   excluded: PlanPerson[];
   slabs: { from: string; sales: CommissionSlabRow[]; tl: CommissionSlabRow[]; sm: CommissionSlabRow[]; updatedAt: string | null; updatedByEmail: string };
