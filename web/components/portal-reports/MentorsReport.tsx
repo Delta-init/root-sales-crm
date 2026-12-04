@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { api } from "@/lib/axios";
 import { cn } from "@/lib/utils";
 import { BreakdownDialog, MeetingsTab, Opens, ProgramsTab, type Spec } from "@/components/portal-reports/MentorBreakdown";
+import { MeetingsClosedView } from "@/components/portal-reports/MeetingsClosed";
 
 /**
  * Reports → Mentors (the user, 2026-10-24: "the mentors report, same as the CS Portal's"): every mentor, day
@@ -178,6 +179,9 @@ export function MentorsReportView() {
   const [open, setOpen] = useState<string | null>(null);
   // Mentors, Programs or Meetings (2026-10-27), and the breakdown window that is open, if any.
   const [tab, setTab] = useState<"mentors" | "programs" | "meetings">("mentors");
+  // The Meetings tab: closed or not, month by month (2026-12-04, its own months) or by category (the dates above).
+  const [meetView, setMeetView] = useState<"closed" | "category">("closed");
+  const ownMonths = tab === "meetings" && meetView === "closed";
   const [spec, setSpec] = useState<Spec | null>(null);
   const [from, to] = range;
   const q = useQuery({
@@ -232,7 +236,7 @@ export function MentorsReportView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-2">
+      {!ownMonths && <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label="Dates">
           {PRESETS.map(([k, l]) => <Button key={k} size="sm" variant={preset === k ? "default" : "outline"} onClick={() => pick(k)}>{l}</Button>)}
         </div>
@@ -243,30 +247,37 @@ export function MentorsReportView() {
           <span className="text-xs text-muted-foreground">Dubai days</span>
           <Button variant="outline" size="sm" onClick={() => q.refetch()} disabled={q.isFetching}><RefreshCw className={cn(q.isFetching && "animate-spin")} /> Refresh</Button>
         </div>
-      </div>
+      </div>}
 
-      {data?.lms && !data.lms.available && (
+      {!ownMonths && data?.lms && !data.lms.available && (
         <p className="flex gap-2 rounded-xl border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />LMS figures aren&apos;t available: {data.lms.message}. Commission still shows.</p>
       )}
 
-      {q.isError ? (
-        <Card className="border-amber-500/40 bg-amber-500/5">
-          <CardContent className="flex gap-3 pt-6 text-sm">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-            {message(q.error, q.error instanceof AxiosError && q.error.response?.status === 404 ? "Root's server is still on the previous version — this tab shows once it is updated." : "Could not load the report. Refresh in a moment.")}
-          </CardContent>
-        </Card>
-      ) : (
-        <>
-          {/* Mentors, Programs, Meetings (2026-10-27). */}
+      <>
+          {/* Mentors, Programs, Meetings (2026-10-27). The mentors' figures failing hides only the Mentors view (2026-12-04):
+              Programs and Meetings ask for their own. */}
           <div className="flex flex-wrap gap-1" role="group" aria-label="View">
             {([["mentors", "Mentors"], ["programs", "Programs"], ["meetings", "Meetings"]] as const).map(([k, l]) => (
               <Button key={k} size="sm" variant={tab === k ? "default" : "outline"} onClick={() => setTab(k)}>{l}</Button>
             ))}
           </div>
           {tab === "programs" && <ProgramsTab from={from} to={to} onOpen={setSpec} />}
-          {tab === "meetings" && <MeetingsTab from={from} to={to} />}
-          {tab === "mentors" && <>
+          {tab === "meetings" && <>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Meetings view">
+              {([["closed", "Closed or not · month by month"], ["category", "By category"]] as const).map(([k, l]) => (
+                <Button key={k} size="sm" variant={meetView === k ? "secondary" : "ghost"} onClick={() => setMeetView(k)}>{l}</Button>
+              ))}
+            </div>
+            {meetView === "closed" ? <MeetingsClosedView /> : <MeetingsTab from={from} to={to} />}
+          </>}
+          {tab === "mentors" && (q.isError ? (
+            <Card className="border-amber-500/40 bg-amber-500/5">
+          <CardContent className="flex gap-3 pt-6 text-sm">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+            {message(q.error, q.error instanceof AxiosError && q.error.response?.status === 404 ? "Root's server is still on the previous version — this tab shows once it is updated." : "Could not load the report. Refresh in a moment.")}
+          </CardContent>
+            </Card>
+          ) : <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
             {cards.map(([label, value, sub, kind, has]) => (
               <button key={label} type="button" disabled={!has || q.isLoading} className="text-left disabled:cursor-default"
@@ -345,9 +356,8 @@ export function MentorsReportView() {
               </div>
             </CardContent>
           </Card>
-          </>}
-        </>
-      )}
+          </>)}
+      </>
       <BreakdownDialog spec={spec} onClose={() => setSpec(null)} />
     </div>
   );

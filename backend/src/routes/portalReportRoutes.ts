@@ -4,6 +4,7 @@ import { salesPortals } from "../services/salesPendingService.js";
 import { csReport, csStudentWorkflow, csStudentWorkflowStudents, mentorReport, mentorReportDetails, mentorReviews } from "../services/cseService.js";
 import { salesLeadWorkflow, salesLeadWorkflowLeads, salesReport } from "../services/salesReportService.js";
 import { financeReport } from "../services/financeReportService.js";
+import { meetingsReport } from "../services/meetingsReportService.js";
 import { hrmsReport } from "../services/hrmsReportService.js";
 import { courseProgress, studentReport } from "../services/studentReportService.js";
 import { sendSuccess, sendError } from "../utils/response.js";
@@ -118,6 +119,17 @@ router.get("/mentors/details", requireReportTab("mentors"), async (req: Authenti
 router.get("/mentors/reviews", requireReportTab("mentors"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     sendSuccess(res, "Mentor reviews", await mentorReviews(req.query as Record<string, unknown>));
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status) return sendError(res, (error as Error).message, status);
+    next(error);
+  }
+});
+/* Every mentor meeting in the days — who held it, who booked it and from where, and whether it closed — from the LMS,
+   CS Portal and the sales CRMs (2026-12-04, services/meetingsReportService.ts). */
+router.get("/mentors/meetings", requireReportTab("mentors"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, "Meetings report", await meetingsReport(req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
