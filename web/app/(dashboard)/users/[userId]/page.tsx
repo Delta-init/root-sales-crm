@@ -103,6 +103,14 @@ export default function PersonAccessPage() {
     },
   });
 
+  /* The Salespeople page, every CRM, view-only (2026-12-04). */
+  const setSalespeopleAccess = useMutation({
+    mutationFn: async (on: boolean) => api.patch(`/access/${userId}/salespeople`, { on }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["person-access", userId] });
+    },
+  });
+
   const setPortalRole = useMutation({
     mutationFn: async (role: PortalRole) =>
       api.patch(`/access/${userId}/role`, { role }),
@@ -230,6 +238,21 @@ export default function PersonAccessPage() {
                 <option value="none">No access</option>
                 <option value="view">View</option>
                 <option value="manage">Manage</option>
+              </select>
+            </label>
+          )}
+          {person.role !== "root_admin" && (
+            <label className="flex items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">Salespeople</span>
+              <select
+                value={person.salespeopleAccess ? "on" : "off"}
+                disabled={setSalespeopleAccess.isPending}
+                onChange={(e) => setSalespeopleAccess.mutate(e.target.value === "on")}
+                className="h-8 rounded-md border border-border bg-background px-2 text-xs disabled:opacity-50"
+                title="Whether they may open Sales → Salespeople (every CRM, view-only)"
+              >
+                <option value="off">No access</option>
+                <option value="on">View all CRMs</option>
               </select>
             </label>
           )}

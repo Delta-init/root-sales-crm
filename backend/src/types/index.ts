@@ -52,6 +52,7 @@ export interface IAdminUser extends Document {
   trafficAccess: TrafficAccess;
   pendingAccess: PendingTab[];
   reportAccess: ReportTab[];
+  salespeopleAccess: boolean;
   lastLoginAt: Date | null;
   comparePassword(candidate: string): Promise<boolean>;
 }
@@ -217,6 +218,7 @@ export type AuditAction =
   | "traffic_access_changed"
   | "pending_access_changed"
   | "report_access_changed"
+  | "salespeople_access_changed"
   // A backup started by hand, and an archive taken home — each is a whole portal's data.
   | "backup_run"
   | "backup_downloaded"
@@ -411,6 +413,8 @@ export interface JwtPayload {
   pendingAccess?: PendingTab[];
   /** The Reports tabs they were given (2026-10-27); read from the record like the rest. */
   reportAccess?: ReportTab[];
+  /** The Salespeople page, every CRM, view-only (2026-12-04); read from the record like the rest. */
+  salespeopleAccess?: boolean;
 }
 
 /** A sales rep's session. Distinct from an admin's — `kind` is what stops an

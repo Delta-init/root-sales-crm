@@ -69,6 +69,11 @@ const adminUserSchema = new Schema<IAdminUser>(
       type: [{ type: String, enum: REPORT_TABS }],
       default: [],
     },
+    /*
+     * The Salespeople page, for somebody who is not a root admin (2026-12-04): every CRM's salespeople, view-only —
+     * a Sales Manager may look across all the CRMs. Off by default, like every other door here.
+     */
+    salespeopleAccess: { type: Boolean, default: false },
     lastLoginAt: { type: Date, default: null },
   },
   { timestamps: true, versionKey: false }

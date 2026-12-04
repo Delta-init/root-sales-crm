@@ -23,6 +23,8 @@ export interface NavLink {
   pending?: boolean;
   /** Shown to root admins and to anybody given a Reports tab (2026-10-27). */
   reports?: boolean;
+  /** Shown to root admins and to anybody given Salespeople access (2026-12-04). */
+  salespeople?: boolean;
 }
 
 export interface NavItem extends Partial<NavLink> {
@@ -74,7 +76,7 @@ export const NAV: NavItem[] = [
       // Amounts typed for a Bangalore employee that the CS TV shows like payments — on the Dubai TV, Bangalore's or both (2026-11-14).
       { href: "/cs-tv-amounts", label: "CS TV amounts", icon: MonitorUp, rootOnly: true },
       // Everyone in the sales CRMs, each with their own page (2026-10-11).
-      { href: "/salespeople", label: "Salespeople", icon: Users2, rootOnly: true },
+      { href: "/salespeople", label: "Salespeople", icon: Users2, salespeople: true },
       // Gifts for reaching the month's target in the sales CRMs: targets, the shelf, the gifts chosen (2026-11-04).
       { href: "/rewards", label: "Gift rewards", icon: Gift, rootOnly: true },
       // CS Portal's CSEs: students, deposits, commission and what waits on each (2026-10-11) — in Sales since 2026-10-17.
@@ -141,13 +143,14 @@ export const NAV: NavItem[] = [
  * sees Sales with just Lead traffic in it, and somebody with nothing in a group
  * does not see an empty one.
  */
-export function navFor(admin: { role: string; trafficAccess?: string; pendingAccess?: string[]; reportAccess?: string[] } | null): NavItem[] {
+export function navFor(admin: { role: string; trafficAccess?: string; pendingAccess?: string[]; reportAccess?: string[]; salespeopleAccess?: boolean } | null): NavItem[] {
   const root = admin?.role === "root_admin";
   const traffic = root || (!!admin?.trafficAccess && admin.trafficAccess !== "none");
   const pending = root || (admin?.pendingAccess ?? []).length > 0;
   const reports = root || (admin?.reportAccess ?? []).length > 0;
-  const canSee = (x: { rootOnly?: boolean; traffic?: boolean; pending?: boolean; reports?: boolean }) =>
-    (x.traffic ? traffic : x.pending ? pending : x.reports ? reports : !x.rootOnly || root);
+  const salespeople = root || admin?.salespeopleAccess === true;
+  const canSee = (x: { rootOnly?: boolean; traffic?: boolean; pending?: boolean; reports?: boolean; salespeople?: boolean }) =>
+    (x.traffic ? traffic : x.pending ? pending : x.reports ? reports : x.salespeople ? salespeople : !x.rootOnly || root);
   return NAV.flatMap((item) => {
     if (!item.children) return canSee(item) ? [item] : [];
     if (item.rootOnly && !root) return [];

@@ -48,6 +48,8 @@ export interface Admin {
   pendingAccess?: PendingTab[];
   /** The Reports tabs they were given (2026-10-27). Root admins see every one. */
   reportAccess?: ReportTab[];
+  /** The Salespeople page, every CRM, view-only (2026-12-04). Root admins have it. */
+  salespeopleAccess?: boolean;
   lastLoginAt: string | null;
 }
 
@@ -324,6 +326,7 @@ export interface PersonDetail {
     trafficAccess?: TrafficAccess;
     pendingAccess?: PendingTab[];
     reportAccess?: ReportTab[];
+    salespeopleAccess?: boolean;
   };
   targets: TargetView[];
 }

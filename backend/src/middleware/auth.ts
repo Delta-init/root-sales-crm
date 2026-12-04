@@ -32,7 +32,7 @@ export const authenticate = async (
     // Hit the DB on every request rather than trusting the token alone. This
     // endpoint set can open three production CRMs, so revoking an admin has to
     // take effect immediately, not whenever their token happens to expire.
-    const admin = await AdminUser.findById(decoded.adminId).select("status role email trafficAccess pendingAccess reportAccess");
+    const admin = await AdminUser.findById(decoded.adminId).select("status role email trafficAccess pendingAccess reportAccess salespeopleAccess");
     if (!admin) {
       sendError(res, "Admin no longer exists", 401);
       return;
@@ -61,6 +61,7 @@ export const authenticate = async (
       trafficAccess: admin.trafficAccess ?? "none",
       pendingAccess: admin.pendingAccess ?? [],
       reportAccess: admin.reportAccess ?? [],
+      salespeopleAccess: admin.salespeopleAccess === true,
       ...(decoded.impersonatedBy ? { impersonatedBy: decoded.impersonatedBy } : {}),
     };
 
@@ -143,6 +144,16 @@ export const requireReportTab =
     }
     next();
   };
+
+/** The Salespeople page: root admins, and whoever was given it (Users → their page, 2026-12-04). */
+export const requireSalespeopleAccess = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+  const a = req.admin;
+  if (!a || (a.role !== "root_admin" && a.salespeopleAccess !== true)) {
+    sendError(res, "You do not have access to Salespeople", 403);
+    return;
+  }
+  next();
+};
 
 /** Somebody who may open any sales CRM's Pending tab — the list of them is then cut to theirs. */
 export const requireAnySalesPending = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {

@@ -1016,3 +1016,34 @@ export const deleteMany = async (req: AuthenticatedRequest, res: Response, next:
     sendSuccess(res, `${done.length} removed`, { done, skipped, grantsRemoved });
   } catch (err) { next(err); }
 };
+
+/** Whether somebody may open the Salespeople page — every CRM, view-only (2026-12-04). Root admins have it already. */
+export const setSalespeopleAccess = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = String(req.params["userId"] ?? "");
+    const on = (req.body as { on?: unknown })?.on;
+    if (typeof on !== "boolean") {
+      sendError(res, "on must be true or false", 400);
+      return;
+    }
+    const person = await AdminUser.findById(userId).select("email role salespeopleAccess");
+    if (!person) { sendError(res, "No such person", 404); return; }
+    if (person.role === "root_admin") {
+      sendError(res, "Root admins already see Salespeople", 409);
+      return;
+    }
+
+    const before = person.salespeopleAccess === true;
+    person.salespeopleAccess = on;
+    await person.save();
+
+    await record(req, "salespeople_access_changed", {
+      adminId: req.admin!.adminId,
+      adminEmail: req.admin!.email,
+      org: null,
+      detail: `Salespeople for ${person.email}: ${before ? "on" : "off"} → ${on ? "on" : "off"}`,
+    });
+
+    sendSuccess(res, "Salespeople access updated", { id: String(person._id), salespeopleAccess: person.salespeopleAccess });
+  } catch (err) { next(err); }
+};

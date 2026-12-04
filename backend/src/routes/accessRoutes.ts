@@ -6,7 +6,7 @@ import {
   grant, provision, revoke, setRole,
   targetRoles, describePerson, setRoleInTarget, grantMany,
   setStatus, deletePerson, setStatusMany, deleteMany,
-  peoplePresence, impersonate, setTrafficAccess, setPendingAccess, setReportAccess,
+  peoplePresence, impersonate, setTrafficAccess, setPendingAccess, setReportAccess, setSalespeopleAccess,
 } from "../controllers/accessController.js";
 
 const router = Router();
@@ -63,6 +63,7 @@ router.patch("/:userId/role", setRole);
 router.patch("/:userId/traffic", setTrafficAccess);
 router.patch("/:userId/pending", setPendingAccess);
 router.patch("/:userId/reports", setReportAccess);
+router.patch("/:userId/salespeople", setSalespeopleAccess);
 router.patch("/:userId/:target/role", setRoleInTarget);
 
 export default router;
