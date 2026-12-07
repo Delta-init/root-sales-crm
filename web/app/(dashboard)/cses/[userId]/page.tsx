@@ -20,6 +20,7 @@ import type { CseDetail, EnrolmentFlow, MoneyByCurrency } from "@/lib/types";
 import { CseEnrolments } from "@/components/pending/EnrolmentFlow";
 import { MeetingsBookedCard } from "@/components/mentors/MeetingsBookedCard";
 import { PersonCallsCard } from "@/components/calls/PersonCallsCard";
+import { PersonPocketCard } from "@/components/pocket/PersonPocketCard";
 
 /**
  * One CSE (the user, 2026-10-11): their figures and the lists behind them —
@@ -239,6 +240,9 @@ export default function CsePage() {
 
           {/* Their 3CX calls in the period, from CS Portal (2026-11-18). */}
           <PersonCallsCard portal="commission" userId={userId} period={period} />
+
+          {/* Their Pocket recordings in the period (2026-12-07): root admins only — the card draws nothing for anybody else. */}
+          <PersonPocketCard portal="commission" userId={userId} email={d.person.email} period={period} />
 
           {/* The meetings they booked with the mentors, how each went, and the notes (2026-11-18). */}
           <MeetingsBookedCard email={d.person.email} period={period} />

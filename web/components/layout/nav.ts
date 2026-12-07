@@ -8,7 +8,7 @@
  */
 import type { LucideIcon } from "lucide-react";
 import {
-  ArrowRightLeft, BarChart3, CalendarDays, ClipboardCheck, ClipboardList, Coins, Columns2, DatabaseBackup, FileBarChart, Gauge, Gift, GraduationCap, Headset, Images, Inbox, LayoutGrid, Phone, MonitorPlay, MonitorUp, Shuffle, Tv, Users2,
+  ArrowRightLeft, BarChart3, CalendarDays, ClipboardCheck, ClipboardList, Coins, Columns2, DatabaseBackup, FileBarChart, Gauge, Gift, GraduationCap, Headset, Images, Inbox, LayoutGrid, Mic, Phone, MonitorPlay, MonitorUp, Shuffle, Tv, Users2,
   WalletCards,
 } from "lucide-react";
 
@@ -83,6 +83,8 @@ export const NAV: NavItem[] = [
       { href: "/cses", label: "CSEs", icon: Headset, rootOnly: true },
       // Every portal's 3CX calls and their recordings (2026-10-14).
       { href: "/calls", label: "3CX calls", icon: Phone, rootOnly: true },
+      // Pocket recordings: summaries, transcripts and audio, matched to the person and the client (2026-12-07).
+      { href: "/pocket", label: "Pocket recordings", icon: Mic, rootOnly: true },
       { href: "/tracker", label: "Daily tracker", icon: ClipboardList, rootOnly: true },
       // Where the Meta lead sheet's leads go: split between Delta and Draw.
       // Also for anybody a root admin has given lead-traffic access.

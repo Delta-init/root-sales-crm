@@ -19,6 +19,7 @@ import { SalespersonBreakdown, type SalesCard } from "@/components/salespeople/S
 import { BreakdownHint, cardButton } from "@/components/common/Breakdown";
 import { MeetingsBookedCard } from "@/components/mentors/MeetingsBookedCard";
 import { PersonCallsCard } from "@/components/calls/PersonCallsCard";
+import { PersonPocketCard } from "@/components/pocket/PersonPocketCard";
 
 /**
  * One salesperson (the user, 2026-10-11): the leads that reached them in the
@@ -229,6 +230,9 @@ export default function SalespersonPage() {
 
           {/* Their 3CX calls in the period, from their own CRM (2026-11-18). */}
           <PersonCallsCard portal={code} userId={userId} period={period} />
+
+          {/* Their Pocket recordings in the period (2026-12-07): root admins only — the card draws nothing for anybody else. */}
+          <PersonPocketCard portal={code} userId={userId} email={d.person.email} period={period} />
 
           {/* The meetings they booked with the mentors, how each went, and the notes (2026-11-18). */}
           <MeetingsBookedCard email={d.person.email} period={period} />
