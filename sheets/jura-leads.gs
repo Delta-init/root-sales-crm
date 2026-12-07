@@ -15,7 +15,14 @@
  *                              Course, status, remarks and follow-ups go into
  *                              the CRM lead's note, as the old script did.
  *   Meta's lead forms          id | created_time | … | full_name | phone_number
- *                              | email | … — the ad and ad set go into the note.
+ *                              | email | … — the ad and ad set go into the note,
+ *                              and so does each of the form's own questions (any
+ *                              header with a "?") with the lead's answer, e.g.
+ *                              "What is your professional background?: Other".
+ *
+ * The same script, as it is, also serves a second sheet for Jura (the JURA
+ * Quality lead form): paste it there with the same Script properties. Both
+ * sheets are "Jura leads" on Root.
  *
  * The answer is written into the tab's "CRM Sync" column (made if missing):
  *
@@ -83,7 +90,8 @@ function key_(h) {
 function headerMap_(sheet) {
   var lastCol = sheet.getLastColumn();
   if (lastCol < 1 || sheet.getLastRow() < 1) return null;
-  var h = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(key_);
+  var heads = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(text_);
+  var h = heads.map(key_);
   var at = function (pred) { for (var i = 0; i < h.length; i++) if (h[i] && pred(h[i])) return i; return -1; };
   var all = function (pred) { var out = []; for (var i = 0; i < h.length; i++) if (h[i] && pred(h[i])) out.push(i); return out; };
   var m = {
@@ -101,6 +109,9 @@ function headerMap_(sheet) {
     status: at(function (x) { return x === "status"; }),
     remarks: at(function (x) { return x === "remarks" || x === "remark"; }),
     followUps: all(function (x) { return x.indexOf("follow up") === 0 || x.indexOf("follow-up") === 0; }),
+    // A Meta form's own questions: their header is the question, with a "?".
+    questions: all(function (x) { return x.indexOf("?") !== -1; }),
+    heads: heads,
     sync: at(function (x) { return x === SYNC_HEADER.toLowerCase(); }),
     width: h.length,
   };
@@ -119,10 +130,26 @@ function syncColumn_(sheet, m, create) {
   return col;
 }
 
-/** What a hand-kept row says beside the name and number, as the CRM note's first lines. */
+/** Meta's way of writing a question or a picked answer, as words: "-_improve_job_opportunities" → "Improve job opportunities". */
+function words_(s) {
+  var t = String(s || "").replace(/_/g, " ").replace(/\s+/g, " ").replace(/^[\s\-]+|[\s\-]+$/g, "");
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
+}
+
+/** Meta's test leads fill every answer with "<test lead: dummy data for …>". */
+function isDummy_(s) {
+  var t = String(s || "").toLowerCase();
+  return t.indexOf("<test") !== -1 || t.indexOf("dummy data") !== -1;
+}
+
+/** What a row says beside the name and number, as the CRM note's first lines: the form's answers, then a hand-kept row's columns. */
 function details_(r, m) {
   var cell = function (i) { return i === -1 ? "" : r[i] || ""; };
   var lines = [];
+  m.questions.forEach(function (i) {
+    var answer = cell(i);
+    if (answer && !isDummy_(answer)) lines.push(words_(m.heads[i]) + ": " + words_(answer));
+  });
   if (cell(m.course)) lines.push("Course: " + cell(m.course));
   if (cell(m.status)) lines.push("Status: " + cell(m.status));
   if (cell(m.remarks)) lines.push("Remarks: " + cell(m.remarks));
