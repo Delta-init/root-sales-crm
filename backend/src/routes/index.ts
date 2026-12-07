@@ -30,6 +30,7 @@ import walletRoutes from "./walletRoutes.js";
 import rewardRoutes from "./rewardRoutes.js";
 import mentorKpiRoutes from "./mentorKpiRoutes.js";
 import reportOrgRoutes from "./reportOrgRoutes.js";
+import pocketRoutes from "./pocketRoutes.js";
 
 const router = Router();
 
@@ -78,6 +79,9 @@ router.use("/wallet", walletRoutes);
 router.use("/rewards", rewardRoutes);
 // Mentor KPIs: the plan (weights, targets) kept and approved here, and every mentor's points worked out here (2026-11-09).
 router.use("/mentor-kpis", mentorKpiRoutes);
+// Pocket recordings (2026-12-07): Root's own copy of each, with who made it and who it was with — root admins.
+// Pocket's webhook is mounted in index.ts, ahead of the JSON body reader.
+router.use("/pocket", pocketRoutes);
 
 router.get("/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });

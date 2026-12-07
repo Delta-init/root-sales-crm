@@ -132,6 +132,27 @@ const envSchema = z.object({
   TV_MEDIA_R2_BUCKET: z.string().default(""),
   /** Set only to point somewhere other than R2 (the check's stand-in). */
   TV_MEDIA_R2_ENDPOINT: z.string().default(""),
+
+  /*
+   * Pocket (the user, 2026-12-07: "only in root"): the Pocket recorder's meetings and calls — transcript, summary,
+   * action items — kept and shown in Root alone (Sales → Pocket recordings); no other portal is changed.
+   *
+   * POCKET_API_KEY is Pocket's organization key (named "abshar-api" in Pocket), sent as a Bearer token. A key reads
+   * the recordings its creator can read — everybody's only when an Enterprise superadmin made it.
+   * POCKET_WEBHOOK_SECRET is the signing secret Pocket shows once, when the webhook is made in its app; deliveries
+   * without a good signature are refused. Pocket never sends a failed delivery again, so Root also asks Pocket every
+   * POCKET_POLL_MINUTES. POCKET_SYNC_FROM (YYYY-MM-DD, Dubai): nothing recorded before that day is taken; unset, the
+   * moment Pocket was first switched on here. POCKET_API_URL only for the check's stand-in.
+   *
+   * Unset keys leave Pocket off and the page says so — never a portal that refuses to boot. POCKET_WORKER=false keeps
+   * a second process sharing the database from asking Pocket as well.
+   */
+  POCKET_API_KEY: z.string().default(""),
+  POCKET_WEBHOOK_SECRET: z.string().default(""),
+  POCKET_API_URL: z.string().default("https://public.heypocketai.com/api/v1"),
+  POCKET_SYNC_FROM: z.string().default(""),
+  POCKET_POLL_MINUTES: z.string().default("10"),
+  POCKET_WORKER: z.string().default("true"),
 });
 
 const parsed = envSchema.safeParse(process.env);

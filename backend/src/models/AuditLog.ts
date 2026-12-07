@@ -74,6 +74,10 @@ const auditLogSchema = new Schema<IAuditLog>(
         "backup_stopped",
         "backup_finish_requested",
         "backup_restarted",
+        // Pocket recordings (2026-12-07): a client named by hand, a recording taken out as not work, a Pocket user mapped.
+        "pocket_client_set",
+        "pocket_recording_removed",
+        "pocket_person_mapped",
       ],
       required: true,
     },

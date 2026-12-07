@@ -12,6 +12,8 @@ import { errorHandler, notFound } from "./middleware/errorHandler.js";
 import { startTrafficWorker } from "./services/trafficService.js";
 import { startBackupWorker } from "./services/backupService.js";
 import { startMentorKpiWorker } from "./services/mentorKpiService.js";
+import pocketWebhookRoutes from "./routes/pocketWebhookRoutes.js";
+import { startPocketWorker } from "./services/pocketService.js";
 
 const app = express();
 
@@ -20,6 +22,10 @@ app.set("trust proxy", 1); // behind nginx — needed for real client IPs in the
 // The office TVs' photos and videos (2026-11-02): open to the other portals' TV pages, so ahead of helmet's
 // same-origin rules and the CORS allow-list (routes/tvPublicRoutes.ts).
 app.use("/api/v1/public/tv", tvPublicRoutes);
+
+// Pocket's webhook (2026-12-07): its signature is over the raw bytes, so ahead of the JSON body reader below
+// (routes/pocketWebhookRoutes.ts). Only POST /api/v1/public/pocket/webhook stops here; anything else goes on.
+app.use("/api/v1/public/pocket", pocketWebhookRoutes);
 
 app.use(helmet());
 app.use(cors(corsOptions));
@@ -53,6 +59,8 @@ const start = async () => {
   startBackupWorker();
   // Last month's mentor KPIs frozen on the 1st. MENTOR_KPI_WORKER=false for a second process.
   startMentorKpiWorker();
+  // Pocket recordings asked of Pocket every few minutes, while a key is set. POCKET_WORKER=false for a second process.
+  startPocketWorker();
 };
 
 start();
