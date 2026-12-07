@@ -4,6 +4,7 @@ import {
   applySlabsFrom, clearTeamCourse, commissionPlans, compareMonth, previewSlabsFrom, saveCourse, saveSettings, saveSlabs, saveTeamCourse, saveTeamSlabs,
 } from "../services/commissionPlanService.js";
 import { validMonth } from "../services/crmCommissionService.js";
+import { csPortalPlans } from "../services/csPortalPlanService.js";
 import { record } from "../services/auditService.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 import type { AuthenticatedRequest, OrgCode } from "../types/index.js";
@@ -13,6 +14,20 @@ export const plans = async (_req: AuthenticatedRequest, res: Response, next: Nex
   try {
     sendSuccess(res, "Commission plans", await commissionPlans());
   } catch (error) {
+    next(error);
+  }
+};
+
+/* GET /commission-plans/cs-portal — CS Portal's plans as they pay, read only (2026-12-07). */
+export const csPortal = async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, "CS Portal commission plans", await csPortalPlans());
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status) {
+      sendError(res, (error as Error).message, status);
+      return;
+    }
     next(error);
   }
 };

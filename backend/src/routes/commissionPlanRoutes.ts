@@ -1,6 +1,6 @@
 import { Router } from "express";
 import {
-  applyFrom, compare, deleteTeamCourse, deleteTeamSlabs, plans, previewApplyFrom, putCourse, putSettings, putSlabs, putTeamCourse, putTeamSlabs,
+  applyFrom, compare, csPortal, deleteTeamCourse, deleteTeamSlabs, plans, previewApplyFrom, putCourse, putSettings, putSlabs, putTeamCourse, putTeamSlabs,
 } from "../controllers/commissionPlanController.js";
 import { authenticate, requireRole } from "../middleware/auth.js";
 
@@ -13,6 +13,8 @@ const router = Router();
 router.use(authenticate, requireRole("root_admin"));
 
 router.get("/", plans);
+// CS Portal's plans as they pay, read only (2026-12-07) — before the /:code routes.
+router.get("/cs-portal", csPortal);
 // Root's figures beside the CRM's for a month (stage 2) — before a CRM is switched to Root's.
 router.get("/:code/compare", compare);
 router.put("/:code/courses/:courseId", putCourse);

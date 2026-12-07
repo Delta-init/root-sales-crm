@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { api, apiErrorMessage } from "@/lib/axios";
 import { inrText, showsInr } from "@/lib/utils";
 import type { CommissionCompare, CommissionCompareLine, CommissionSlabRow, CommissionTeamPlan, CrmCommissionPlan, RootCommissionPlan } from "@/lib/types";
+import CsPortalPlans from "@/components/commission/CsPortalPlans";
 
 /**
  * Commission plans. Each sales CRM's own plan, read only (the user, 2026-10-09), and — since 2026-11-01 ("one plan,
@@ -50,6 +51,8 @@ const monthLabel = (m: string) =>
 
 /** The CRM tab last looked at. */
 const TAB_STORE = "root.commission.crm";
+/** The CS Portal's plans, read only (2026-12-07) — a tab after the CRMs'. */
+const CS_TAB = "cs-portal";
 
 export default function CommissionPlansPage() {
   const plans = useQuery({
@@ -83,7 +86,8 @@ export default function CommissionPlansPage() {
   }
 
   const list = plans.data ?? [];
-  const plan = list.find((p) => p.code === tab) ?? list[0];
+  const isCs = tab === CS_TAB;
+  const plan = isCs ? undefined : list.find((p) => p.code === tab) ?? list[0];
   const tlPaid = plan?.tlRule !== "never";
   const root = plan?.root ?? null;
 
@@ -106,10 +110,15 @@ export default function CommissionPlansPage() {
             </Button>
           ))}
           {plans.isLoading && [0, 1, 2].map((i) => <Skeleton key={i} className="h-9 w-28" />)}
+          <Button size="sm" role="tab" aria-selected={isCs} variant={isCs ? "default" : "outline"} onClick={() => choose(CS_TAB)}>
+            CS Portal
+          </Button>
         </div>
       </motion.div>
 
-      {notYet(plans.error) && (
+      {isCs && <CsPortalPlans />}
+
+      {!isCs && notYet(plans.error) && (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
             The portal&apos;s server is still on the previous version, so this page has nothing to show yet. It works once the server is updated.
