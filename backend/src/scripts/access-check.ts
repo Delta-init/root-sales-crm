@@ -13,13 +13,37 @@
  *      for a rep: their records would belong to "Root Admin" and the CRM would
  *      not know who had been in it.
  *
- * Scratch database only.
+ * Since a member's launch asks the system itself whether they have an account
+ * there (83238dc), the systems are a stand-in here, answering /service/user.
+ *
+ * Run by access-check.sh. Scratch database only, and none of the real settings.
  */
+import { createServer } from "node:http";
 import mongoose from "mongoose";
 
 const uri = process.env.MONGODB_URI ?? "";
-if (!/127\.0\.0\.1|localhost/.test(uri) || !/e2e|test|scratch/i.test(uri)) {
-  console.error(`Refusing to run: MONGODB_URI must be a scratch database, got "${uri}"`);
+if (!/^mongodb:\/\/127\.0\.0\.1:\d+\/[^/?]*(e2e|scratch)/.test(uri)) {
+  // Not echoed: it may be the real one, password and all.
+  console.error("Refusing to run: MONGODB_URI must be a scratch database on 127.0.0.1. Run ./scripts/access-check.sh.");
+  process.exit(1);
+}
+/*
+ * backend/.env names the real systems, and run from the repo folder bun loads it
+ * by itself. Anything that can reach somewhere is set by the fixtures below, so
+ * finding one already set means the real settings are in: refuse, naming only
+ * the variables.
+ */
+const live = Object.entries(process.env)
+  .filter(([k, v]) => (v ?? "").trim() !== ""
+    && (/_(API_URL|APP_URL|SSO_SECRET|MONGODB_URI|SERVICE_EMAIL)$/.test(k) || /^SMTP_(HOST|USER|PASS)$/.test(k)))
+  .map(([k]) => k);
+if (live.length) {
+  console.error(`Refusing to run: real settings are loaded (${live.join(", ")}). Run ./scripts/access-check.sh, which starts from a folder with no .env.`);
+  process.exit(1);
+}
+const STANDIN_PORT = Number(process.env.E2E_STANDIN_PORT);
+if (!STANDIN_PORT) {
+  console.error("Refusing to run: E2E_STANDIN_PORT is not set. Run ./scripts/access-check.sh.");
   process.exit(1);
 }
 
@@ -41,6 +65,32 @@ const { accessService } = await import("../services/accessService.js");
 const { ssoService } = await import("../services/ssoService.js");
 const { SsoToken } = await import("../models/SsoToken.js");
 
+/*
+ * The systems, as one stand-in: each answers /service/user?email= with whether
+ * that person has an account there, the way the real ones do, and only to its
+ * own secret. `accounts` is what each holds; one in `silent` does not answer.
+ */
+const REP = "rep@e2e-test.com";
+const accounts: Record<string, Record<string, string>> = {
+  banglore: { [REP]: "active" },
+  hrms: { [REP]: "active" },
+};
+const silent = new Set<string>();
+const asked: { code: string; email: string }[] = [];
+const standin = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", "http://x");
+  const code = url.pathname.split("/")[1] ?? "";
+  const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
+  if (String(req.headers["x-portal-secret"] ?? "") !== `secret-for-${code}`) return send(401, { success: false, message: "Bad secret" });
+  if (url.pathname !== `/${code}/api/v1/service/user`) return send(404, { success: false, message: "Route not found" });
+  if (silent.has(code)) { req.socket.destroy(); return; }
+  const email = (url.searchParams.get("email") ?? "").toLowerCase();
+  asked.push({ code, email });
+  const status = accounts[code]?.[email];
+  send(200, { success: true, data: { exists: Boolean(status), inOrganization: Boolean(status), status: status ?? "", membershipStatus: null } });
+});
+await new Promise<void>((ok) => standin.listen(STANDIN_PORT, "127.0.0.1", ok));
+
 /** The three CRMs, the two finance organizations and HRMS. */
 const targets = [
   { code: "delta", kind: "crm", name: "Delta CRM" },
@@ -58,7 +108,8 @@ for (const t of targets) {
    */
   const key = t.code.toUpperCase().replace(/-/g, "_");
   process.env[`${key}_APP_URL`] = `https://${t.code}.example.com`;
-  process.env[`${key}_API_URL`] = `https://api-${t.code}.example.com`;
+  // Asked at launch, so the stand-in: never a real system, never a made-up host somewhere.
+  process.env[`${key}_API_URL`] = `http://127.0.0.1:${STANDIN_PORT}/${t.code}/api/v1`;
   process.env[`${key}_SSO_SECRET`] = `secret-for-${t.code}`;
   process.env[`${key}_SERVICE_EMAIL`] = "root@deltainstitutions.com";
 
@@ -114,22 +165,25 @@ step("Letting them through their own door, and no other");
 {
   const ok = await ssoService.launch(session(rep), "banglore", "127.0.0.1");
   check("a rep opens their own CRM", Boolean(ok.url), "no url");
+  check("...once the CRM itself says they have an account there",
+    asked.some((a) => a.code === "banglore" && a.email === REP), JSON.stringify(asked));
 
   const minted = await SsoToken.findOne({ org: "banglore" }).sort({ createdAt: -1 });
   // The point of the whole change: they arrive as themselves.
   check("...arriving as themselves, not the service account",
-    minted?.subjectEmail === "rep@e2e-test.com", `subject=${minted?.subjectEmail}`);
+    minted?.subjectEmail === REP, `subject=${minted?.subjectEmail}`);
   check("...under their own name", minted?.subjectName === "Banglore Rep", `name=${minted?.subjectName}`);
 
   let refused = "";
   try { await ssoService.launch(session(rep), "delta", "127.0.0.1"); }
   catch (e) { refused = (e as Error).message; }
-  check("a Banglore rep cannot open Delta's CRM", /do not have access/i.test(refused), `"${refused}"`);
+  check("a Banglore rep cannot open Delta's CRM, where they have no account",
+    /do not have an account in Delta CRM/i.test(refused), `"${refused}"`);
 
   let noFinance = "";
   try { await ssoService.launch(session(rep), "finance-hq", "127.0.0.1"); }
   catch (e) { noFinance = (e as Error).message; }
-  check("...nor finance, which nobody gave them", /do not have access/i.test(noFinance), `"${noFinance}"`);
+  check("...nor finance", /do not have an account/i.test(noFinance), `"${noFinance}"`);
 
   const hr = await ssoService.launch(session(rep), "hrms", "127.0.0.1");
   check("...but does reach HRMS", Boolean(hr.url), "no url");
@@ -137,6 +191,7 @@ step("Letting them through their own door, and no other");
 
 step("Keeping the other two roles as they were");
 {
+  const before = asked.length;
   const anywhere = await ssoService.launch(session(root), "draw", "127.0.0.1");
   check("a root admin still opens anything, with no rows at all", Boolean(anywhere.url));
   const minted = await SsoToken.findOne({ org: "draw" }).sort({ createdAt: -1 });
@@ -146,16 +201,43 @@ step("Keeping the other two roles as they were");
   let viewerRefused = "";
   try { await ssoService.launch(session(viewer), "delta", "127.0.0.1"); }
   catch (e) { viewerRefused = (e as Error).message; }
-  check("a viewer opens nothing", /do not have access/i.test(viewerRefused), `"${viewerRefused}"`);
+  check("a viewer opens nothing", /cannot open these systems/i.test(viewerRefused), `"${viewerRefused}"`);
+  check("...and neither of them makes Root ask the system anything", asked.length === before, JSON.stringify(asked.slice(before)));
 }
 
 step("Closing a door");
 {
+  /*
+   * Since 83238dc the door is the system's own answer, asked at each launch:
+   * somebody with an account in a CRM can sign into it with their own password
+   * anyway. Root's access row still decides provisioning and the users screen.
+   */
   await accessService.revoke(String(rep._id), "banglore");
-  let after = "";
+  check("revoking takes the access row away",
+    (await Access.countDocuments({ user: rep._id, target: "banglore" })) === 0);
+  const still = await ssoService.launch(session(rep), "banglore", "127.0.0.1");
+  check("...while somebody who still has an account there opens it, as their password would", Boolean(still.url));
+
+  accounts.banglore![REP] = "inactive";
+  let switchedOff = "";
   try { await ssoService.launch(session(rep), "banglore", "127.0.0.1"); }
-  catch (e) { after = (e as Error).message; }
-  check("revoking shuts it immediately", /do not have access/i.test(after), `"${after}"`);
+  catch (e) { switchedOff = (e as Error).message; }
+  check("an account switched off in the CRM shuts the door on the next click",
+    /account in Banglore CRM is inactive/i.test(switchedOff), `"${switchedOff}"`);
+
+  delete accounts.banglore![REP];
+  let removed = "";
+  try { await ssoService.launch(session(rep), "banglore", "127.0.0.1"); }
+  catch (e) { removed = (e as Error).message; }
+  check("...and one removed there", /do not have an account in Banglore CRM/i.test(removed), `"${removed}"`);
+
+  accounts.banglore![REP] = "active";
+  silent.add("banglore");
+  let unanswered = "";
+  try { await ssoService.launch(session(rep), "banglore", "127.0.0.1"); }
+  catch (e) { unanswered = (e as Error).message; }
+  silent.delete("banglore");
+  check("a CRM that does not answer: refused, not opened", /could not be reached/i.test(unanswered), `"${unanswered}"`);
 
   // Deactivating somebody has to lock every door, not only the password one.
   await accessService.grant({
@@ -163,11 +245,12 @@ step("Closing a door");
     roleInTarget: "BDE", grantedBy: String(root._id),
   });
   await AdminUser.updateOne({ _id: rep._id }, { $set: { status: "inactive" } });
+  const beforeDeactivated = asked.length;
   let deactivated = "";
   try { await ssoService.launch(session(rep), "banglore", "127.0.0.1"); }
   catch (e) { deactivated = (e as Error).message; }
-  check("a deactivated account opens nothing, access rows or not",
-    /deactivated/i.test(deactivated), `"${deactivated}"`);
+  check("a deactivated account opens nothing, whatever the CRM says",
+    /deactivated/i.test(deactivated) && asked.length === beforeDeactivated, `"${deactivated}"`);
 }
 
 step("Granting and revoking, as the screen does it");
@@ -570,6 +653,7 @@ step("Letting a role in one system mean a role in another");
   check("two answers to one question are refused", dupe.length > 0, "a second rule was accepted");
 }
 
+await new Promise<void>((ok) => standin.close(() => ok()));
 await mongoose.disconnect();
 console.log("");
 if (failures) { console.log(`\x1b[31m${failures} of ${checks} checks failed\x1b[0m`); process.exit(1); }
