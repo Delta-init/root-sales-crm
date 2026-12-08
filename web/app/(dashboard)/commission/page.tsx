@@ -676,9 +676,17 @@ function TeamPlansCard({ code, name, tlPaid, root }: { code: string; name: strin
   const ownFrom = team.slabs.sales.length || team.slabs.tl.length ? team.slabs.from : null;
   const earlier = ownFrom ? payMonths().filter((m) => m < ownFrom && m < thisMonth) : [];
   const own = new Map(team.courses.map((c) => [c.id, c]));
-  // A team's own slabs: Sales Staff, and Team Leader where the portal has a TL slab — the Sales Manager is the portal's.
-  const roles = SLAB_ROLES.filter((r) => r.key === "sales" || (r.key === "tl" && root.tlSlab));
+  // A team's own slabs: Sales Staff and Team Leader — on a portal with no TL slab (Remote) too (2026-12-08), where its
+  // leader is otherwise on the Sales Staff slab. The Sales Manager's is the portal's.
+  const roles = SLAB_ROLES.filter((r) => r.key === "sales" || r.key === "tl");
   const base = `teams/${team.id}`;
+  // What a slab dialog opens with: the team's own rows, else the portal's — a first Team Leader slab on a portal with
+  // none (Remote) starts from the Sales Staff rows its leader is on now.
+  const startRows = (k: "sales" | "tl") => {
+    if (team.slabs[k].length) return team.slabs[k];
+    if (k === "tl" && !root.tlSlab) return team.slabs.sales.length ? team.slabs.sales : root.slabs.sales;
+    return root.slabs[k];
+  };
   return (
     <Card>
       <CardHeader className="pb-3">
@@ -693,8 +701,9 @@ function TeamPlansCard({ code, name, tlPaid, root }: { code: string; name: strin
           </select>
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          A team can have its own amounts per course and its own Sales Staff{root.tlSlab ? " and Team Leader" : ""} slabs. Anything not set for it — and every
+          A team can have its own amounts per course and its own Sales Staff and Team Leader slabs. Anything not set for it — and every
           team without a plan of its own — uses the plan above. Amounts count for sales from then on; a slab from this month.
+          {!root.tlSlab && " A leader here is on the Sales Staff slab, unless their team has a Team Leader slab of its own — then on it, counting the team's sales."}
         </p>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -750,12 +759,19 @@ function TeamPlansCard({ code, name, tlPaid, root }: { code: string; name: strin
                     <SlabTable label={`${r.label} — ${team.name}'s own${team.slabs.from ? ` from ${monthLabel(team.slabs.from)}` : ""}`} rows={mine} onEdit={() => setSlab(r)} />
                     <Button size="sm" variant="ghost" className="mt-1 h-7 px-2 text-xs" disabled={undo.isPending}
                       onClick={() => undo.mutate({ path: `${base}/slabs/${r.key}`, remove: true })}>
-                      <Undo2 className="mr-1 h-3.5 w-3.5" /> Back on all teams&apos; slab from this month
+                      <Undo2 className="mr-1 h-3.5 w-3.5" /> {r.key === "tl" && !root.tlSlab ? "Back on the Sales Staff slab from this month" : "Back on all teams' slab from this month"}
                     </Button>
                   </>
                 ) : (
                   <>
-                    <div className="opacity-70"><SlabTable label={`${r.label} — all teams'`} rows={root.slabs[r.key]} /></div>
+                    {r.key === "tl" && !root.tlSlab ? (
+                      <div className="opacity-70">
+                        <p className="text-sm font-medium">{r.label}</p>
+                        <p className="mt-1 text-sm text-muted-foreground">{team.name}&apos;s leader is on the Sales Staff slab{team.slabs.sales.length ? ` — ${team.name}'s own` : ""}.</p>
+                      </div>
+                    ) : (
+                      <div className="opacity-70"><SlabTable label={`${r.label} — all teams'`} rows={root.slabs[r.key]} /></div>
+                    )}
                     <Button size="sm" variant="outline" className="mt-2 h-7" onClick={() => setSlab(r)}>
                       <Plus className="mr-1 h-3.5 w-3.5" /> Give {team.name} its own {r.label} slab
                     </Button>
@@ -778,7 +794,7 @@ function TeamPlansCard({ code, name, tlPaid, root }: { code: string; name: strin
       {course && <TeamCourseDialog code={code} tlPaid={tlPaid} team={team} course={course} own={own.get(course.id) ?? null} onClose={() => setCourse(null)} />}
       {slab && (
         <SlabDialog code={code} role={slab} onClose={() => setSlab(null)} path={`${base}/slabs/${slab.key}`} title={`${team.name} — ${slab.label} slab`}
-          rows={team.slabs[slab.key as "sales" | "tl"].length ? team.slabs[slab.key as "sales" | "tl"] : root.slabs[slab.key]} />
+          rows={startRows(slab.key as "sales" | "tl")} />
       )}
     </Card>
   );

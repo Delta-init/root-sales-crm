@@ -21,7 +21,8 @@
  *   Case 11 compare INR  the compare with the lines' rupee amounts (2026-11-20): a sale differing only in INR differs, one
  *                        the same in both is the same; My Pay's INR parts beside the AED ones, compared where the CRM
  *                        gives them
- *   Case 8b Remote's     the same for Remote CRM (2026-11-28): a team's own course amounts and Sales Staff slab; no TL slab
+ *   Case 8b Remote's     the same for Remote CRM (2026-11-28): a team's own course amounts and Sales Staff slab; a team's own
+ *                        TL slab (2026-12-08) puts its leader on it, every other leader on the Sales Staff slab as before
  *   Case 8  team plans   a team on a plan of its own in the Sales CRM (2026-11-03): its course amounts on its sales
  *                        (others on the portal's), its Sales Staff / TL slabs from this month (past months as they
  *                        were, someone in two teams and the SM on the portal's), back on the portal's, refusals
@@ -358,7 +359,22 @@ async function main() {
   check(`Remote Titans' own Sales Staff slab from ${month}: Mo on 3,300 + 100%, on Titans' slab`,
     put.status === 200 && row(now, "Mo")?.salary === 3300 && row(now, "Mo")?.percent === 100 && row(now, "Mo")?.slabTeam === "Titans", show([put.body?.message, row(now, "Mo"), rSalesBefore]));
   check("…Remote's Gladiators on Remote's own Sales Staff slab", row(now, "Ria")?.slabTeam === null, show(row(now, "Ria")));
-  check("a Remote team's own Team Leader slab: refused — Remote has none", (await call("PUT", `${rTeam}/slabs/tl`, root, { rows: [{ name: "Base", target: 0, salary: 1, percent: 1 }] })).status === 400);
+  // Remote has no TL slab: a leader is on the Sales Staff slab — until their team has a TL slab of its own (2026-12-08).
+  check("…Tom, Titans' leader, on Titans' Sales Staff slab while it has no TL slab", row(now, "Tom")?.role === "sales" && row(now, "Tom")?.salary === 3300, show(row(now, "Tom")));
+  put = await call("PUT", `${rTeam}/slabs/tl`, root, { rows: [{ name: "Base", target: 0, salary: 5500, percent: 80 }, { name: "Top", target: 50000, salary: 7000, percent: 100 }] });
+  now = (await call("GET", `/service/commission/pay?month=${month}`, as("remote"))).body?.data;
+  check("a Remote team's own Team Leader slab: Tom on it — 5,500 + 80%, next Top at 50,000, counting Titans' sales",
+    put.status === 200 && row(now, "Tom")?.role === "tl" && row(now, "Tom")?.salary === 5500 && row(now, "Tom")?.percent === 80 && row(now, "Tom")?.next?.name === "Top"
+    && row(now, "Tom")?.slabTeam === "Titans" && row(now, "Tom")?.teams?.join() === "Titans", show([put.body?.message, row(now, "Tom")]));
+  check("…Mo still on Titans' Sales Staff slab; Lena, Gladiators' leader, on Remote's Sales Staff slab as before",
+    row(now, "Mo")?.role === "sales" && row(now, "Mo")?.salary === 3300 && row(now, "Lena")?.role === "sales" && row(now, "Lena")?.slabTeam === null, show([row(now, "Mo"), row(now, "Lena")]));
+  sp = await call("GET", `/service/finance/slab-pay?month=${month}`, asFinance);
+  check("…finance's payroll pull: Tom as Team Leader, 5,500", spRow("remote", "Tom")?.role === "tl" && spRow("remote", "Tom")?.salary === 5500, show(spRow("remote", "Tom")));
+  check("Draw's teams still can't have one → 400", (await call("PUT", `/commission-plans/draw/teams/${W.teams.titans}/slabs/tl`, root, { rows: [{ name: "Base", target: 0, salary: 1, percent: 1 }] })).status === 400);
+  r = await call("DELETE", `${rTeam}/slabs/tl`, root);
+  now = (await call("GET", `/service/commission/pay?month=${month}`, as("remote"))).body?.data;
+  check("Titans' TL slab taken off: Tom back on Titans' Sales Staff slab, said so", r.status === 200 && row(now, "Tom")?.role === "sales" && row(now, "Tom")?.salary === 3300
+    && /Team Leader: back on the Sales Staff slab from/.test(r.body?.data?.find((p: Json) => p.code === "remote")?.root?.changes?.[0]?.detail ?? ""), show([row(now, "Tom"), r.body?.message]));
   r = await call("DELETE", `${rTeam}/slabs/sales`, root);
   now = (await call("GET", `/service/commission/pay?month=${month}`, as("remote"))).body?.data;
   check("Remote Titans back on Remote's slab: Mo as before", r.status === 200 && row(now, "Mo")?.salary === rSalesBefore?.salary && row(now, "Mo")?.slabTeam === null, show([row(now, "Mo"), rSalesBefore]));
@@ -584,7 +600,7 @@ async function main() {
     r.status === 200 && row(octTeam, "Tom")?.salary === 6000 && row(octTeam, "Tom")?.slabTeam === "Titans" && row(octTeam, "Lena")?.total === 4242.5, show([row(octTeam, "Tom"), row(octTeam, "Lena")]));
   const tView = r.body?.data?.find((p: Json) => p.code === "delta")?.root;
   check("…the page shows it in force from October; in the change list with what October had", tView?.teams?.find((t: Json) => t.name === "Titans")?.slabs?.from === "2026-10"
-    && /Titans · its slab in force from .+ now in force from October 2026 · October 2026 had: Sales Staff the portal's; Team Leader the portal's/.test(tView?.changes?.[0]?.detail ?? ""),
+    && /Titans · its slab in force from .+ now in force from October 2026 · October 2026 had: Sales Staff the portal's slab; Team Leader the portal's slab/.test(tView?.changes?.[0]?.detail ?? ""),
     show(tView?.changes?.[0]));
   sp = await call("GET", "/service/finance/slab-pay?month=2026-10", asFinance);
   check("…finance's payroll pull for October follows: Tom 6,000", spRow("delta", "Tom")?.salary === 6000, show(spRow("delta", "Tom")));

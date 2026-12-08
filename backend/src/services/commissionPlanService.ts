@@ -142,7 +142,14 @@ export const BUILT_IN_FROM = "2000-01";
  */
 export const TEAM_PLAN_PORTALS: PlanPortal[] = ["delta", "remote"];
 /** A team's own slabs: Sales Staff, and Team Leader where the portal has a TL slab — never the Sales Manager's. */
-export const teamSlabRolesOf = (portal: PlanPortal): PlanSlabRole[] => slabRolesOf(portal).filter((r) => r !== "sm");
+/*
+ * A team's own slabs: Sales Staff and Team Leader — on a portal with no TL slab (Remote) too (the user, 2026-12-08: "team
+ * leader salary also needed here"): there the leader of a team with its own TL slab is paid on it, every other leader
+ * on the Sales Staff slab as before. The Sales Manager's slab is never a team's.
+ */
+export const teamSlabRolesOf = (_portal: PlanPortal): PlanSlabRole[] => ["sales", "tl"];
+/** What a team without a slab of its own for a position is on: the portal's — a leader on Remote, its Sales Staff slab. */
+const theirsText = (portal: PlanPortal, role: PlanSlabRole) => (role === "tl" && !BUILT_IN[portal].tlSlab ? "the Sales Staff slab" : "the portal's slab");
 const SLAB_KEYS: PlanSlabRole[] = ["sales", "tl", "sm"];
 export const isPortal = (code: string): code is PlanPortal => code in BUILT_IN;
 export const slabRolesOf = (portal: PlanPortal): PlanSlabRole[] => (BUILT_IN[portal].tlSlab ? SLAB_KEYS : ["sales", "sm"]);
@@ -634,7 +641,7 @@ export async function saveTeamSlabs(code: string, teamId: string, role: string, 
   await doc.save();
   return rows
     ? `${nameOf(doc.portal)} · ${team.name} · ${ROLE_LABEL[r]} slab from ${month}: ${rowsText(rows)} (this team only)`
-    : `${nameOf(doc.portal)} · ${team.name} · ${ROLE_LABEL[r]}: back on the portal's slab from ${month}`;
+    : `${nameOf(doc.portal)} · ${team.name} · ${ROLE_LABEL[r]}: back on ${theirsText(doc.portal, r)} from ${month}`;
 }
 
 /*
@@ -684,7 +691,7 @@ export async function applyTeamSlabsFrom(code: string, teamId: string, month: st
   doc.updatedByEmail = by;
   await doc.save();
   const roles = teamSlabRolesOf(doc.portal) as PlanSlabRole[];
-  const had = roles.map((r) => `${ROLE_LABEL[r]} ${rowsOf(before?.[r]).length ? rowsText(rowsOf(before?.[r])) : "the portal's"}`).join("; ");
+  const had = roles.map((r) => `${ROLE_LABEL[r]} ${rowsOf(before?.[r]).length ? rowsText(rowsOf(before?.[r])) : theirsText(doc.portal, r)}`).join("; ");
   return `${nameOf(doc.portal)} · ${team.name} · its slab in force from ${monthName(now.from)} now in force from ${monthName(month)} · ${monthName(month)} had: ${had}`;
 }
 

@@ -488,7 +488,11 @@ export async function payRows(db: Connection, plan: ICommissionPlan, month: stri
   for (const u of users) {
     const user = String(u._id);
     const led = ledTeams(user);
-    const role: PlanSlabRole = user === sm ? "sm" : rules.tlSlab && led.some((t) => t.status === "active") ? "tl" : "sales";
+    const leads = led.filter((t) => t.status === "active");
+    // On a portal with no TL slab (Remote), a leader is on the Sales Staff slab — unless the one team they lead has a
+    // Team Leader slab of its own that month (2026-12-08): then on it, counting the team's sales as a TL slab does.
+    const ownTl = !rules.tlSlab && leads.length === 1 && slabsOf(String(leads[0]!._id)).own.includes("tl");
+    const role: PlanSlabRole = user === sm ? "sm" : (rules.tlSlab && leads.length > 0) || ownTl ? "tl" : "sales";
     const ledIds = new Set(led.map((t) => String(t._id)));
     const counts = (f: Fact) => (role === "sm" ? true : role === "tl" ? ledIds.has(f.team) && !excluded.has(f.closer) : f.closer === user);
     const mine = facts.filter(counts);
