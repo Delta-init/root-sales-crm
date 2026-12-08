@@ -1,7 +1,8 @@
 import type { Response, NextFunction } from "express";
 import { z } from "zod";
 import {
-  applySlabsFrom, clearTeamCourse, commissionPlans, compareMonth, previewSlabsFrom, saveCourse, saveSettings, saveSlabs, saveTeamCourse, saveTeamSlabs,
+  applySlabsFrom, applyTeamSlabsFrom, clearTeamCourse, commissionPlans, compareMonth, previewSlabsFrom, previewTeamSlabsFrom, saveCourse, saveSettings,
+  saveSlabs, saveTeamCourse, saveTeamSlabs,
 } from "../services/commissionPlanService.js";
 import { validMonth } from "../services/crmCommissionService.js";
 import { csPortalPlans } from "../services/csPortalPlanService.js";
@@ -68,6 +69,8 @@ const slabSchema = z.object({ rows: z.array(slabRowSchema).min(1, "A slab needs 
 const settingsSchema = z.object({
   salesManager: z.string().nullable(),
   excluded: z.array(z.string()).max(100),
+  /* On no salary slab (2026-12-08); left out by a page from before it, what is kept then stays. */
+  noSlab: z.array(z.string()).max(100).optional(),
 });
 
 /** A change saved, recorded against the root admin who made it, then the plans as they now stand. */
@@ -157,4 +160,29 @@ const applyFromSchema = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2
 export const applyFrom = save(
   (b) => applyFromSchema.safeParse(b),
   (req, data: z.infer<typeof applyFromSchema>, by) => applySlabsFrom(req.params.code, data.month, by),
+);
+
+/* GET /commission-plans/:code/teams/:teamId/slabs/apply-from?month= — that month's pay with the team's slab of today (2026-12-08). */
+export const previewTeamApplyFrom = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  const month = req.query.month;
+  if (!validMonth(month)) {
+    sendError(res, "month is required as YYYY-MM", 400);
+    return;
+  }
+  try {
+    sendSuccess(res, "Preview", await previewTeamSlabsFrom(req.params.code, req.params.teamId, month));
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status) {
+      sendError(res, (error as Error).message, status);
+      return;
+    }
+    next(error);
+  }
+};
+
+/* POST /commission-plans/:code/teams/:teamId/slabs/apply-from { month } — the team's slab of today in force from that month on. */
+export const teamApplyFrom = save(
+  (b) => applyFromSchema.safeParse(b),
+  (req, data: z.infer<typeof applyFromSchema>, by) => applyTeamSlabsFrom(req.params.code, req.params.teamId, data.month, by),
 );

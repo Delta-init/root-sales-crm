@@ -631,6 +631,8 @@ export interface RootCommissionPlan {
   courses: Array<CommissionPlanRow & CommissionInrAmounts & { /** Part payments earn commission (2026-12-03). */ partPays?: boolean; set: boolean; inCrm: boolean; updatedAt: string | null; updatedByEmail: string }>;
   salesManager: PlanPerson | null;
   excluded: PlanPerson[];
+  /** On no salary slab (2026-12-08): paid all the commission they earn, no level, their salary stays HR's. Absent from a server before. */
+  noSlab?: PlanPerson[];
   slabs: { from: string; sales: CommissionSlabRow[]; tl: CommissionSlabRow[]; sm: CommissionSlabRow[]; updatedAt: string | null; updatedByEmail: string };
   copiedAt: string | null;
   updatedAt: string | null;

@@ -61,6 +61,8 @@ export interface RootPlanView {
   courses: Array<PlanRow & { salesInr: number; tlInr: number; smInr: number; /** Part payments earn commission (2026-12-03). */ partPays: boolean; set: boolean; inCrm: boolean; updatedAt: string | null; updatedByEmail: string }>;
   salesManager: IPlanPerson | null;
   excluded: IPlanPerson[];
+  /** On no salary slab (2026-12-08): paid all the commission they earn, no level, their salary HR's. */
+  noSlab: IPlanPerson[];
   slabs: { from: string; sales: SlabRow[]; tl: SlabRow[]; sm: SlabRow[]; updatedAt: string | null; updatedByEmail: string };
   copiedAt: string | null;
   updatedAt: string | null;
@@ -316,6 +318,7 @@ async function rootView(src: CrmSource | null, doc: ICommissionPlan): Promise<Ro
     courses,
     salesManager: doc.salesManager,
     excluded: doc.excluded,
+    noSlab: doc.noSlab ?? [],
     slabs: {
       from: now?.from ?? BUILT_IN_FROM, sales: rowsOf(now?.sales), tl: rowsOf(now?.tl), sm: rowsOf(now?.sm),
       updatedAt: iso(now?.updatedAt), updatedByEmail: now?.updatedByEmail ?? "",
@@ -634,11 +637,66 @@ export async function saveTeamSlabs(code: string, teamId: string, role: string, 
     : `${nameOf(doc.portal)} · ${team.name} · ${ROLE_LABEL[r]}: back on the portal's slab from ${month}`;
 }
 
-/** The Sales Manager and the logins that earn nothing — people of the CRM, by id. */
-export async function saveSettings(code: string, input: { salesManager: string | null; excluded: string[] }, by: string): Promise<string> {
+/*
+ * A team's own slab made the one in force from an earlier month (the user, 2026-12-08: "digital marketing slab will
+ * start from November"): a team's slab saved now starts this month, so a month already over stays on the portal's.
+ * As the portal's apply-from: every version of the team's from `month` up to the one in force now becomes one at
+ * `month` with today's rows; a preview first shows whose pay moves.
+ */
+function teamSlabsFromMonth(team: IPlanTeam, month: string, by: string) {
+  const now = slabsInForce(team.slabs ?? [], uaeMonth());
+  if (!now || (!rowsOf(now.sales).length && !rowsOf(now.tl).length)) throw fail(409, `${team.name || "This team"} has no slab of its own this month`);
+  return slabsFromMonth(team.slabs ?? [], month, by);
+}
+
+/** What `month`'s pay would be with the team's slab of today in force from it — each person whose pay moves. Nothing is saved. */
+export async function previewTeamSlabsFrom(code: string, teamId: string, month: string) {
+  const { plan, src } = await engineInputs(code);
+  if (!TEAM_PLAN_PORTALS.includes(plan.portal)) throw fail(400, `${nameOf(plan.portal)}'s teams are all on its one plan`);
+  const team = (plan.teams ?? []).find((t) => t.teamId === teamId);
+  if (!team) throw fail(404, "That team has no plan of its own");
+  const { next, now } = teamSlabsFromMonth(team, month, "");
+  const moved: ICommissionPlan = { ...plan, teams: (plan.teams ?? []).map((t) => (t.teamId === teamId ? { ...t, slabs: next } : t)) };
+  const [was, will] = await Promise.all([payRows(src.conn, plan, month), payRows(src.conn, moved, month)]);
+  const fig = (r: EnginePayRow | undefined) =>
+    r ? { role: r.role, level: r.level.name, percent: r.percent, salary: r.salary, payable: r.commission.payable, total: r.total } : null;
+  const ids = [...new Set([...was.map((r) => r.user), ...will.map((r) => r.user)])];
+  const people: ApplyPreviewRow[] = ids
+    .map((id) => {
+      const a = was.find((r) => r.user === id), b = will.find((r) => r.user === id);
+      return { user: id, name: (b ?? a)!.name, before: fig(a), after: fig(b) };
+    })
+    .filter((p) => JSON.stringify(p.before) !== JSON.stringify(p.after));
+  const total = (rows: EnginePayRow[]) => Math.round(rows.reduce((t, r) => t + r.total, 0) * 100) / 100;
+  return { code, teamId, team: team.name, month, from: now.from, people, unchanged: ids.length - people.length, totals: { before: total(was), after: total(will) } };
+}
+
+/** The team's slab of today made the one in force from `month` on. The change list keeps what `month` had before. */
+export async function applyTeamSlabsFrom(code: string, teamId: string, month: string, by: string): Promise<string> {
+  const doc = await planDoc(code);
+  const team = await teamPlanIn(doc, teamId, false);
+  const before = slabsInForce(team.slabs ?? [], month);
+  const { next, now } = teamSlabsFromMonth(team, month, by);
+  team.slabs = next;
+  team.updatedAt = new Date();
+  team.updatedByEmail = by;
+  doc.markModified("teams");
+  doc.updatedByEmail = by;
+  await doc.save();
+  const roles = teamSlabRolesOf(doc.portal) as PlanSlabRole[];
+  const had = roles.map((r) => `${ROLE_LABEL[r]} ${rowsOf(before?.[r]).length ? rowsText(rowsOf(before?.[r])) : "the portal's"}`).join("; ");
+  return `${nameOf(doc.portal)} · ${team.name} · its slab in force from ${monthName(now.from)} now in force from ${monthName(month)} · ${monthName(month)} had: ${had}`;
+}
+
+/**
+ * The Sales Manager, the logins that earn nothing and the people on no salary slab (2026-12-08) — people of the CRM,
+ * by id. A page from before the no-slab list leaves it out: what is kept then stays as it is.
+ */
+export async function saveSettings(code: string, input: { salesManager: string | null; excluded: string[]; noSlab?: string[] }, by: string): Promise<string> {
   const doc = await planDoc(code);
   const portal = doc.portal;
-  const ids = [...new Set([...(input.salesManager ? [input.salesManager] : []), ...input.excluded])];
+  const noSlabIds = input.noSlab ? [...new Set(input.noSlab)] : (doc.noSlab ?? []).map((p) => p.id);
+  const ids = [...new Set([...(input.salesManager ? [input.salesManager] : []), ...input.excluded, ...noSlabIds])];
   if (ids.some((id) => !Types.ObjectId.isValid(id))) throw fail(400, "Unknown user");
   const src = await sourceOf(portal);
   if (!src) throw fail(503, `${nameOf(portal)} can't be reached to check its people — try again`);
@@ -647,13 +705,19 @@ export async function saveSettings(code: string, input: { salesManager: string |
       .map((u) => [String(u._id), String(u.name ?? "")]),
   );
   if (found.size !== ids.length) throw fail(400, "Unknown user");
+  // Somebody who earns nothing has no commission to be paid in full: one list or the other.
+  const both = noSlabIds.find((id) => input.excluded.includes(id));
+  if (both) throw fail(400, `${found.get(both) || "That person"} earns nothing — take them off that list before putting them on no salary slab`);
   const person = (id: string): IPlanPerson => ({ id, name: found.get(id) ?? "" });
-  const before = `SM ${doc.salesManager?.name ?? "none"}; earn nothing: ${doc.excluded.map((p) => p.name).join(", ") || "no one"}`;
+  const names = (list: IPlanPerson[] | undefined) => (list ?? []).map((p) => p.name).join(", ") || "no one";
+  const text = () => `SM ${doc.salesManager?.name ?? "none"}; earn nothing: ${names(doc.excluded)}; no salary slab: ${names(doc.noSlab)}`;
+  const before = text();
   doc.salesManager = input.salesManager ? person(input.salesManager) : null;
   doc.excluded = [...new Set(input.excluded)].map(person);
+  doc.noSlab = noSlabIds.map(person);
   doc.updatedByEmail = by;
   await doc.save();
-  return `${nameOf(portal)} · ${before} → SM ${doc.salesManager?.name ?? "none"}; earn nothing: ${doc.excluded.map((p) => p.name).join(", ") || "no one"}`;
+  return `${nameOf(portal)} · ${before} → ${text()}`;
 }
 
 /* ── Stage 2 (2026-11-01): Root's figures beside the CRM's, and the plan as a CRM will read it ─────────────────── */
@@ -740,6 +804,7 @@ export async function planForCrm(code: string, month: string) {
     tlPaidOnOwnClose: BUILT_IN[plan.portal].tlPaidOnOwnClose,
     salesManager: plan.salesManager,
     excluded: plan.excluded,
+    noSlab: plan.noSlab ?? [],
     courses: plan.courses.map((c) => ({ courseId: c.courseId, name: c.name, sales: c.sales, tl: c.tl, sm: c.sm, creditUsd: c.creditUsd, ...inrOf({}, c), meeting: meetingOf(c), partPays: c.partPays === true })),
     month,
     slabsFrom: from,
@@ -787,7 +852,8 @@ export async function payrollSlabs(month: string): Promise<{ month: string; peop
         (await src.conn.collection("users").find({ _id: { $in: rows.map((r) => new Types.ObjectId(r.user)) } }, { projection: { email: 1 }, maxTimeMS: QUERY_MS }).toArray())
           .map((u) => [String(u._id), String(u.email ?? "").trim().toLowerCase()]),
       );
-      for (const r of rows) {
+      // Somebody on no salary slab (2026-12-08) has no slab salary: payroll keeps HR's salary for them.
+      for (const r of rows.filter((x) => !x.noSlab)) {
         people.push({
           crm: plan.portal, crmName: src.org.name, userId: r.user, name: r.name, email: emails.get(r.user) ?? "", role: r.role,
           level: r.level.name, salary: r.salary, currency: (src.org as { currency?: string }).currency || "AED", percent: r.percent, earned: r.commission.earned, payable: r.commission.payable,

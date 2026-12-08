@@ -365,7 +365,12 @@ export interface EnginePayRow {
    */
   commission: { earned: number; balance: number; payable: number; notCountedYet: number; earnedInr: number; payableInr: number };
   total: number;
+  /** On no salary slab (2026-12-08): all of the commission, no level, no slab salary — their salary is HR's. */
+  noSlab?: boolean;
 }
+
+/** The level shown for somebody on no salary slab (2026-12-08): every dirham and rupee they earn, and no slab salary. */
+export const NO_SLAB_LEVEL: Level = { name: "No salary slab", target: 0, salary: 0, percent: 100, index: 0 };
 
 /** The level a month's sales reach on a slab, and the next one that pays differently. */
 export function levelOf(rows: IPlanSlabRow[], value: number): { level: Level; next: EnginePayRow["next"] } {
@@ -416,6 +421,8 @@ export async function payRows(db: Connection, plan: ICommissionPlan, month: stri
   };
   const sm = plan.salesManager?.id ?? "";
   const excluded = new Set(plan.excluded.map((p) => p.id));
+  // On no salary slab (2026-12-08): paid all they earn, whatever the month's sales reach; no slab salary.
+  const noSlab = new Set((plan.noSlab ?? []).map((p) => p.id));
   const { from, to } = monthRange(month);
   const teams = await db.collection<TeamDoc>("teams").find({}, { projection: { name: 1, status: 1, leaders: 1, members: 1 }, maxTimeMS: QUERY_MS }).toArray();
   const active = teams.filter((t) => t.status === "active");
@@ -497,18 +504,20 @@ export async function payRows(db: Connection, plan: ICommissionPlan, month: stri
     const theirs = role === "sm" ? [] : role === "tl" ? led.filter((t) => t.status === "active") : active.filter((t) => inTeam(t, user));
     const slabTeam = theirs.length === 1 ? theirs[0]! : null;
     const onSlabs = slabsOf(slabTeam ? String(slabTeam._id) : "");
-    const { level, next } = levelOf(onSlabs.slabs[role], value);
+    const free = noSlab.has(user);
+    const { level, next } = free ? { level: { ...NO_SLAB_LEVEL }, next: null } : levelOf(onSlabs.slabs[role], value);
     const payable = round2((earned * level.percent) / 100);
     const payableInr = round2((earnedInr * level.percent) / 100);
     rows.push({
       user, name: String(u.name ?? ""), role,
       teams: role === "tl" ? led.filter((t) => t.status === "active").map((t) => String(t.name ?? "")) : [],
-      slabTeam: slabTeam && onSlabs.own.includes(role) ? String(slabTeam.name ?? "") : null,
+      slabTeam: !free && slabTeam && onSlabs.own.includes(role) ? String(slabTeam.name ?? "") : null,
       sales: { count: approved.length, value, fee: round2(approved.reduce((t, f) => t + f.fee, 0)) },
       awaitingFinance: { count: awaiting.length, value: round2(awaiting.reduce((t, f) => t + f.fee, 0)) },
       level, next, salary: level.salary, percent: level.percent,
       commission: { earned, balance, payable, notCountedYet: mine.filter((f) => f.inMonth && (f.state === "progress" || f.state === "waiting")).length, earnedInr, payableInr },
       total: round2(level.salary + payable),
+      ...(free ? { noSlab: true } : {}),
     });
   }
   return rows.sort((a, b) => rank[a.role] - rank[b.role] || b.total - a.total || a.name.localeCompare(b.name));

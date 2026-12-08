@@ -361,6 +361,9 @@ function RootPlanSection({ code, name, tlPaid, crm, root }: { code: string; name
             {crm.available && crm.excluded.join(", ") !== root.excluded.map((p) => p.name).join(", ") && (
               <p className="text-[11px] text-amber-600 dark:text-amber-400">CRM: {crm.excluded.length ? crm.excluded.join(", ") : "No one"}</p>
             )}
+            {/* On no salary slab (2026-12-08): all their commission, no level, HR's salary. */}
+            <p className="mt-3 border-t border-border pt-2 text-xs uppercase tracking-wide text-muted-foreground" title="Paid all the commission they earn — no slab level, no slab salary; payroll keeps their HR salary">No salary slab</p>
+            <p className="mt-1 text-sm">{root.noSlab?.length ? root.noSlab.map((p) => p.name).join(", ") : "No one"}</p>
           </CardContent>
         </Card>
       </div>
@@ -458,7 +461,7 @@ function RootPlanSection({ code, name, tlPaid, crm, root }: { code: string; name
         </CardContent>
       </Card>
 
-      {!!root.teams?.length && <TeamPlansCard code={code} tlPaid={tlPaid} root={root} />}
+      {!!root.teams?.length && <TeamPlansCard code={code} name={name} tlPaid={tlPaid} root={root} />}
 
       <CompareCard code={code} name={name} />
 
@@ -659,14 +662,19 @@ function SlabDialog({ code, role, rows, onClose, path, title }: {
 
 const hasOwnPlan = (t: CommissionTeamPlan) => t.courses.length > 0 || t.slabs.sales.length > 0 || t.slabs.tl.length > 0;
 
-function TeamPlansCard({ code, tlPaid, root }: { code: string; tlPaid: boolean; root: RootCommissionPlan }) {
+function TeamPlansCard({ code, name, tlPaid, root }: { code: string; name: string; tlPaid: boolean; root: RootCommissionPlan }) {
   const teams = root.teams ?? [];
   const [pick, setPick] = useState(() => (teams.find(hasOwnPlan) ?? teams.find((t) => t.status === "active") ?? teams[0])?.id ?? "");
   const team = teams.find((t) => t.id === pick) ?? teams[0];
   const [course, setCourse] = useState<RootCommissionPlan["courses"][number] | null>(null);
   const [slab, setSlab] = useState<(typeof SLAB_ROLES)[number] | null>(null);
+  const [applying, setApplying] = useState(false);
   const undo = useSave(code, () => {});
   if (!team) return null;
+  // A team's own slab saved now starts this month; it can be put in force from an earlier one instead (2026-12-08).
+  const thisMonth = new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 7);
+  const ownFrom = team.slabs.sales.length || team.slabs.tl.length ? team.slabs.from : null;
+  const earlier = ownFrom ? payMonths().filter((m) => m < ownFrom && m < thisMonth) : [];
   const own = new Map(team.courses.map((c) => [c.id, c]));
   // A team's own slabs: Sales Staff, and Team Leader where the portal has a TL slab — the Sales Manager is the portal's.
   const roles = SLAB_ROLES.filter((r) => r.key === "sales" || (r.key === "tl" && root.tlSlab));
@@ -757,8 +765,16 @@ function TeamPlansCard({ code, tlPaid, root }: { code: string; tlPaid: boolean; 
             );
           })}
         </div>
+        {ownFrom && earlier.length > 0 && (
+          <Button size="sm" variant="outline" className="h-7" onClick={() => setApplying(true)}>
+            <CalendarClock className="mr-1 h-3.5 w-3.5" /> Start {team.name}&apos;s slab in an earlier month
+          </Button>
+        )}
       </CardContent>
 
+      {applying && ownFrom && (
+        <ApplyFromDialog code={code} name={name} from={ownFrom} months={earlier} team={{ id: team.id, name: team.name }} onClose={() => setApplying(false)} />
+      )}
       {course && <TeamCourseDialog code={code} tlPaid={tlPaid} team={team} course={course} own={own.get(course.id) ?? null} onClose={() => setCourse(null)} />}
       {slab && (
         <SlabDialog code={code} role={slab} onClose={() => setSlab(null)} path={`${base}/slabs/${slab.key}`} title={`${team.name} — ${slab.label} slab`}
@@ -829,17 +845,25 @@ function TeamCourseDialog({ code, tlPaid, team, course, own, onClose }: {
 function PeopleDialog({ code, root, onClose }: { code: string; root: RootCommissionPlan; onClose: () => void }) {
   const [sm, setSm] = useState(root.salesManager?.id ?? "");
   const [excluded, setExcluded] = useState<string[]>(root.excluded.map((p) => p.id));
+  const [noSlab, setNoSlab] = useState<string[]>((root.noSlab ?? []).map((p) => p.id));
   const [q, setQ] = useState("");
+  const [q2, setQ2] = useState("");
   const save = useSave(code, onClose);
   // Whoever is chosen stays listed even after leaving the CRM's active people.
-  const everyone = [...root.people, ...[root.salesManager, ...root.excluded].filter((p): p is NonNullable<typeof p> => !!p && !root.people.some((x) => x.id === p.id))];
+  const chosen = [root.salesManager, ...root.excluded, ...(root.noSlab ?? [])].filter((p): p is NonNullable<typeof p> => !!p);
+  const everyone = [...root.people, ...chosen.filter((p, i) => !root.people.some((x) => x.id === p.id) && chosen.findIndex((x) => x.id === p.id) === i)];
   const shown = everyone.filter((p) => !q || p.name.toLowerCase().includes(q.toLowerCase()));
+  // Somebody who earns nothing has no commission to be paid in full, so they aren't offered for no salary slab.
+  const shown2 = everyone.filter((p) => !excluded.includes(p.id) && (!q2 || p.name.toLowerCase().includes(q2.toLowerCase())));
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Sales Manager and who earns nothing</DialogTitle>
-          <DialogDescription>The Sales Manager earns the SM line on every sale. A login that earns nothing — a shared login, say — gets no commission.</DialogDescription>
+          <DialogTitle>Sales Manager, who earns nothing, no salary slab</DialogTitle>
+          <DialogDescription>
+            The Sales Manager earns the SM line on every sale. A login that earns nothing — a shared login, say — gets no commission. Somebody on no
+            salary slab is paid all the commission they earn, with no level and no slab salary — payroll keeps their HR salary.
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-1.5">
           <Label htmlFor="sm">Sales Manager</Label>
@@ -855,16 +879,34 @@ function PeopleDialog({ code, root, onClose }: { code: string; root: RootCommiss
             {shown.map((p) => (
               <label key={p.id} className="flex cursor-pointer items-center gap-2 text-sm">
                 <input type="checkbox" checked={excluded.includes(p.id)}
-                  onChange={(e) => setExcluded((l) => (e.target.checked ? [...l, p.id] : l.filter((id) => id !== p.id)))} />
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setExcluded((l) => (on ? [...l, p.id] : l.filter((id) => id !== p.id)));
+                    if (on) setNoSlab((l) => l.filter((id) => id !== p.id));
+                  }} />
                 {p.name}
               </label>
             ))}
             {!shown.length && <p className="text-sm text-muted-foreground">No one matches.</p>}
           </div>
         </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="noslab">No salary slab</Label>
+          <Input id="noslab" placeholder="Search people…" value={q2} onChange={(e) => setQ2(e.target.value)} />
+          <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border border-border p-2">
+            {shown2.map((p) => (
+              <label key={p.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                <input type="checkbox" checked={noSlab.includes(p.id)}
+                  onChange={(e) => setNoSlab((l) => (e.target.checked ? [...l, p.id] : l.filter((id) => id !== p.id)))} />
+                {p.name}
+              </label>
+            ))}
+            {!shown2.length && <p className="text-sm text-muted-foreground">No one matches.</p>}
+          </div>
+        </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={save.isPending} onClick={() => save.mutate({ path: "settings", body: { salesManager: sm || null, excluded } })}>
+          <Button disabled={save.isPending} onClick={() => save.mutate({ path: "settings", body: { salesManager: sm || null, excluded, noSlab: noSlab.filter((id) => !excluded.includes(id)) } })}>
             {save.isPending ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>
@@ -1032,20 +1074,27 @@ interface ApplyPreview {
   }>;
 }
 
-function ApplyFromDialog({ code, name, from, months, onClose }: { code: string; name: string; from: string; months: string[]; onClose: () => void }) {
+/**
+ * The portal's slabs of today put in force from an earlier month — or, with `team` (2026-12-08: "digital marketing slab
+ * will start from November"), that team's own slab of today.
+ */
+function ApplyFromDialog({ code, name, from, months, team, onClose }: {
+  code: string; name: string; from: string; months: string[]; team?: { id: string; name: string }; onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [month, setMonth] = useState(months[0]!);
+  const url = team ? `/commission-plans/${code}/teams/${team.id}/slabs/apply-from` : `/commission-plans/${code}/slabs/apply-from`;
   const preview = useQuery({
-    queryKey: ["commission-apply-from", code, month],
-    queryFn: async () => (await api.get(`/commission-plans/${code}/slabs/apply-from?month=${month}`)).data.data as ApplyPreview,
+    queryKey: ["commission-apply-from", code, team?.id ?? "", month],
+    queryFn: async () => (await api.get(`${url}?month=${month}`)).data.data as ApplyPreview,
     retry: false,
   });
   const apply = useMutation({
-    mutationFn: async () => (await api.post(`/commission-plans/${code}/slabs/apply-from`, { month })).data.data as CrmCommissionPlan[],
+    mutationFn: async () => (await api.post(url, { month })).data.data as CrmCommissionPlan[],
     onSuccess: (data) => {
       qc.setQueryData(["commission-plans"], data);
       void qc.invalidateQueries({ queryKey: ["commission-compare"] });
-      toast.success(`Slabs in force from ${monthLabel(month)}`);
+      toast.success(team ? `${team.name}'s slab in force from ${monthLabel(month)}` : `Slabs in force from ${monthLabel(month)}`);
       onClose();
     },
     onError: (e) => toast.error(apiErrorMessage(e, "Could not apply the slabs")),
@@ -1056,10 +1105,12 @@ function ApplyFromDialog({ code, name, from, months, onClose }: { code: string; 
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Apply these slabs to an earlier month</DialogTitle>
+          <DialogTitle>{team ? `Start ${team.name}'s slab in an earlier month` : "Apply these slabs to an earlier month"}</DialogTitle>
           <DialogDescription>
-            The slabs in force since {monthLabel(from)} are put in force from the month you choose, for {name}. That month&apos;s My Pay — and
-            finance&apos;s payable — follow at once. Payouts finance has approved already stay as approved and show as changed.
+            {team
+              ? `${team.name}'s own slab, in force since ${monthLabel(from)}, is put in force from the month you choose, in place of whatever that month had.`
+              : `The slabs in force since ${monthLabel(from)} are put in force from the month you choose, for ${name}.`}{" "}
+            That month&apos;s My Pay — and finance&apos;s payable — follow at once. Payouts finance has approved already stay as approved and show as changed.
           </DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2">

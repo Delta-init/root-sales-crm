@@ -108,6 +108,8 @@ const commissionPlanSchema = new Schema<ICommissionPlan>(
     tlPaidOnOwnClose: { type: Boolean, default: null },
     salesManager: { type: personSchema, default: null },
     excluded: { type: [personSchema], default: [] },
+    /** On no salary slab (2026-12-08): all of their commission, no level, no slab salary — their salary stays HR's. */
+    noSlab: { type: [personSchema], default: [] },
     courses: { type: [courseRowSchema], default: [] },
     slabs: { type: [slabVersionSchema], default: [] },
     teams: { type: [teamPlanSchema], default: [] },

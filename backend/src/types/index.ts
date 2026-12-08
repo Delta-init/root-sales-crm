@@ -506,6 +506,12 @@ export interface ICommissionPlan {
   tlPaidOnOwnClose?: boolean | null;
   salesManager: IPlanPerson | null;
   excluded: IPlanPerson[];
+  /**
+   * People on no salary slab (the user, 2026-12-08: a head of a team on a fixed salary "didn't have any salary slab"):
+   * paid all of the commission they earn, with no level and no slab salary — their salary stays HR's. Missing on a plan
+   * saved before.
+   */
+  noSlab?: IPlanPerson[];
   courses: IPlanCourse[];
   slabs: IPlanSlabVersion[];
   /** Teams on a plan of their own (2026-11-03); missing on a plan saved before. */

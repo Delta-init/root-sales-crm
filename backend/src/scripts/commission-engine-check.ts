@@ -25,6 +25,10 @@
  *   Case 8  team plans   a team on a plan of its own in the Sales CRM (2026-11-03): its course amounts on its sales
  *                        (others on the portal's), its Sales Staff / TL slabs from this month (past months as they
  *                        were, someone in two teams and the SM on the portal's), back on the portal's, refusals
+ *   Case 12 no slab      somebody on no salary slab (2026-12-08): all the commission they earn, no level, no slab
+ *                        salary, off finance's slab salaries; not with "earns nothing"; a save without the list keeps it
+ *   Case 13 team from    a team's own slab put in force from an earlier month (2026-12-08): a preview of whose pay moves,
+ *                        then the change; refused months, a team with no slab of its own, Draw, not a root admin
  *
  * Run through scripts/commission-engine-check.sh. Scratch databases on 127.0.0.1 only.
  */
@@ -521,6 +525,70 @@ async function main() {
   check("…a CRM whose My Pay says nothing in INR (from before): not held against Root's", pp("Ria")?.same === true && pp("Ria").crm.earnedInr === null && pp("Ria").crm.payableInr === null,
     show(pp("Ria")));
   PAY.delta = [];
+
+  step("Case 12 — no salary slab: all the commission earned, no level, HR's salary (2026-12-08)");
+  views = (await call("GET", "/commission-plans", root)).body?.data;
+  const dRoot = views?.find((p: Json) => p.code === "delta")?.root;
+  const smId = dRoot?.salesManager?.id ?? null;
+  const exIds: string[] = (dRoot?.excluded ?? []).map((p: Json) => p.id);
+  check("a plan saved before the list: nobody on no salary slab", Array.isArray(dRoot?.noSlab) && dRoot.noSlab.length === 0, show(dRoot?.noSlab));
+  const moOct = row((await call("GET", "/service/commission/pay?month=2026-10", as("delta"))).body?.data, "Mo");
+  put = await call("PUT", "/commission-plans/delta/settings", root, { salesManager: smId, excluded: exIds, noSlab: [String(D.users.mo)] });
+  let octNs = (await call("GET", "/service/commission/pay?month=2026-10", as("delta"))).body?.data;
+  check("Mo on no salary slab: October's 200 earned paid whole — no level, no slab salary (was Base 2,500 + 10%)",
+    put.status === 200 && fig(row(octNs, "Mo")) === "sales 2250 No salary slab 0 100 200 0 200 200" && row(octNs, "Mo")?.noSlab === true && row(octNs, "Mo")?.slabTeam === null
+    && moOct?.total === 2520, show({ before: fig(moOct), after: row(octNs, "Mo") }));
+  check("…everyone else as they were: Ria, Lena, Abrar", fig(row(octNs, "Ria")) === fig(row(octNow, "Ria")) && row(octNs, "Lena")?.total === row(octNow, "Lena")?.total
+    && row(octNs, "Abrar")?.total === row(octNow, "Abrar")?.total && !row(octNs, "Ria")?.noSlab, show([row(octNs, "Ria"), row(octNow, "Ria")]));
+  sp = await call("GET", "/service/finance/slab-pay?month=2026-10", asFinance);
+  check("…off finance's slab salaries (payroll keeps HR's), Ria still on them", sp.status === 200 && !spRow("delta", "Mo") && !!spRow("delta", "Ria"), show(sp.body?.data?.people?.map((p: Json) => `${p.crm}:${p.name}`)));
+  const nsView = put.body?.data?.find((p: Json) => p.code === "delta")?.root;
+  check("…the page lists him, the change list says so", nsView?.noSlab?.map((p: Json) => p.name).join() === "Mo"
+    && /no salary slab: no one → .*no salary slab: Mo$/.test(nsView?.changes?.[0]?.detail ?? ""), show([nsView?.noSlab, nsView?.changes?.[0]]));
+  const nsPlan = (await call("GET", "/service/commission/plan?month=2026-10", as("delta"))).body?.data;
+  check("…the plan as the CRM reads it carries the list", nsPlan?.noSlab?.map((p: Json) => p.name).join() === "Mo", show(nsPlan?.noSlab));
+  put = await call("PUT", "/commission-plans/delta/settings", root, { salesManager: smId, excluded: exIds });
+  check("a save that leaves the list out (a page from before it) keeps it", put.status === 200
+    && put.body?.data?.find((p: Json) => p.code === "delta")?.root?.noSlab?.map((p: Json) => p.name).join() === "Mo", show(put.body?.message));
+  if (exIds.length) {
+    r = await call("PUT", "/commission-plans/delta/settings", root, { salesManager: smId, excluded: exIds, noSlab: [exIds[0]] });
+    check("somebody who earns nothing can't be on no salary slab too → 400", r.status === 400 && /earns nothing/.test(r.body?.message ?? ""), show(r.body));
+  }
+  check("an unknown person → 400; not a root admin → 403",
+    (await call("PUT", "/commission-plans/delta/settings", root, { salesManager: smId, excluded: exIds, noSlab: [String(new Types.ObjectId())] })).status === 400
+    && (await call("PUT", "/commission-plans/delta/settings", member, { salesManager: smId, excluded: exIds, noSlab: [] })).status === 403);
+  put = await call("PUT", "/commission-plans/delta/settings", root, { salesManager: smId, excluded: exIds, noSlab: [] });
+  octNs = (await call("GET", "/service/commission/pay?month=2026-10", as("delta"))).body?.data;
+  check("taken off: Mo back on the slab, 2,520", put.status === 200 && row(octNs, "Mo")?.total === 2520 && !row(octNs, "Mo")?.noSlab, show(row(octNs, "Mo")));
+
+  step("Case 13 — a team's own slab put in force from an earlier month (2026-12-08)");
+  // Case 8 left Titans with its own TL slab (Base 6,000 + 75%) from this month; October has Tom on the portal's (4,000 + 50%).
+  const tf = `${team}/slabs/apply-from`;
+  pv = await call("GET", `${tf}?month=2026-10`, root);
+  const tp = (n: string) => pv.body?.data?.people?.find((p: Json) => p.name === n);
+  check("the preview: only Tom's October moves — the portal's TL slab 4,000 + 50% → Titans' 6,000 + 75%",
+    pv.status === 200 && pv.body.data.people.length === 1 && tp("Tom")?.before?.salary === 4000 && tp("Tom")?.after?.salary === 6000 && tp("Tom")?.after?.percent === 75
+    && pv.body.data.from === month && pv.body.data.team === "Titans", show(pv.body?.data));
+  check("…nothing saved by the preview", row((await call("GET", "/service/commission/pay?month=2026-10", as("delta"))).body?.data, "Tom")?.salary === 4000);
+  check("not a root admin: no preview, no change", (await call("GET", `${tf}?month=2026-10`, member)).status === 403
+    && (await call("POST", tf, member, { month: "2026-10" })).status === 403);
+  for (const [label, mo] of [["before October 2026", "2026-09"], ["this month", month], ["a month to come", "2099-01"], ["not a month", "2026-13"]] as const) {
+    check(`${label}: refused`, (await call("POST", tf, root, { month: mo })).status === 400 && (await call("GET", `${tf}?month=${mo}`, root)).status === 400);
+  }
+  check("a team with no plan of its own → 404; Draw's teams → 400",
+    (await call("POST", `/commission-plans/delta/teams/${D.teams.glad}/slabs/apply-from`, root, { month: "2026-10" })).status === 404
+    && (await call("POST", `/commission-plans/draw/teams/${W.teams.titans}/slabs/apply-from`, root, { month: "2026-10" })).status === 400);
+  r = await call("POST", tf, root, { month: "2026-10" });
+  const octTeam = (await call("GET", "/service/commission/pay?month=2026-10", as("delta"))).body?.data;
+  check("applied: October's My Pay follows at once — Tom 6,000 + 75% on Titans' slab; Lena on the portal's as she was",
+    r.status === 200 && row(octTeam, "Tom")?.salary === 6000 && row(octTeam, "Tom")?.slabTeam === "Titans" && row(octTeam, "Lena")?.total === 4242.5, show([row(octTeam, "Tom"), row(octTeam, "Lena")]));
+  const tView = r.body?.data?.find((p: Json) => p.code === "delta")?.root;
+  check("…the page shows it in force from October; in the change list with what October had", tView?.teams?.find((t: Json) => t.name === "Titans")?.slabs?.from === "2026-10"
+    && /Titans · its slab in force from .+ now in force from October 2026 · October 2026 had: Sales Staff the portal's; Team Leader the portal's/.test(tView?.changes?.[0]?.detail ?? ""),
+    show(tView?.changes?.[0]));
+  sp = await call("GET", "/service/finance/slab-pay?month=2026-10", asFinance);
+  check("…finance's payroll pull for October follows: Tom 6,000", spRow("delta", "Tom")?.salary === 6000, show(spRow("delta", "Tom")));
+  check("…again: in force from October already, refused", (await call("POST", tf, root, { month: "2026-10" })).status === 400);
 
   console.log(`\n${checks - failures}/${checks} checks passed`);
   crmApi.close();
