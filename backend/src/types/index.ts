@@ -219,6 +219,7 @@ export type AuditAction =
   | "pending_access_changed"
   | "report_access_changed"
   | "salespeople_access_changed"
+  | "tv_hide_changed"
   // A backup started by hand, and an archive taken home — each is a whole portal's data.
   | "backup_run"
   | "backup_downloaded"

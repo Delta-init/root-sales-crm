@@ -1,5 +1,6 @@
 import { resolveTarget } from "../lib/targetClient.js";
 import { isPastTvMonth, salesTv, salesTvMonth, type SalesTvOptions } from "./salesTvService.js";
+import { hiddenIdsFor } from "./tvHideService.js";
 import { oldBooksNoCrmUser, type OldBooksLine } from "./oldBooksService.js";
 
 /*
@@ -165,13 +166,15 @@ function oldBooksCard(line: OldBooksLine, pub: boolean) {
  * month gone by, 2026-11-01: "switch months"), that month's standings as it ended — no closes, nothing of today.
  */
 export async function managerTv(opts: SalesTvOptions & { month?: unknown } = {}) {
+  // The people ticked off the Manager TV on its Root page (2026-12-09), with MANAGER_TV_HIDE's.
+  const hideIds = await hiddenIdsFor("manager-tv");
   if (isPastTvMonth(opts.month)) {
-    const [sales, cs, ob] = await Promise.all([salesTvMonth(opts.month, { ...opts, withBosses: true, hide: hidden() }), csMonth(opts.month), oldBooksWithin(opts.month)]);
+    const [sales, cs, ob] = await Promise.all([salesTvMonth(opts.month, { ...opts, withBosses: true, hide: hidden(), hideIds }), csMonth(opts.month), oldBooksWithin(opts.month)]);
     return { ...sales, serverTime: new Date().toISOString(), past: true, cs: csCard(opts.publicView === true, cs), oldBooks: oldBooksCard(ob, opts.publicView === true) };
   }
   // Everybody in the CRMs' tables — dilshad, the Sales Managers and the team leaders too (2026-10-23); the Sales TV
   // hides them.
-  const [sales, , ob] = await Promise.all([salesTv({ ...opts, withBosses: true, hide: hidden() }), within(refreshCs(Date.now()), WAIT_MS), oldBooksWithin(dubaiMonth())]);
+  const [sales, , ob] = await Promise.all([salesTv({ ...opts, withBosses: true, hide: hidden(), hideIds }), within(refreshCs(Date.now()), WAIT_MS), oldBooksWithin(dubaiMonth())]);
   const since = validIso(opts.since) ? Date.parse(opts.since) : null;
   const closes = [...sales.closes, ...csCloses(since)].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   // Stamped after both: a payment Root first saw while the Sales TV was answering is in this answer, so the

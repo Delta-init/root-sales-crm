@@ -6,6 +6,7 @@ import { mentorsTv } from "../services/mentorsTvService.js";
 import { csMentorsTv } from "../services/csMentorsTvService.js";
 import { sendSuccess } from "../utils/response.js";
 import { giftPhoto } from "../services/rewardsService.js";
+import { hiddenIdsFor } from "../services/tvHideService.js";
 import { classTv, voiceAudio } from "../services/classTvService.js";
 
 /*
@@ -34,7 +35,7 @@ router.get("/sales-tv", tvLimiter, async (req: Request, res: Response, next: Nex
     const since = typeof req.query.since === "string" ? req.query.since.slice(0, 40) : undefined;
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
     res.setHeader("Cache-Control", "no-store");
-    sendSuccess(res, "Sales TV", await salesTv({ since, publicView: true }));
+    sendSuccess(res, "Sales TV", await salesTv({ since, publicView: true, hideIds: await hiddenIdsFor("sales-tv") }));
   } catch (error) {
     next(error);
   }

@@ -31,7 +31,7 @@ import { bangaloreUnion, COUNTED_PAYMENT } from "./bangaloreRevenue.js";
  */
 
 export const SALES_TV_CRMS = ["delta", "draw", "remote"] as const;
-type CrmCode = (typeof SALES_TV_CRMS)[number];
+export type CrmCode = (typeof SALES_TV_CRMS)[number];
 
 const FULL_MS = 30_000;
 const LIVE_MS = 5_000;
@@ -391,6 +391,8 @@ export interface SalesTvOptions {
   /** Not listed (the user, 2026-10-31: dilshad off the Manager TV) — CRM user names or emails, any case. Their figures
       still count in the CRM's totals, as `hidden`. */
   hide?: string[];
+  /** Ticked off the screen on its Root page (models/TvHidden.ts, 2026-12-09), by CRM user id; treated as `hide`. */
+  hideIds?: Partial<Record<CrmCode, Set<string>>>;
 }
 
 /**
@@ -406,7 +408,8 @@ function crmCard(code: CrmCode, s: CrmState, opts: SalesTvOptions, pub: boolean)
   const error = !s.error ? null : s.outdated ? s.error : pub ? `${nameOf(code)} can't be reached right now.` : s.error;
   const hide = new Set((opts.hide ?? []).map((v) => v.trim().toLowerCase()).filter(Boolean));
   const listed = shownPeople(s, opts.withBosses === true);
-  const hiddenOnes = listed.filter((p) => hide.has(p.name.toLowerCase()) || (p.email && hide.has(p.email)));
+  const ticked = opts.hideIds?.[code];
+  const hiddenOnes = listed.filter((p) => hide.has(p.name.toLowerCase()) || (p.email && hide.has(p.email)) || ticked?.has(p.id) === true);
   const sum = (k: keyof CrmPerson) => hiddenOnes.reduce((a, p) => a + (Number(p[k]) || 0), 0);
   // Today's money on the TV's people, the hidden ones too — unknown while the CRM's database can't be read.
   const revenueToday = s.revenueToday && s.revenueDay === dubaiToday().day

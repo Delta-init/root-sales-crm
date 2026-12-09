@@ -466,6 +466,42 @@ async function main() {
     check(`?month= ${label}: the live board`, lm.past === false && (lm.closes ?? []).length > 0, show({ past: lm.past, month: crmOf(lm, "delta").month }));
   }
 
+  step("Case 8 — Hide people (2026-12-09): ticked on the TV's Root page, each TV its own list");
+  const put = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+    const r = await fetch(`${ROOT}${path}`, { method: "PUT", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    return { status: r.status, body: (await r.json().catch(() => ({}))) as Json };
+  };
+  check("hide list: no session 401, not a root admin 403, no such TV 404",
+    (await call("/tv-hide/sales-tv")).status === 401 && (await call("/tv-hide/sales-tv", member)).status === 403 && (await call("/tv-hide/class-tv", root)).status === 404);
+  const hl = (await call("/tv-hide/sales-tv", root)).body?.data ?? {};
+  const hlDelta = (hl.crms ?? []).find((c: Json) => c.code === "delta")?.people ?? [];
+  check("…lists who the Sales TV could show (Asha, not Tom the team leader), nobody hidden yet", hlDelta.some((p: Json) => p.name === "Asha") && !hlDelta.some((p: Json) => p.name === "Tom")
+    && (hl.hidden ?? []).length === 0 && !JSON.stringify(hl).includes("@"), show(hl));
+  const mlDelta = ((await call("/tv-hide/manager-tv", root)).body?.data?.crms ?? []).find((c: Json) => c.code === "delta")?.people ?? [];
+  check("…the Manager TV's list has the bosses, Dilshad too", ["Tom", "Dilshad"].every((n) => mlDelta.some((p: Json) => p.name === n)), show(mlDelta));
+  check("a list that isn't one: 400", (await put("/tv-hide/sales-tv", { people: "Asha" }, root)).status === 400
+    && (await put("/tv-hide/sales-tv", { people: [{ crm: "nowhere", id: "x" }] }, root)).status === 400);
+  check("not a root admin can't change it: 403", (await put("/tv-hide/sales-tv", { people: [] }, member)).status === 403);
+  let sv = await put("/tv-hide/sales-tv", { people: [{ crm: "delta", id: String(DELTA_ID.asha), name: "Asha" }, { crm: "delta", id: String(DELTA_ID.asha), name: "Asha" }] }, root);
+  check("hide Asha on the Sales TV: saved once", sv.status === 200 && sv.body?.data?.hidden?.length === 1 && sv.body?.data?.added?.join() === "Asha", show(sv.body));
+  for (const [label, path, who] of [["signed in", "/sales-tv", root], ["the open link", "/public/sales-tv", undefined]] as [string, string, Record<string, string> | undefined][]) {
+    const dd = crmOf((await call(path, who)).body?.data ?? {}, "delta");
+    check(`Sales TV (${label}): Asha not listed, her figures still in the total as hidden`, !(dd.people ?? []).some((p: Json) => p.name === "Asha")
+      && dd.hidden?.count === 1 && dd.hidden?.revenueMonth > 0 && (dd.people ?? []).some((p: Json) => p.name === "Dev"), show({ people: dd.people?.map((p: Json) => p.name), hidden: dd.hidden }));
+  }
+  let md2 = crmOf((await call("/manager-tv", root)).body?.data ?? {}, "delta");
+  check("…the Manager TV keeps its own list: Asha still there", (md2.people ?? []).some((p: Json) => p.name === "Asha"), show(md2.people?.map((p: Json) => p.name)));
+  sv = await put("/tv-hide/manager-tv", { people: [{ crm: "delta", id: String(DELTA_ID.tom), name: "Tom" }] }, root);
+  md2 = crmOf((await call("/public/manager-tv")).body?.data ?? {}, "delta");
+  check("hide Tom on the Manager TV: gone from it, with Dilshad (MANAGER_TV_HIDE) still hidden: 2", sv.status === 200 && !(md2.people ?? []).some((p: Json) => ["Tom", "Dilshad"].includes(p.name))
+    && md2.hidden?.count === 2, show({ people: md2.people?.map((p: Json) => p.name), hidden: md2.hidden }));
+  sv = await put("/tv-hide/sales-tv", { people: [] }, root);
+  const back = crmOf((await call("/public/sales-tv")).body?.data ?? {}, "delta");
+  check("untick Asha: back on the Sales TV at once, nobody hidden", sv.status === 200 && sv.body?.data?.shown?.join() === "Asha" && (back.people ?? []).some((p: Json) => p.name === "Asha") && !("hidden" in back), show(back.people?.map((p: Json) => p.name)));
+  const logs = await mongoose.connection.collection("auditlogs").find({ action: "tv_hide_changed" }).toArray();
+  check("every change in the audit log", logs.length === 3 && logs.some((l) => /sales-tv: hidden Asha/.test(String(l.detail))) && logs.some((l) => /shown again Asha/.test(String(l.detail))), show(logs.map((l) => l.detail)));
+  await put("/tv-hide/manager-tv", { people: [] }, root);
+
   step("Case 4 — root admins only for the signed-in page");
   check("no session: 401", (await call("/sales-tv")).status === 401);
   check("not a root admin: 403", (await call("/sales-tv", member)).status === 403);

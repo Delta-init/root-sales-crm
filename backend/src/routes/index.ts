@@ -19,6 +19,7 @@ import commissionPlanRoutes from "./commissionPlanRoutes.js";
 import backupRoutes from "./backupRoutes.js";
 import salesTvRoutes from "./salesTvRoutes.js";
 import managerTvRoutes from "./managerTvRoutes.js";
+import tvHideRoutes from "./tvHideRoutes.js";
 import publicRoutes from "./publicRoutes.js";
 import tvMediaRoutes from "./tvMediaRoutes.js";
 import csTvAmountsRoutes from "./csTvAmountsRoutes.js";
@@ -63,6 +64,7 @@ router.use("/backups", backupRoutes);
 // and the open copy for the office TVs under /public (no sign-in, no emails).
 router.use("/sales-tv", salesTvRoutes);
 router.use("/manager-tv", managerTvRoutes);
+router.use("/tv-hide", tvHideRoutes);
 router.use("/public", publicRoutes);
 // The office TVs' photos and videos (2026-11-02) — root admins; the TVs read theirs from /public/tv (index.ts).
 router.use("/tv-media", tvMediaRoutes);

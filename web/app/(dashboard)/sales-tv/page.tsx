@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, Tv } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SalesTvBoard } from "@/components/sales-tv/SalesTvBoard";
+import { HidePeopleButton } from "@/components/sales-tv/HidePeopleDialog";
 import { api } from "@/lib/axios";
 import type { SalesTvData, SalesTvFetcher } from "@/lib/salesTv";
 
@@ -46,6 +47,7 @@ export default function SalesTvPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          <HidePeopleButton screen="sales-tv" />
           <Button variant="outline" size="sm" onClick={copy} disabled={!link}>
             <Copy className="h-4 w-4" /> Copy link
           </Button>

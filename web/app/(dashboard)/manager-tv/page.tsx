@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Copy, ExternalLink, FileSpreadsheet, Loader2, MonitorPlay } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SalesTvBoard } from "@/components/sales-tv/SalesTvBoard";
+import { HidePeopleButton } from "@/components/sales-tv/HidePeopleDialog";
 import { api } from "@/lib/axios";
 import type { SalesTvData, SalesTvFetcher } from "@/lib/salesTv";
 import { downloadXlsx } from "@/lib/xlsx";
@@ -73,6 +74,7 @@ export default function ManagerTvPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          <HidePeopleButton screen="manager-tv" />
           <Button variant="outline" size="sm" onClick={exportExcel} disabled={exporting}>
             {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} Export Excel
           </Button>
