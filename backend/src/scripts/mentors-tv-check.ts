@@ -41,7 +41,11 @@ async function call(path: string, headers: Record<string, string> = {}): Promise
 const asked: string[] = [];
 let old = false;
 const thisMonth = new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 7);
-const pays = [{ id: "p1", mentor: "Mentor One", team: "Mentors Dubai", aed: 2250, product: "DGMP", at: new Date().toISOString() }];
+const pays = [
+  { id: "p1", mentor: "Mentor One", team: "Mentors Dubai", aed: 2250, product: "DGMP", at: new Date().toISOString() },
+  // A Chief Mentor's payment: not on the TV (2026-12-09), so never a pop-up.
+  { id: "p0", mentor: "Mentor Chief", team: "Mentors Dubai", aed: 900, product: "DGMP", at: new Date().toISOString() },
+];
 const boardFor = (location: string, month: string | null) => ({
   location, month: month ?? thisMonth, past: !!month, generated_at: new Date().toISOString(), meetings_available: true,
   mentors: location === "bangalore"
@@ -49,6 +53,7 @@ const boardFor = (location: string, month: string | null) => ({
     : [
         { id: "m1", name: "Mentor One", role: "Senior Mentor", team: "Mentors Dubai", month_aed: month ? 1000 : 7250, today_aed: month ? 0 : 2250, payments: 2, today_payments: 1, meetings: 2, photo: "https://x/one.jpg", rank: 1 },
         { id: "m2", name: "Mentor Two", role: "Junior Mentor", team: "Mentors Dubai", month_aed: 0, today_aed: 0, payments: 0, today_payments: 0, meetings: 3, photo: null, rank: 2 },
+        { id: "m0", name: "Mentor Chief", role: "Chief Mentor", team: "Mentors Dubai", month_aed: 900, today_aed: 900, payments: 1, today_payments: 1, meetings: 0, photo: null, rank: 3 },
       ],
   totals: { month_aed: 7250, today_aed: 2250, payments: 2, meetings: 5 },
   recent: month || location === "bangalore" ? [] : pays,
@@ -94,6 +99,7 @@ async function main() {
   check("a mentor: revenue, today, payments, meetings, role · team, photo", one?.monthAed === 7250 && one?.todayAed === 2250 && one?.payments === 2 && one?.todayPayments === 1
     && one?.meetings === 2 && one?.team === "Senior Mentor · Mentors Dubai" && one?.photoUrl === "https://x/one.jpg", show(one));
   check("a mentor with meetings and no payment is there at AED 0", d?.cs?.people?.some((p: Json) => p.name === "Mentor Two" && p.monthAed === 0 && p.meetings === 3));
+  check("a Chief Mentor is not on the TV", !d?.cs?.people?.some((p: Json) => p.name === "Mentor Chief"), show(d?.cs?.people));
   check("totals with meetings", d?.cs?.totals?.monthAed === 7250 && d?.cs?.totals?.meetings === 5, show(d?.cs?.totals));
   r = await call("/mentors-tv?location=bangalore", root);
   check("Bangalore asks for its own board", r.body?.data?.location === "bangalore" && r.body?.data?.cs?.people?.map((p: Json) => p.name).join() === "Mentor Blr"
@@ -105,6 +111,7 @@ async function main() {
   check("a new mentor payment comes as a close", closes.length === 1 && closes[0].kind === "mentor_payment" && closes[0].key === "mentor:p1" && closes[0].closer === "Mentor One"
     && closes[0].amount === 2250 && closes[0].courses?.[0] === "DGMP" && closes[0].crm === "mentors", show(closes));
   r = await call(`/mentors-tv?location=dubai&since=${encodeURIComponent(r.body?.data?.serverTime)}`, root);
+  check("a Chief Mentor's payment never pops up", !closes.some((c: Json) => c.closer === "Mentor Chief"), show(closes));
   check("?since= after it: not again", (r.body?.data?.closes ?? []).length === 0, show(r.body?.data?.closes));
   r = await call("/mentors-tv?location=bangalore", root);
   check("Bangalore: not Dubai's payment", (r.body?.data?.closes ?? []).length === 0);

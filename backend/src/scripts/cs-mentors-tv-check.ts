@@ -67,7 +67,11 @@ const mentorBoard = (location: string, month: string | null) => ({
         { id: "m3", name: "Mentor Three", role: "Senior Mentor", team: "Team Wall Street", month_aed: 4000, today_aed: 0, payments: 1, today_payments: 0, meetings: 1, photo: null, rank: 3 },
       ],
   totals: { month_aed: 11750, today_aed: 2250, payments: 4, meetings: 6 },
-  recent: month || location === "bangalore" ? [] : [{ id: "p1", mentor: "Mentor One", team: "Team Money Heist", aed: 2250, product: "DGMP", at: now() }],
+  // Mentor One is a Chief Mentor: off the TV (2026-12-09), so only Mentor Two's payment pops up.
+  recent: month || location === "bangalore" ? [] : [
+    { id: "p0", mentor: "Mentor One", team: "Team Money Heist", aed: 2250, product: "DGMP", at: now() },
+    { id: "p1", mentor: "Mentor Two", team: "Team Money Heist", aed: 500, product: "DGMP", at: now() },
+  ],
 });
 const stand = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
@@ -111,7 +115,8 @@ async function main() {
   check("…a CS: collected, today, payments, team, photo", cs1?.monthAed === 9000 && cs1?.todayAed === 1500 && cs1?.payments === 3 && cs1?.team === "Team Mafia" && cs1?.photoUrl === "https://x/cs1.jpg", show(cs1));
   check("…its team with the leader named", d?.cs?.teams?.length === 1 && d.cs.teams[0].team === "Team Mafia" && d.cs.teams[0].leader === "Lead Mafia" && d.cs.teams[0].leaderPhotoUrl === "https://x/lead.jpg" && d.cs.teams[0].monthAed === 11000 && d.cs.teams[0].csCount === 2, show(d?.cs?.teams));
   check("…the TV's own figures: CS Portal asked without ?real=1", asked.some((a) => a.startsWith("/commission/api/public/cs-tv?location=dubai")) && !asked.some((a) => a.includes("real=1")), show(asked));
-  check("the mentors' half: three mentors, total 11,750", d?.mentors?.name === "Mentors" && d.mentors.status === "ok" && d.mentors.people.length === 3 && d.mentors.totals.monthAed === 11750, show(d?.mentors));
+  check("the mentors' half: the Chief Mentor left out, two mentors, total still 11,750", d?.mentors?.name === "Mentors" && d.mentors.status === "ok" && d.mentors.people.length === 2
+    && !d.mentors.people.some((p: Json) => p.name === "Mentor One") && d.mentors.totals.monthAed === 11750, show(d?.mentors));
   const mt = d?.mentors?.teams ?? [];
   check("…their teams, biggest first, each with its Chief Mentor where it has one",
     mt.map((t: Json) => t.team).join() === "Team Money Heist,Team Wall Street" && mt[0].leader === "Mentor One" && mt[0].leaderPhotoUrl === "https://x/one.jpg"
@@ -120,7 +125,7 @@ async function main() {
   check("Bangalore asks for its own boards", r.body?.data?.location === "bangalore" && r.body?.data?.cs?.people?.map((p: Json) => p.name).join() === "CS Blr"
     && r.body?.data?.mentors?.people?.map((p: Json) => p.name).join() === "Mentor Blr" && r.body?.data?.cs?.teams?.[0]?.leader === "Lead Blr", show(r.body?.data));
   r = await call("/mentors-tv?location=dubai", root);
-  check("the Mentors TV now carries the mentors' teams too, its card otherwise the same", r.body?.data?.cs?.people?.length === 3 && r.body?.data?.cs?.teams?.length === 2, show(r.body?.data?.cs?.teams));
+  check("the Mentors TV now carries the mentors' teams too, its card otherwise the same", r.body?.data?.cs?.people?.length === 2 && r.body?.data?.cs?.teams?.length === 2, show(r.body?.data?.cs?.teams));
 
   step("Case 2 · pop-ups");
   r = await call("/cs-mentors-tv?location=dubai", root);
@@ -128,7 +133,8 @@ async function main() {
   const csClose = closes.find((c: Json) => c.kind === "cs_payment");
   const mClose = closes.find((c: Json) => c.kind === "mentor_payment");
   check("a new CS payment comes as a close", closes.length === 2 && csClose?.key === "cs:cp1" && csClose.closer === "CS One" && csClose.amount === 1500 && csClose.courses?.[0] === "MSNR" && csClose.academy === "dubai", show(closes));
-  check("…and a new mentor payment", mClose?.key === "mentor:p1" && mClose.closer === "Mentor One" && mClose.amount === 2250, show(closes));
+  check("…and a new mentor payment, not the Chief Mentor's", mClose?.key === "mentor:p1" && mClose.closer === "Mentor Two" && mClose.amount === 500
+    && !closes.some((c: Json) => c.closer === "Mentor One"), show(closes));
   r = await call(`/cs-mentors-tv?location=dubai&since=${encodeURIComponent(r.body?.data?.serverTime)}`, root);
   check("?since= after them: neither again", (r.body?.data?.closes ?? []).length === 0, show(r.body?.data?.closes));
   r = await call("/cs-mentors-tv?location=bangalore", root);
@@ -139,12 +145,12 @@ async function main() {
   const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
   r = await call(`/cs-mentors-tv?location=dubai&month=${lastMonth}`, root);
   check("last month: both boards asked for it, their standings, no closes", r.body?.data?.past === true && r.body?.data?.month === lastMonth && r.body?.data?.closes?.length === 0
-    && r.body?.data?.cs?.people?.[0]?.monthAed === 3000 && r.body?.data?.cs?.teams?.[0]?.monthAed === 5000 && r.body?.data?.mentors?.people?.[0]?.monthAed === 1000
+    && r.body?.data?.cs?.people?.[0]?.monthAed === 3000 && r.body?.data?.cs?.teams?.[0]?.monthAed === 5000 && r.body?.data?.mentors?.people?.[0]?.name === "Mentor Two"
     && asked.some((a) => a.includes("cs-tv") && a.includes(`month=${lastMonth}`)) && asked.some((a) => a.includes("mentor-tv") && a.includes(`month=${lastMonth}`)), show(r.body?.data));
 
   step("Case 5 · the open link");
   r = await call("/public/cs-mentors-tv?location=dubai");
-  check("open, no session, both halves", r.status === 200 && r.body?.data?.cs?.people?.length === 2 && r.body?.data?.mentors?.people?.length === 3, show(r.body));
+  check("open, no session, both halves", r.status === 200 && r.body?.data?.cs?.people?.length === 2 && r.body?.data?.mentors?.people?.length === 2, show(r.body));
   check("never an email", !JSON.stringify(r.body).includes("@"));
 
   step("Case 4 · errors");
@@ -156,7 +162,7 @@ async function main() {
   await new Promise((ok) => setTimeout(ok, 21_000));
   r = await call("/cs-mentors-tv?location=dubai", root);
   check("the CS board down: its half says so, the mentors' half still there", r.body?.data?.cs?.status === "error" && /CS board broke/.test(r.body?.data?.cs?.error ?? "")
-    && r.body?.data?.mentors?.status === "ok" && r.body?.data?.mentors?.people?.length === 3, show(r.body?.data?.cs));
+    && r.body?.data?.mentors?.status === "ok" && r.body?.data?.mentors?.people?.length === 2, show(r.body?.data?.cs));
   r = await call("/public/cs-mentors-tv?location=dubai");
   check("open: a plain sentence", r.body?.data?.cs?.status === "error" && r.body?.data?.cs?.error === "The CS figures can't be reached right now.", show(r.body?.data?.cs));
 

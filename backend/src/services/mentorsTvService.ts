@@ -90,6 +90,14 @@ async function refresh(loc: MentorsTvLocation, now: number): Promise<void> {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/*
+ * Chief Mentors are not on the TV (the user, 2026-12-09: "in the mentors TV hide the chiefs"). They leave the list
+ * and their payments don't pop up; the board's totals and the team strip — each team with its Chief Mentor — stay
+ * whole, as the Manager TV keeps its hidden people's money in its totals. By role, so a new chief is hidden too.
+ */
+const isChief = (m: Pick<Mentor, "role">) => /chief/i.test(m.role ?? "");
+const chiefNames = (d: Answer | null) => new Set((d?.mentors ?? []).filter(isChief).map((m) => m.name.trim().toLowerCase()));
+
 /**
  * The mentors' teams (2026-11-18, the CS & Mentors TV's team strip): each with its Chief Mentor — the team's mentor
  * whose role is a chief's — and what its mentors brought in. A mentor on no team is in none.
@@ -117,7 +125,7 @@ function card(pub: boolean, from: { data: Answer | null; error: string | null; a
     error: from.error ? (pub ? "The mentors' figures can't be reached right now." : from.error) : null,
     month: d?.month ?? null,
     updatedAt: from.at ? new Date(from.at).toISOString() : null,
-    people: (d?.mentors ?? []).map((m) => ({
+    people: (d?.mentors ?? []).filter((m) => !isChief(m)).map((m) => ({
       id: m.id, name: m.name, team: [m.role, m.team].filter(Boolean).join(" · "), monthAed: m.month_aed, todayAed: m.today_aed,
       payments: m.payments, todayPayments: m.today_payments, photoUrl: m.photo ?? null, meetings: m.meetings,
     })),
@@ -148,8 +156,10 @@ export async function mentorsTv(opts: { location?: unknown; since?: unknown; mon
   await within(refresh(loc, Date.now()), WAIT_MS);
   const s = stateOf(loc);
   const since = validIso(opts.since) ? Date.parse(opts.since) : null;
+  const chiefs = chiefNames(s.data);
   const closes = [...s.seen.values()]
     .filter((x) => since === null || Date.parse(x.seenAt) > since)
+    .filter((x) => !chiefs.has(String(x.p.mentor ?? "").trim().toLowerCase()))
     .map(({ p, seenAt }) => ({
       key: `mentor:${p.id}`, id: p.id, crm: "mentors", crmName: "Mentors", closer: p.mentor, courses: p.product ? [p.product] : [],
       amount: p.aed, academy: loc, currency: "AED" as const, at: p.at, seenAt, kind: "mentor_payment" as const,
