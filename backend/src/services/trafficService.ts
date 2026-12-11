@@ -35,7 +35,7 @@ import type {
  */
 
 export const ORGS: TrafficOrg[] = ["delta", "draw", "remote"];
-export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads"];
+export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads"];
 const SHORT: Record<TrafficOrg, string> = { delta: "Delta", draw: "Draw", remote: "Remote" };
 
 export const isSheet = (v: unknown): v is TrafficSheet => SHEETS.includes(v as TrafficSheet);
@@ -242,6 +242,27 @@ export const SHEET_CONFIG: Record<TrafficSheet, SheetConfig> = {
     undated: true,
     checkOrgs: ["remote"],
     keyBySheet: true,
+  },
+  /*
+   * The Nepali lead form (the user, 2026-12-12: "directly assign to Draw … through lead traffic, and goes to Dinesh
+   * only"): Meta's Nepali form (Sheet1 — full_name, phone_number, email, created_time, the ad, a trading-knowledge
+   * question), every lead to Draw, labelled NEPALI LEADS, as the Philippines sheet goes to Rose. Only Draw counts as
+   * already having somebody: a number Delta or Remote has is still a new lead for Dinesh.
+   *
+   * Dinesh is not named here: his Draw account was not looked up (Draw's database is live). Until he is picked on
+   * the Lead traffic page (Edit split → the team's person), Draw shares these leads out by its own rules. Its
+   * script's SHEET_ID is "nepali-leads".
+   */
+  "nepali-leads": {
+    name: "Nepali leads",
+    about: "Meta's Nepali form — every lead to Draw, for Dinesh.",
+    segments: [{ key: "all", label: "All leads", source: "NEPALI LEADS" }],
+    segmentOf: () => "all",
+    creative: (lead) =>
+      [lead.knowledge && `Trading knowledge: ${lead.knowledge}`, lead.adName && `Ad: ${lead.adName}`, lead.adset && `Ad set: ${lead.adset}`]
+        .filter(Boolean).join("\n"),
+    teams: { all: [team("dinesh", "Dinesh", "draw", 100)] },
+    checkOrgs: ["draw"],
   },
 };
 

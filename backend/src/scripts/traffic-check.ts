@@ -944,7 +944,7 @@ async function main() {
   const juraRules = (await call("GET", "/traffic/rules", undefined, root)).body?.data;
   const juraSheet = sheetIn(juraRules, "jura-leads");
   check("it is the seventh sheet, Jura leads: one split, all of it to Remote, team Vishnu R Nath with nobody named yet, source JURA LEADS",
-    juraRules?.sheets?.map((s: Json) => s.key).join(",") === "abhin,shoaib,trading-leads-nitro,digital-lead,philippines-leads,dilshad-sir-leads,jura-leads"
+    juraRules?.sheets?.map((s: Json) => s.key).slice(0, 7).join(",") === "abhin,shoaib,trading-leads-nitro,digital-lead,philippines-leads,dilshad-sir-leads,jura-leads"
     && juraSheet?.name === "Jura leads" && segOf(juraSheet, "all")?.source === "JURA LEADS"
     && show(segOf(juraSheet, "all")?.shares?.map((s: Json) => [s.name, s.org, s.percent, s.assignTo])) === show([["Vishnu R Nath", "remote", 100, null]]), show(juraSheet));
   const juraPing = await call("GET", "/traffic/intake/ping?sheet=jura-leads", undefined, { "x-traffic-key": SHEET_KEY });
@@ -1002,6 +1002,55 @@ async function main() {
     nitroHand.body?.data?.results?.[0]?.destination === "delta" && juraShared.body?.data?.results?.[0]?.status === "sent" && juraShared.body?.data?.results?.[0]?.destination === "remote",
     show([nitroHand.body?.data?.results, juraShared.body?.data?.results]));
 
+  // ── The Nepali leads sheet (2026-12-12) ────────────────────────────────────
+  step("The Nepali leads sheet — every lead to Draw, for Dinesh; only Draw counts as having them");
+  await sheetBudget(10);
+  const npRules = (await call("GET", "/traffic/rules", undefined, root)).body?.data;
+  const np = sheetIn(npRules, "nepali-leads");
+  check("it is the eighth sheet, Nepali leads: one split, all of it to Draw, team Dinesh with nobody named yet, source NEPALI LEADS",
+    npRules?.sheets?.map((s: Json) => s.key).join(",") === "abhin,shoaib,trading-leads-nitro,digital-lead,philippines-leads,dilshad-sir-leads,jura-leads,nepali-leads"
+    && np?.name === "Nepali leads" && segOf(np, "all")?.source === "NEPALI LEADS" && show(np?.uses) === show(["draw"])
+    && show(segOf(np, "all")?.shares?.map((s: Json) => [s.name, s.org, s.percent, s.assignTo])) === show([["Dinesh", "draw", 100, null]]), show(np));
+  const npPing = await call("GET", "/traffic/intake/ping?sheet=nepali-leads", undefined, { "x-traffic-key": SHEET_KEY });
+  check("its connection test names it, and only Draw", npPing.status === 200 && npPing.body?.data?.name === "Nepali leads"
+    && show(npPing.body?.data?.crms?.map((c: Json) => c.code)) === show(["draw"]), show(npPing.body));
+  // As sheets/lead-traffic.gs builds them from Meta's Nepali form (the attached sheet's columns).
+  const npRow = (n: number, extra: Record<string, unknown> = {}) => ({
+    id: `l:77300${n}`, tab: "Sheet1", created_time: `2026-12-07T1${n}:35:22+05:30`, full_name: `Nepali ${n}`,
+    phone_number: `p:+97155880000${n}`, email: `np${n}@example.test`, platform: "fb", campaign_name: "Nepali Ad 7-12-2026",
+    ad_name: "Nepali Ad 7-12-2026", adset_name: "Nepali Ad 7-12-2026", knowledge: "beginner_–_no_experience", contact_time: "",
+    is_organic: "false", ...extra,
+  });
+  const npPost = (rows: unknown[]) => post({ sheet: "nepali-leads", rows });
+  const [deltaAtNp, drawAtNp, remoteAtNp] = [crm.delta.rows.length, crm.draw.rows.length, crm.remote.rows.length];
+  const np1 = await npPost([npRow(1), npRow(2)]);
+  check("both go to Draw", np1.status === 200 && (np1.body?.data?.results ?? []).every((r: Json) => r.status === "sent" && r.destination === "draw"), show(np1.body));
+  const npOne = crm.draw.rows.slice(drawAtNp).find((r) => r.full_name === "Nepali 1");
+  check("Draw gets source NEPALI LEADS, the trading knowledge, ad and ad set in the note; nobody named yet, so Draw shares it out",
+    npOne?.source === "NEPALI LEADS" && !npOne?.assigned_to && npOne?.phone_number === "+971558800001"
+    && npOne?.ad_creative === "Trading knowledge: beginner_–_no_experience\nAd: Nepali Ad 7-12-2026\nAd set: Nepali Ad 7-12-2026", show(npOne));
+  check("…nothing to Delta or Remote", crm.delta.rows.length === deltaAtNp && crm.remote.rows.length === remoteAtNp);
+  await crmDb.delta.collection("leads").insertOne({ name: "Nepali in Delta", phone: "+971558811001", createdAt: new Date("2026-10-01") });
+  await crmDb.draw.collection("leads").insertOne({ name: "Nepali in Draw", phone: "0558811002", createdAt: new Date("2026-10-01") });
+  const npKnown = await npPost([
+    npRow(3, { full_name: "Nepali known to Delta", phone_number: "+971558811001" }),
+    npRow(4, { full_name: "Nepali known to Draw", phone_number: "+971558811002" }),
+  ]);
+  const nk = (npKnown.body?.data?.results ?? []) as Json[];
+  check("somebody only Delta has is a new lead for Draw (draw only)", nk[0]?.status === "sent" && nk[0]?.destination === "draw", show(nk[0]));
+  check("somebody Draw already has is a duplicate there", nk[1]?.status === "duplicate" && nk[1]?.destination === "draw", show(nk[1]));
+  // Dinesh picked on the page.
+  const DINESH = String(new Types.ObjectId());
+  await crmDb.draw.collection("users").insertOne({ _id: new Types.ObjectId(DINESH), name: "Dinesh", email: "dinesh@draw-e2e.test", status: "active" });
+  const npNamed = await call("PUT", "/traffic/rules/nepali-leads", { paused: false, segments: { all: [{ key: "dinesh", name: "Dinesh", org: "draw", percent: 100, assignToId: DINESH }] } }, root);
+  check("picking Dinesh on the page is taken", npNamed.status === 200, show(npNamed.body));
+  const npNext = await npPost([npRow(5)]);
+  const npFive = crm.draw.rows.slice(drawAtNp).find((r) => r.full_name === "Nepali 5");
+  check("…and from then on each new Nepali lead is assigned straight to him", npNext.body?.data?.results?.[0]?.status === "sent"
+    && npFive?.assigned_to === DINESH && npNext.body?.data?.results?.[0]?.label === "✅ Draw → Dinesh", show([npNext.body, npFive]));
+  const npSum = (await call("GET", "/traffic/summary?sheet=nepali-leads", undefined, root)).body?.data;
+  check("the page counts them: 4 to Draw, 1 duplicate", npSum?.totals?.sent === 4 && npSum?.totals?.duplicates === 1, show(npSum?.totals));
+
   // ── The Leads list, by the page's dates ────────────────────────────────────
   step("The Leads list by date — the page's Today, 30 days, This month and Custom");
   const dated = (n: number, at: string, extra: Record<string, unknown> = {}) =>
@@ -1041,7 +1090,7 @@ async function main() {
   const gulfNow = new Date(Date.now() + 4 * 60 * 60_000).toISOString().slice(0, 10);
   const span = `from=2020-01-01&to=${gulfNow}`;
   const inSpan = { receivedAt: { $gte: new Date("2019-12-31T20:00:00Z"), $lt: new Date(Date.parse(`${gulfNow}T00:00:00+04:00`) + 24 * 60 * 60_000) } };
-  const KEYS = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads"];
+  const KEYS = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads"];
   const TOTALS = ["received", "sent", "duplicates", "invalid", "waiting", "failed"];
   const leadsIn = (q: Record<string, unknown>) => db.collection("trafficleads").countDocuments({ sheet: { $in: KEYS }, ...inSpan, ...q });
   const allSum = (await call("GET", `/traffic/summary?sheet=all&${span}`, undefined, root)).body?.data;
