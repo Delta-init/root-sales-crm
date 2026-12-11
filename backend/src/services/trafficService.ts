@@ -35,7 +35,7 @@ import type {
  */
 
 export const ORGS: TrafficOrg[] = ["delta", "draw", "remote"];
-export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads"];
+export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads", "delta-trading-hub"];
 const SHORT: Record<TrafficOrg, string> = { delta: "Delta", draw: "Draw", remote: "Remote" };
 
 export const isSheet = (v: unknown): v is TrafficSheet => SHEETS.includes(v as TrafficSheet);
@@ -263,6 +263,25 @@ export const SHEET_CONFIG: Record<TrafficSheet, SheetConfig> = {
         .filter(Boolean).join("\n"),
     teams: { all: [team("dinesh", "Dinesh", "draw", 100)] },
     checkOrgs: ["draw"],
+  },
+  /*
+   * The Delta Trading Hub lead sheet (the user, 2026-12-12: "this sheet also needs to go through the Root lead
+   * traffic", split by "Remote teams only"): the website's pop-up enquiries (Sheet1 — name, email, phone, message,
+   * subject, date). Before this its own script sent every new row to Remote CRM straight to dilshad. Now every lead
+   * goes to Remote CRM with nobody named, so Remote shares it out by its own team rules; labelled DELTA TRADING HUB
+   * as before. Only Remote counts as already having the person, as the old script did. The rows carry no lead id and
+   * may carry no date (`undated`, keyed by this sheet). Its own script: sheets/delta-trading-hub.gs.
+   */
+  "delta-trading-hub": {
+    name: "Delta Trading Hub",
+    about: "The website's enquiries — every lead to Remote CRM, shared out by Remote's teams.",
+    segments: [{ key: "all", label: "All leads", source: "DELTA TRADING HUB" }],
+    segmentOf: () => "all",
+    creative: (lead) => lead.details,
+    teams: { all: [team("remote-teams", "Remote CRM teams", "remote", 100)] },
+    undated: true,
+    checkOrgs: ["remote"],
+    keyBySheet: true,
   },
 };
 
