@@ -35,7 +35,7 @@ import type {
  */
 
 export const ORGS: TrafficOrg[] = ["delta", "draw", "remote"];
-export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads", "delta-trading-hub"];
+export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads", "delta-trading-hub", "ai-leads"];
 const SHORT: Record<TrafficOrg, string> = { delta: "Delta", draw: "Draw", remote: "Remote" };
 
 export const isSheet = (v: unknown): v is TrafficSheet => SHEETS.includes(v as TrafficSheet);
@@ -282,6 +282,23 @@ export const SHEET_CONFIG: Record<TrafficSheet, SheetConfig> = {
     undated: true,
     checkOrgs: ["remote"],
     keyBySheet: true,
+  },
+  /*
+   * The AI leads sheet (the user, 2026-12-12: "create new traffic, direct to Remote AI Academy"): Meta's AI lead form,
+   * every lead to Remote CRM with nobody named, labelled AI LEADS — Remote CRM's own source rule (its Teams page)
+   * gives that source to the AI Academy team, as DIGITAL LEAD goes to Digital Academy. Only Remote counts as already
+   * having the person. The form's own questions (its profession question) come as `details` from
+   * sheets/lead-traffic.gs and go into the note. Its script's SHEET_ID is "ai-leads".
+   */
+  "ai-leads": {
+    name: "AI leads",
+    about: "Meta's AI form — every lead to Remote CRM's AI Academy team.",
+    segments: [{ key: "all", label: "All leads", source: "AI LEADS" }],
+    segmentOf: () => "all",
+    creative: (lead) =>
+      [lead.details, lead.adName && `Ad: ${lead.adName}`, lead.adset && `Ad set: ${lead.adset}`].filter(Boolean).join("\n"),
+    teams: { all: [team("ai-academy", "AI Academy team", "remote", 100)] },
+    checkOrgs: ["remote"],
   },
 };
 

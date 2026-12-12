@@ -18,6 +18,8 @@
  *                      straight to dilshad
  *   nepali-leads  the Nepali lead form — every lead to Draw, for Dinesh,
  *                 source NEPALI LEADS (2026-12-12)
+ *   ai-leads      the AI lead form — every lead to Remote CRM, source AI LEADS,
+ *                 which Remote's Teams page gives the AI Academy team (2026-12-12)
  *
  * The DRAW LEAD SHEET (TRADING-LEADS NITRO) has a script of its own,
  * draw-lead-sheet.gs: its Meta rows are not laid out under its headers, so they
@@ -43,7 +45,7 @@
  *   2. Project Settings → Script properties:
  *        ROOT_API_URL   https://root-api-sales-crm.deltainstitutions.com
  *        TRAFFIC_KEY    the LEAD_TRAFFIC_SHEET_KEY set on the Root server
- *        SHEET_ID       abhin, shoaib, digital-lead, philippines-leads, dilshad-sir-leads or nepali-leads
+ *        SHEET_ID       abhin, shoaib, digital-lead, philippines-leads, dilshad-sir-leads, nepali-leads or ai-leads
  *   3. Reload the sheet. 🔀 Lead traffic → Test connection (it names the
  *      sheet Root thinks this is), then Setup triggers (which also removes the
  *      old script's triggers).
@@ -128,6 +130,9 @@ function headerMap_(sheet) {
       return x.indexOf("available_time") !== -1 || x.indexOf("time_to_contact") !== -1 || x.indexOf("best_time") !== -1;
     }),
     organic: find(function (x) { return x === "is_organic"; }),
+    // The form's own questions — their header is the question, with a "?" (2026-12-12, the AI form's profession).
+    questions: h.reduce(function (out, x, i) { if (x.indexOf("?") !== -1) out.push(i); return out; }, []),
+    heads: h,
     sync: find(function (x) { return x === SYNC_HEADER.toLowerCase(); }),
     status: find(function (x) { return x === STATUS_HEADER.toLowerCase(); }),
   };
@@ -148,6 +153,28 @@ function syncColumn_(sheet, m, create) {
 function text_(v) {
   if (v instanceof Date) return v.toISOString();
   return String(v === null || v === undefined ? "" : v).trim();
+}
+
+/** Meta's way of writing a question or a picked answer, as words: "what_is_your_current_profession?" → "What is your current profession?". */
+function words_(s) {
+  var t = String(s || "").replace(/_/g, " ").replace(/\s+/g, " ").replace(/^[\s\-]+|[\s\-]+$/g, "");
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : "";
+}
+
+/**
+ * The form's questions and the lead's answers, a line each — not the trading-knowledge or contact-time ones, sent on
+ * their own. Only the sheets whose note asks for it on Root show it (AI leads).
+ */
+function questions_(row, m) {
+  var lines = [];
+  m.questions.forEach(function (i) {
+    if (i === m.knowledge || i === m.contactTime) return;
+    var answer = text_(row[i]);
+    var t = answer.toLowerCase();
+    if (!answer || t.indexOf("<test") !== -1 || t.indexOf("dummy data") !== -1) return;
+    lines.push(words_(m.heads[i]) + ": " + words_(answer));
+  });
+  return lines.join("\n").slice(0, 1500);
 }
 
 /** Sent, or already somewhere: never asked about again. */
@@ -187,6 +214,7 @@ function buildBatch_(sheet, pendingOnly, create) {
         knowledge: cell(row, m.knowledge),
         contact_time: cell(row, m.contactTime),
         is_organic: cell(row, m.organic),
+        details: questions_(row, m),
       },
     });
   }
