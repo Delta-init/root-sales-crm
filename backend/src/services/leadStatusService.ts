@@ -47,7 +47,7 @@ export function rowKey(raw: StatusRow): { sourceKey: string; phone9: string } {
 }
 
 /** By the last nine phone digits, in every CRM: the one that heard from them last. */
-async function byPhone(tails: string[], sources: Awaited<ReturnType<typeof getSources>>["sources"]): Promise<Map<string, { org: TrafficOrg; leadId: string }>> {
+export async function byPhone(tails: string[], sources: Awaited<ReturnType<typeof getSources>>["sources"]): Promise<Map<string, { org: TrafficOrg; leadId: string }>> {
   const found = new Map<string, { org: TrafficOrg; leadId: string; at: number }>();
   const wanted = [...new Set(tails.filter((t) => t.length === 9))];
   if (!wanted.length) return new Map();

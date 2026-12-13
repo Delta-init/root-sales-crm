@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Layers, Loader2, PauseCircle, PlayCircle, RotateCcw, Settings2, Shuffle } from "lucide-react";
+import { AlertTriangle, ArrowRight, Eye, Layers, Loader2, PauseCircle, PlayCircle, RotateCcw, Settings2, Shuffle } from "lucide-react";
 import { AxiosError } from "axios";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { gulfToday } from "@/components/tracker/DayPicker";
 import { SplitDialog } from "@/components/traffic/SplitDialog";
+import { LeadCrmDialog } from "@/components/traffic/LeadCrmDialog";
 import { api, apiErrorMessage } from "@/lib/axios";
 import { useAuth } from "@/providers/AuthProvider";
 import { cn } from "@/lib/utils";
@@ -110,6 +111,7 @@ export default function TrafficPage() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [org, setOrg] = useState<"all" | TrafficOrg>("all");
   const [page, setPage] = useState(1);
+  const [opened, setOpened] = useState<{ id: string; name: string } | null>(null);
   const [editing, setEditing] = useState(false);
 
   // Read after the first render, so the server's and the browser's first render agree.
@@ -168,6 +170,16 @@ export default function TrafficPage() {
       (await api.get(`/traffic/leads?sheet=${sheet}&filter=${filter}&org=${org}&from=${from}&to=${to}${hoursQs}&page=${page}&limit=25`))
         .data.data as TrafficLeadPage,
     refetchInterval: 30_000,
+  });
+
+  // What happened to the leads on screen in their CRMs: status, holder, calls, latest note (read from the CRMs).
+  const shownIds = (leads.data?.items ?? []).map((l) => l.id).join(",");
+  const crmCols = useQuery({
+    queryKey: ["traffic-leads-crm", shownIds],
+    queryFn: async () => (await api.get(`/traffic/leads/crm?ids=${shownIds}`)).data.data as Record<string, LeadCrmRow>,
+    enabled: !!shownIds,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
   });
 
   const retry = useMutation({
@@ -637,6 +649,10 @@ export default function TrafficPage() {
                     <th className="pb-2 pr-3 font-medium">From</th>
                     <th className="pb-2 pr-3 font-medium">Went to</th>
                     <th className="pb-2 pr-3 font-medium">Status</th>
+                    <th className="pb-2 pr-3 font-medium">CRM status</th>
+                    <th className="pb-2 pr-3 font-medium">Assigned</th>
+                    <th className="pb-2 pr-3 font-medium">Calls</th>
+                    <th className="pb-2 pr-3 font-medium">Last note</th>
                     <th className="pb-2 font-medium" />
                   </tr>
                 </thead>
@@ -672,7 +688,11 @@ export default function TrafficPage() {
                           </p>
                         )}
                       </td>
-                      <td className="py-2.5 text-right">
+                      <CrmCells row={crmCols.data?.[l.id]} loading={crmCols.isLoading} />
+                      <td className="space-y-1 py-2.5 text-right">
+                        <Button size="sm" variant="ghost" onClick={() => setOpened({ id: l.id, name: l.name })}>
+                          <Eye /> Open
+                        </Button>
                         {canManage && l.canRetry && (
                           <Button size="sm" variant="outline" disabled={retry.isPending} onClick={() => retry.mutate(l.id)}>
                             {retry.isPending && retry.variables === l.id ? <Loader2 className="animate-spin" /> : <RotateCcw />}
@@ -707,9 +727,54 @@ export default function TrafficPage() {
         </p>
       )}
 
+      <LeadCrmDialog leadId={opened?.id ?? null} name={opened?.name ?? ""} onClose={() => setOpened(null)} />
+
       {canManage && rules.data && current && (
         <SplitDialog open={editing} onOpenChange={setEditing} sheet={current} crms={rules.data.crms} />
       )}
     </div>
+  );
+}
+
+/** One lead's CRM columns (backend services/trafficLeadDetailService.ts crmColumns). */
+interface LeadCrmRow {
+  crm: "delta" | "draw" | "remote" | null;
+  unreadable?: boolean;
+  status?: string;
+  assignedTo?: string;
+  team?: string;
+  calls?: number;
+  lastNote?: string;
+}
+
+function CrmCells({ row, loading }: { row?: LeadCrmRow; loading: boolean }) {
+  if (!row) {
+    return (
+      <>
+        {[0, 1, 2, 3].map((i) => (
+          <td key={i} className="py-2.5 pr-3 text-muted-foreground">{loading ? <Skeleton className="h-4 w-14" /> : "—"}</td>
+        ))}
+      </>
+    );
+  }
+  if (!row.crm || row.unreadable) {
+    return (
+      <td colSpan={4} className="py-2.5 pr-3 text-xs text-muted-foreground">
+        {row.unreadable ? "CRM can't be read just now" : "Not found in any CRM"}
+      </td>
+    );
+  }
+  return (
+    <>
+      <td className="py-2.5 pr-3">{row.status ? <Badge variant="outline">{row.status}</Badge> : "—"}</td>
+      <td className="py-2.5 pr-3">
+        <div>{row.assignedTo || <span className="text-muted-foreground">Nobody yet</span>}</div>
+        {row.team && <div className="text-xs text-muted-foreground">{row.team}</div>}
+      </td>
+      <td className="py-2.5 pr-3 tabular-nums">{row.calls ?? 0}</td>
+      <td className="py-2.5 pr-3">
+        <p className="line-clamp-2 max-w-56 text-xs text-muted-foreground" title={row.lastNote}>{row.lastNote || "—"}</p>
+      </td>
+    </>
   );
 }

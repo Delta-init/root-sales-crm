@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import { crmColumns, leadDetail } from "../services/trafficLeadDetailService.js";
 import { z } from "zod";
 import * as traffic from "../services/trafficService.js";
 import { record } from "../services/auditService.js";
@@ -223,6 +224,32 @@ export const leads = async (req: AuthenticatedRequest, res: Response, next: Next
   }
   try {
     sendSuccess(res, "Leads", await traffic.listLeads({ ...parsed.data, sheet }));
+  } catch (error) {
+    next(error);
+  }
+};
+
+const crmIds = z.object({ ids: z.string().max(3000) });
+
+/** The Leads table's CRM columns for the rows on screen: ?ids=a,b,c (up to 100). */
+export const leadsCrm = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  const parsed = crmIds.safeParse(req.query);
+  if (!parsed.success) {
+    sendError(res, "ids is a comma-separated list of lead ids", 400);
+    return;
+  }
+  const ids = [...new Set(parsed.data.ids.split(",").map((s) => s.trim()).filter(Boolean))].slice(0, 100);
+  try {
+    sendSuccess(res, "CRM details", await crmColumns(ids));
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** One lead's WhatsApp chat, calls, activity and notes in its CRM. */
+export const leadCrmDetail = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, "Lead in its CRM", await leadDetail(req.params.id));
   } catch (error) {
     next(error);
   }
