@@ -109,7 +109,10 @@ export default function TrafficPage() {
   const hoursOn = Boolean(hours.from && hours.to && hours.from !== hours.to);
   const hoursQs = hoursOn ? `&fromTime=${hours.from}&toTime=${hours.to}` : "";
   const [filter, setFilter] = useState<FilterKey>("all");
+  // One CRM, and of it one split team (the user, 2026-12-14); "none" = its leads that were already there. In the address.
   const [org, setOrg] = useState<"all" | TrafficOrg>("all");
+  const [team, setTeam] = useState("");
+  const scopeQs = org === "all" ? "" : `&org=${org}${team ? `&team=${team}` : ""}`;
   const [page, setPage] = useState(1);
   const [opened, setOpened] = useState<{ id: string; name: string } | null>(null);
   const [editing, setEditing] = useState(false);
@@ -124,6 +127,26 @@ export default function TrafficPage() {
       /* private window or blocked storage: start on the first sheet */
     }
   }, []);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const o = q.get("crm");
+    if (o === "delta" || o === "draw" || o === "remote") {
+      setOrg(o);
+      const t = q.get("team") ?? "";
+      if (/^[a-z0-9-]{1,40}$/.test(t)) setTeam(t);
+    }
+  }, []);
+  const chooseScope = (o: "all" | TrafficOrg, t: string) => {
+    setOrg(o);
+    setTeam(o === "all" ? "" : t);
+    setPage(1);
+    const q = new URLSearchParams(window.location.search);
+    if (o === "all") q.delete("crm"); else q.set("crm", o);
+    if (o === "all" || !t) q.delete("team"); else q.set("team", t);
+    const qs = q.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+  };
+
   const chooseSheet = (key: TrafficTab) => {
     setSheet(key);
     setPage(1);
@@ -159,15 +182,15 @@ export default function TrafficPage() {
     queryFn: async () => (await api.get("/traffic/rules")).data.data as TrafficRules,
   });
   const summary = useQuery({
-    queryKey: ["traffic-summary", sheet, from, to, hoursQs],
+    queryKey: ["traffic-summary", sheet, from, to, hoursQs, scopeQs],
     queryFn: async () =>
-      (await api.get(`/traffic/summary?sheet=${sheet}&from=${from}&to=${to}${hoursQs}`)).data.data as TrafficSummary | TrafficAllSummary,
+      (await api.get(`/traffic/summary?sheet=${sheet}&from=${from}&to=${to}${hoursQs}${scopeQs}`)).data.data as TrafficSummary | TrafficAllSummary,
     refetchInterval: 30_000,
   });
   const leads = useQuery({
-    queryKey: ["traffic-leads", sheet, filter, org, from, to, hoursQs, page],
+    queryKey: ["traffic-leads", sheet, filter, scopeQs, from, to, hoursQs, page],
     queryFn: async () =>
-      (await api.get(`/traffic/leads?sheet=${sheet}&filter=${filter}&org=${org}&from=${from}&to=${to}${hoursQs}&page=${page}&limit=25`))
+      (await api.get(`/traffic/leads?sheet=${sheet}&filter=${filter}${scopeQs}&from=${from}&to=${to}${hoursQs}&page=${page}&limit=25`))
         .data.data as TrafficLeadPage,
     refetchInterval: 30_000,
   });
@@ -239,6 +262,10 @@ export default function TrafficPage() {
     };
   });
   const toNoTeam = (all?.totals.received ?? 0) - teams.reduce((n, t) => n + t.received, 0);
+  // The CRM picked: its split teams for the team filter, and whether a share or a known line is in view.
+  const orgTeams = rules.data?.crms.find((c) => c.code === org)?.teams ?? [];
+  const shareInScope = (s: { org: TrafficOrg; key: string }) => org === "all" || (s.org === org && (!team || s.key === team));
+  const scopeName = org === "all" ? "" : [crmName.get(org) ?? org, team ? (team === "none" ? "Already in the CRM" : orgTeams.find((t) => t.key === team)?.name ?? team) : ""].filter(Boolean).join(" · ");
   const allUnavailable = sheet === "all" && (noAllYet(summary.error) || noAllYet(leads.error));
   // The CRMs the tab sends to: this sheet's, or on All every sheet's.
   const uses = new Set(sheet === "all" ? (rules.data?.sheets ?? []).flatMap((s) => s.uses) : current?.uses ?? []);
@@ -394,6 +421,41 @@ export default function TrafficPage() {
         </span>
       </div>
 
+      {/* CRM, then one of its split teams (the user, 2026-12-14) — for everything below. */}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted-foreground">CRM</span>
+        <Button size="sm" variant={org === "all" ? "default" : "outline"} onClick={() => chooseScope("all", "")}>All CRMs</Button>
+        {(rules.data?.crms ?? []).map((c) => (
+          <Button key={c.code} size="sm" variant={org === c.code ? "default" : "outline"} onClick={() => chooseScope(c.code, "")}>
+            {c.name}
+          </Button>
+        ))}
+        {org !== "all" && (
+          <>
+            <span className="ml-2 text-muted-foreground">Team</span>
+            <select
+              value={team}
+              onChange={(e) => chooseScope(org, e.target.value)}
+              className="rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
+              aria-label="Team"
+            >
+              <option value="">Every team</option>
+              {orgTeams.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
+              <option value="none">Already in the CRM (duplicates)</option>
+            </select>
+          </>
+        )}
+        {org !== "all" && (
+          <button
+            type="button"
+            onClick={() => chooseScope("all", "")}
+            className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
       {allUnavailable && (
         <Card>
           <CardContent className="pt-6 text-sm text-muted-foreground">
@@ -434,15 +496,51 @@ export default function TrafficPage() {
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="flex items-baseline justify-between gap-2 text-base">
-              <span>All sources</span>
+              <span>{scopeName ? `All sources · ${scopeName}` : "All sources"}</span>
               <span className="shrink-0 text-sm font-normal text-muted-foreground">{all.totals.received} received</span>
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-xs text-muted-foreground">
               Every lead sheet together, by the team its leads went to.
-              {toNoTeam > 0 ? ` ${toNoTeam} invalid went to no team.` : null}
+              {org === "all" && toNoTeam > 0 ? ` ${toNoTeam} invalid went to no team.` : null}
             </p>
+            {org !== "all" ? (
+              (all.teams ?? []).length === 0 ? (
+                <p className="text-sm text-muted-foreground">No leads for this CRM on these dates.</p>
+              ) : (
+                <div className="grid gap-5 md:grid-cols-3">
+                  {(all.teams ?? []).map((t, i) => {
+                    const pct = all.totals.received ? Math.round((t.received / all.totals.received) * 1000) / 10 : 0;
+                    return (
+                      <button
+                        key={`${t.org}:${t.key}`}
+                        type="button"
+                        onClick={() => chooseScope(t.org, team === t.key ? "" : t.key)}
+                        className="space-y-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        title={team === t.key ? "Show every team" : `Only ${t.name}`}
+                      >
+                        <div className="flex items-baseline justify-between gap-2 text-sm">
+                          <span className="min-w-0 truncate font-medium">{t.name}</span>
+                          <span className="shrink-0 font-semibold">
+                            {t.received} <span className="text-xs font-normal text-muted-foreground">({pct}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-muted">
+                          <div className={cn("h-full rounded-full", TEAM_COLOURS[i % TEAM_COLOURS.length])} style={{ width: `${pct}%` }} />
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {t.sent} sent · {t.duplicates} duplicates
+                          {t.waiting ? <span className="text-amber-500"> · {t.waiting} waiting</span> : null}
+                          {t.failed ? <span className="text-rose-500"> · {t.failed} failed</span> : null}
+                          {t.invalid ? ` · ${t.invalid} turned down` : null}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
             <div className="grid gap-5 md:grid-cols-3">
               {teams.map((t) => {
                 const pct = all.totals.received ? Math.round((t.received / all.totals.received) * 1000) / 10 : 0;
@@ -472,6 +570,7 @@ export default function TrafficPage() {
                 );
               })}
             </div>
+            )}
           </CardContent>
         </Card>
       )}
@@ -480,7 +579,7 @@ export default function TrafficPage() {
       {/* All: each sheet, and the CRMs its leads went to */}
       {sheet === "all" && (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {(all?.sheets ?? []).map((s) => (
+          {(all?.sheets ?? []).filter((s) => org === "all" || s.totals.received > 0).map((s) => (
             <Card key={s.key}>
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-baseline justify-between gap-2 text-base">
@@ -551,7 +650,7 @@ export default function TrafficPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              {seg.shares.map((s, i) => {
+              {seg.shares.filter(shareInScope).map((s, i) => {
                 const off = !s.removed && s.actual !== null && Math.abs(s.actual - s.target) > 10;
                 return (
                   <div key={s.key} className="space-y-1.5">
@@ -588,10 +687,10 @@ export default function TrafficPage() {
                   </div>
                 );
               })}
-              {seg.known.some((k) => k.count > 0) && (
+              {seg.known.some((k) => k.count > 0 && (org === "all" || (k.org === org && (!team || team === "none")))) && (
                 <p className="text-xs text-muted-foreground">
                   Already in a CRM, sent back there outside the split:{" "}
-                  {seg.known.filter((k) => k.count > 0).map((k) => `${k.name} ${k.count}`).join(" · ")}
+                  {seg.known.filter((k) => k.count > 0 && (org === "all" || k.org === org)).map((k) => `${k.name} ${k.count}`).join(" · ")}
                 </p>
               )}
               {seg.invalid > 0 && (
@@ -623,7 +722,7 @@ export default function TrafficPage() {
             </div>
             <select
               value={org}
-              onChange={(e) => { setOrg(e.target.value as typeof org); setPage(1); }}
+              onChange={(e) => chooseScope(e.target.value as typeof org, "")}
               className="rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
               aria-label="CRM"
             >

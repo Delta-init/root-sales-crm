@@ -1165,6 +1165,8 @@ export async function rulesView() {
         name: org?.name ?? SHORT[code],
         active: Boolean(org?.isActive),
         missing: intakeConfig(code).missing,
+        // The split teams in this CRM, for the page's team filter.
+        teams: [...teamNames(rules)].filter(([k]) => k.startsWith(`${code}:`)).map(([k, name]) => ({ key: k.slice(code.length + 1), name })),
       };
     }),
     sheetKeySet: Boolean(env.LEAD_TRAFFIC_SHEET_KEY),
@@ -1195,7 +1197,23 @@ export const gulfToday = () => new Date(Date.now() + GULF_MS).toISOString().slic
 
 const WAITING: TrafficStatus[] = ["queued", "held", "sending", "retrying"];
 
-export async function summary(sheet: TrafficSheet, from: string, to: string, hours: Hours = null) {
+/**
+ * What the page is looking at (the user, 2026-12-14: "filter per CRM, and inside it per team"): one CRM's leads, and
+ * of those one split team's — a team is its CRM plus the split's key for it. `team: "none"` is the CRM's leads that
+ * went back to whoever already had them (duplicates), outside the split.
+ */
+export type Scope = { org?: TrafficOrg; team?: string };
+export const NO_TEAM = "none";
+const inScope = (scope: Scope) => (r: { destination: TrafficOrg | null; share?: string }) =>
+  (!scope.org || r.destination === scope.org) &&
+  (!scope.team || (scope.team === NO_TEAM ? !r.share : r.share === scope.team));
+const scopeMatch = (scope: Scope): Record<string, unknown> => ({
+  ...(scope.org ? { destination: scope.org } : {}),
+  // Older leads have no share at all: they are "none" too.
+  ...(scope.org && scope.team ? { share: scope.team === NO_TEAM ? { $in: ["", null] } : scope.team } : {}),
+});
+
+export async function summary(sheet: TrafficSheet, from: string, to: string, hours: Hours = null, scope: Scope = {}) {
   const cfg = SHEET_CONFIG[sheet];
   const start = gulfStart(from);
   const end = new Date(gulfStart(to).getTime() + 24 * 60 * 60_000);
@@ -1270,14 +1288,8 @@ export async function summary(sheet: TrafficSheet, from: string, to: string, hou
     to,
     paused: rule.paused,
     segments,
-    totals: {
-      received: count(rows),
-      sent: count(rows, (r) => r.status === "sent"),
-      duplicates: count(rows, (r) => r.status === "duplicate"),
-      invalid: count(rows, (r) => r.status === "invalid"),
-      waiting: count(rows, (r) => WAITING.includes(r.status)),
-      failed: count(rows, (r) => r.status === "failed"),
-    },
+    // The scope's leads; the segments above stay the whole split, so each team is still measured against its target.
+    totals: tally(rows.filter((r) => inScope(scope)(r._id))),
   };
 }
 
@@ -1303,14 +1315,14 @@ function tally(of: TallyRow[]) {
  * by the split, or back to where the person already was. A split belongs to one
  * sheet, so there is none here.
  */
-export async function summaryAll(from: string, to: string, hours: Hours = null) {
+export async function summaryAll(from: string, to: string, hours: Hours = null, scope: Scope = {}) {
   const start = gulfStart(from);
   const end = new Date(gulfStart(to).getTime() + 24 * 60 * 60_000);
-  type Row = { _id: { sheet: TrafficSheet; destination: TrafficOrg | null; status: TrafficStatus }; n: number };
+  type Row = { _id: { sheet: TrafficSheet; destination: TrafficOrg | null; share: string; status: TrafficStatus }; n: number };
   const [rows, rules, orgs] = await Promise.all([
     TrafficLead.aggregate<Row>([
-      { $match: { sheet: { $in: SHEETS }, receivedAt: { $gte: start, $lt: end }, ...hoursMatch(hours) } },
-      { $group: { _id: { sheet: "$sheet", destination: "$destination", status: "$status" }, n: { $sum: 1 } } },
+      { $match: { sheet: { $in: SHEETS }, receivedAt: { $gte: start, $lt: end }, ...hoursMatch(hours), ...scopeMatch(scope) } },
+      { $group: { _id: { sheet: "$sheet", destination: "$destination", share: { $ifNull: ["$share", ""] }, status: "$status" }, n: { $sum: 1 } } },
     ]),
     getRules(),
     Organization.find({ code: { $in: ORGS } }).select("code name").lean(),
@@ -1335,7 +1347,43 @@ export async function summaryAll(from: string, to: string, hours: Hours = null) 
         })).filter((c) => c.received > 0),
       };
     }),
+    // Every sheet's leads by the split team they went to, within the scope; "none" is back to whoever had them.
+    teams: teamsOf(rows, rules, orgNames),
   };
+}
+
+/** The split teams leads went to, added up over every sheet, biggest first. */
+function teamsOf(
+  rows: { _id: { sheet: TrafficSheet; destination: TrafficOrg | null; share: string; status: TrafficStatus }; n: number }[],
+  rules: Awaited<ReturnType<typeof getRules>>,
+  orgNames: Map<string, string>,
+) {
+  const names = teamNames(rules);
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) {
+    if (!r._id.destination) continue;
+    const k = `${r._id.destination}:${r._id.share || NO_TEAM}`;
+    groups.set(k, [...(groups.get(k) ?? []), r]);
+  }
+  return [...groups].map(([k, of]) => {
+    const [org, key] = k.split(":") as [TrafficOrg, string];
+    return {
+      org,
+      key,
+      name: key === NO_TEAM ? "Already in the CRM" : names.get(k) ?? key,
+      crm: orgNames.get(org) ?? SHORT[org],
+      ...tally(of),
+    };
+  }).sort((a, b) => b.received - a.received);
+}
+
+/** Each split team's name, by CRM and key, from every sheet's split. */
+function teamNames(rules: Awaited<ReturnType<typeof getRules>>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const rule of rules.values()) {
+    for (const seg of rule.segments) for (const s of seg.shares) if (!out.has(`${s.org}:${s.key}`)) out.set(`${s.org}:${s.key}`, s.name);
+  }
+  return out;
 }
 
 /** Enough of a number to recognise it, not enough to ring it. */
@@ -1348,6 +1396,8 @@ export async function listLeads(opts: {
   sheet: TrafficSheet | "all";
   filter: LeadFilter;
   org: TrafficOrg | "all";
+  /** One split team of that CRM, or "none" — see Scope. */
+  team?: string;
   page: number;
   limit: number;
   /** Received on these Gulf days, YYYY-MM-DD, both included; either left out, no bound that side. */
@@ -1360,7 +1410,7 @@ export async function listLeads(opts: {
   const q: Record<string, unknown> = { sheet: opts.sheet === "all" ? { $in: SHEETS } : opts.sheet };
   if (opts.filter === "waiting") q.status = { $in: WAITING };
   else if (opts.filter !== "all") q.status = opts.filter;
-  if (opts.org !== "all") q.destination = opts.org;
+  if (opts.org !== "all") Object.assign(q, scopeMatch({ org: opts.org, team: opts.team }));
   if (opts.fromTime && opts.toTime) Object.assign(q, hoursMatch({ from: opts.fromTime, to: opts.toTime }));
   if (opts.from || opts.to) {
     q.receivedAt = {

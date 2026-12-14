@@ -1209,6 +1209,44 @@ async function main() {
   const sentToDelta = (await call("GET", `/traffic/leads?sheet=all&filter=sent&org=delta&limit=1&${span}`, undefined, root)).body?.data;
   check("…the status and CRM filters work on it as on a sheet", sentToDelta?.total === (await leadsIn({ status: "sent", destination: "delta" })) && sentToDelta.total > 0,
     show(sentToDelta?.total));
+  // ── CRM, then team filter (the user, 2026-12-14) ────────────────────────
+  {
+    const get = async (q: string) => (await call("GET", q, undefined, root));
+    const deltaAll = (await get(`/traffic/summary?sheet=all&org=delta&${span}`)).body?.data;
+    check("CRM filter: All's totals are that CRM's leads", TOTALS.every((t) => typeof deltaAll?.totals?.[t] === "number")
+      && deltaAll.totals.received === (await leadsIn({ destination: "delta" })) && deltaAll.totals.received > 0
+      && deltaAll.totals.sent === (await leadsIn({ destination: "delta", status: "sent" })), show(deltaAll?.totals));
+    check("…each sheet's card only that CRM", (deltaAll?.sheets ?? []).every((x: Json) => x.crms.every((c: Json) => c.org === "delta")), show(deltaAll?.sheets?.map((x: Json) => x.crms)));
+    const teamsOf = (deltaAll?.teams ?? []) as Json[];
+    let teamsRight = teamsOf.length > 0;
+    for (const t of teamsOf) {
+      const n = await leadsIn({ destination: "delta", share: t.key === "none" ? { $in: ["", null] } : t.key });
+      if (t.org !== "delta" || t.received !== n || !t.name) teamsRight = false;
+    }
+    check("…its leads by split team, duplicates as \"Already in the CRM\"", teamsRight
+      && teamsOf.reduce((n, t) => n + t.received, 0) === deltaAll.totals.received, show(teamsOf));
+    const one = teamsOf.find((t) => t.key !== "none");
+    const teamSum = (await get(`/traffic/summary?sheet=all&org=delta&team=${one?.key}&${span}`)).body?.data;
+    check("team filter: only that team's leads", !!one && teamSum?.totals?.received === one.received
+      && (teamSum?.teams ?? []).length === 1 && teamSum.teams[0].key === one.key, show(teamSum?.totals));
+    const teamList = (await get(`/traffic/leads?sheet=all&org=delta&team=${one?.key}&limit=100&${span}`)).body?.data;
+    check("…and the leads list the same", teamList?.total === one?.received, show(teamList?.total));
+    const dupes = (await get(`/traffic/leads?sheet=all&org=delta&team=none&limit=100&${span}`)).body?.data;
+    check("team \"none\": the CRM's leads that were already there", dupes?.total === (await leadsIn({ destination: "delta", share: { $in: ["", null] } })), show(dupes?.total));
+    const shoaibAll = (await get(`/traffic/summary?sheet=shoaib&${span}`)).body?.data;
+    const shoaibDraw = (await get(`/traffic/summary?sheet=shoaib&org=draw&${span}`)).body?.data;
+    check("one sheet: totals scoped, the split itself still whole", shoaibDraw?.totals?.received === (await leadsIn({ sheet: "shoaib", destination: "draw" }))
+      && show(shoaibDraw?.segments) === show(shoaibAll?.segments), show(shoaibDraw?.totals));
+    const unfiltered = (await get(`/traffic/summary?sheet=all&org=all&${span}`)).body?.data;
+    check("All CRMs: the same numbers as with no filter", show(unfiltered?.totals) === show(allSum?.totals));
+    check("a team without a CRM: refused", (await get(`/traffic/summary?sheet=all&team=delta&${span}`)).status === 400
+      && (await get(`/traffic/leads?sheet=all&team=delta&${span}`)).status === 400);
+    check("an unknown CRM: refused", (await get(`/traffic/summary?sheet=all&org=nowhere&${span}`)).status === 400);
+    const rulesView = (await get("/traffic/rules")).body?.data;
+    const deltaTeams = (rulesView?.crms ?? []).find((c: Json) => c.code === "delta")?.teams ?? [];
+    check("each CRM lists its split teams for the filter", deltaTeams.length > 0 && deltaTeams.every((t: Json) => t.key && t.name), show(deltaTeams));
+  }
+
   const intoAll = await post({ sheet: "all", rows: [srow("+966530000998")] });
   check("nothing posts to \"all\": the intake refuses it", intoAll.status === 400, `${intoAll.status} ${show(intoAll.body)}`);
   const pingAll = await call("GET", "/traffic/intake/ping?sheet=all", undefined, { "x-traffic-key": SHEET_KEY });

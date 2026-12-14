@@ -433,7 +433,7 @@ export interface TrafficSheetRules {
 
 export interface TrafficRules {
   sheets: TrafficSheetRules[];
-  crms: { code: TrafficOrg; name: string; active: boolean; missing: string[] }[];
+  crms: { code: TrafficOrg; name: string; active: boolean; missing: string[]; teams?: { key: string; name: string }[] }[];
   sheetKeySet: boolean;
 }
 
@@ -495,6 +495,8 @@ export interface TrafficAllSummary {
     /** Only CRMs that got any of its leads in the period. */
     crms: ({ org: TrafficOrg; name: string } & TrafficTotals)[];
   }[];
+  /** Every sheet's leads by the split team they went to, within the CRM/team filter; key "none" = already in the CRM. */
+  teams?: ({ org: TrafficOrg; key: string; name: string; crm: string } & TrafficTotals)[];
 }
 
 export interface TrafficLeadRow {

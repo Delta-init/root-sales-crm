@@ -173,8 +173,14 @@ export const summary = async (req: AuthenticatedRequest, res: Response, next: Ne
     sendError(res, "fromTime and toTime are HH:MM, and come together", 400);
     return;
   }
+  // One CRM, and of it one split team (the user, 2026-12-14).
+  const scope = scopeOf(req.query.org, req.query.team);
+  if (!scope) {
+    sendError(res, "org is delta, draw or remote, and team (a split team's key) comes with an org", 400);
+    return;
+  }
   try {
-    sendSuccess(res, "Lead traffic", sheet === "all" ? await traffic.summaryAll(from, to, hours) : await traffic.summary(sheet, from, to, hours));
+    sendSuccess(res, "Lead traffic", sheet === "all" ? await traffic.summaryAll(from, to, hours, scope) : await traffic.summary(sheet, from, to, hours, scope));
   } catch (error) {
     next(error);
   }
@@ -189,10 +195,21 @@ function hoursOf(fromTime: unknown, toTime: unknown): traffic.Hours | false {
   return f.success && t.success ? { from: f.data, to: t.data } : false;
 }
 
+/** The page's CRM and team filter; null when it does not make sense. */
+function scopeOf(org: unknown, team: unknown): traffic.Scope | null {
+  const o = org === undefined || org === "" || org === "all" ? undefined : ORG.safeParse(org);
+  const t = team === undefined || team === "" ? undefined : String(team);
+  if (o && !o.success) return null;
+  if (t !== undefined && (!o || !/^[a-z0-9-]{1,40}$/.test(t))) return null;
+  return { ...(o ? { org: o.data } : {}), ...(t ? { team: t } : {}) };
+}
+
 const leadsQuery = z.object({
   sheet: z.string().default("abhin"),
   filter: z.enum(["all", "waiting", "failed", "sent", "duplicate", "invalid"]).default("all"),
   org: z.enum(["all", "delta", "draw", "remote"]).default("all"),
+  // One split team of that CRM (its key), or "none" for its duplicates; only with a CRM.
+  team: z.string().regex(/^[a-z0-9-]{1,40}$/, "team is a split team's key").optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   // The days the page is looking at, as the summary takes them (Gulf time); without them, every lead.
@@ -220,6 +237,10 @@ export const leads = async (req: AuthenticatedRequest, res: Response, next: Next
   const sheet = sheetOrAll(parsed.data.sheet);
   if (!sheet) {
     sendError(res, unknownSheet(parsed.data.sheet), 400);
+    return;
+  }
+  if (parsed.data.team && parsed.data.org === "all") {
+    sendError(res, "team comes with an org", 400);
     return;
   }
   try {
