@@ -1202,15 +1202,17 @@ const WAITING: TrafficStatus[] = ["queued", "held", "sending", "retrying"];
  * of those one split team's — a team is its CRM plus the split's key for it. `team: "none"` is the CRM's leads that
  * went back to whoever already had them (duplicates), outside the split.
  */
-export type Scope = { org?: TrafficOrg; team?: string };
+export type Scope = { org?: TrafficOrg; team?: string[] };
 export const NO_TEAM = "none";
 const inScope = (scope: Scope) => (r: { destination: TrafficOrg | null; share?: string }) =>
   (!scope.org || r.destination === scope.org) &&
-  (!scope.team || (scope.team === NO_TEAM ? !r.share : r.share === scope.team));
+  (!scope.team?.length || scope.team.includes(r.share || NO_TEAM));
 const scopeMatch = (scope: Scope): Record<string, unknown> => ({
   ...(scope.org ? { destination: scope.org } : {}),
-  // Older leads have no share at all: they are "none" too.
-  ...(scope.org && scope.team ? { share: scope.team === NO_TEAM ? { $in: ["", null] } : scope.team } : {}),
+  // Several teams at once (2026-12-14). Older leads have no share at all: they are "none" too.
+  ...(scope.org && scope.team?.length
+    ? { share: { $in: scope.team.flatMap((t) => (t === NO_TEAM ? ["", null] : [t])) } }
+    : {}),
 });
 
 export async function summary(sheet: TrafficSheet, from: string, to: string, hours: Hours = null, scope: Scope = {}) {
@@ -1396,8 +1398,8 @@ export async function listLeads(opts: {
   sheet: TrafficSheet | "all";
   filter: LeadFilter;
   org: TrafficOrg | "all";
-  /** One split team of that CRM, or "none" — see Scope. */
-  team?: string;
+  /** Split teams of that CRM, "none" among them — see Scope. */
+  team?: string[];
   page: number;
   limit: number;
   /** Received on these Gulf days, YYYY-MM-DD, both included; either left out, no bound that side. */

@@ -195,21 +195,25 @@ function hoursOf(fromTime: unknown, toTime: unknown): traffic.Hours | false {
   return f.success && t.success ? { from: f.data, to: t.data } : false;
 }
 
+/** One or more split teams' keys, comma-separated (at most 30). */
+const TEAM_LIST = /^[a-z0-9-]{1,40}(,[a-z0-9-]{1,40}){0,29}$/;
+const teamsIn = (t: string) => [...new Set(t.split(","))];
+
 /** The page's CRM and team filter; null when it does not make sense. */
 function scopeOf(org: unknown, team: unknown): traffic.Scope | null {
   const o = org === undefined || org === "" || org === "all" ? undefined : ORG.safeParse(org);
   const t = team === undefined || team === "" ? undefined : String(team);
   if (o && !o.success) return null;
-  if (t !== undefined && (!o || !/^[a-z0-9-]{1,40}$/.test(t))) return null;
-  return { ...(o ? { org: o.data } : {}), ...(t ? { team: t } : {}) };
+  if (t !== undefined && (!o || !TEAM_LIST.test(t))) return null;
+  return { ...(o ? { org: o.data } : {}), ...(t ? { team: teamsIn(t) } : {}) };
 }
 
 const leadsQuery = z.object({
   sheet: z.string().default("abhin"),
   filter: z.enum(["all", "waiting", "failed", "sent", "duplicate", "invalid"]).default("all"),
   org: z.enum(["all", "delta", "draw", "remote"]).default("all"),
-  // One split team of that CRM (its key), or "none" for its duplicates; only with a CRM.
-  team: z.string().regex(/^[a-z0-9-]{1,40}$/, "team is a split team's key").optional(),
+  // Split teams of that CRM (their keys, comma-separated), "none" for its duplicates; only with a CRM.
+  team: z.string().regex(TEAM_LIST, "team is split teams' keys, comma-separated").optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   // The days the page is looking at, as the summary takes them (Gulf time); without them, every lead.
@@ -244,7 +248,7 @@ export const leads = async (req: AuthenticatedRequest, res: Response, next: Next
     return;
   }
   try {
-    sendSuccess(res, "Leads", await traffic.listLeads({ ...parsed.data, sheet }));
+    sendSuccess(res, "Leads", await traffic.listLeads({ ...parsed.data, team: parsed.data.team ? teamsIn(parsed.data.team) : undefined, sheet }));
   } catch (error) {
     next(error);
   }

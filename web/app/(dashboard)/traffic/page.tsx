@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Eye, Layers, Loader2, PauseCircle, PlayCircle, RotateCcw, Settings2, Shuffle } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, ChevronDown, Eye, Layers, Loader2, PauseCircle, PlayCircle, RotateCcw, Settings2, Shuffle } from "lucide-react";
 import { AxiosError } from "axios";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { gulfToday } from "@/components/tracker/DayPicker";
 import { SplitDialog } from "@/components/traffic/SplitDialog";
 import { LeadCrmDialog } from "@/components/traffic/LeadCrmDialog";
@@ -109,10 +110,11 @@ export default function TrafficPage() {
   const hoursOn = Boolean(hours.from && hours.to && hours.from !== hours.to);
   const hoursQs = hoursOn ? `&fromTime=${hours.from}&toTime=${hours.to}` : "";
   const [filter, setFilter] = useState<FilterKey>("all");
-  // One CRM, and of it one split team (the user, 2026-12-14); "none" = its leads that were already there. In the address.
+  // One CRM, and of it any of its split teams (the user, 2026-12-14: "multi select"); "none" = its leads that were
+  // already there. None ticked is every team. In the address.
   const [org, setOrg] = useState<"all" | TrafficOrg>("all");
-  const [team, setTeam] = useState("");
-  const scopeQs = org === "all" ? "" : `&org=${org}${team ? `&team=${team}` : ""}`;
+  const [team, setTeam] = useState<string[]>([]);
+  const scopeQs = org === "all" ? "" : `&org=${org}${team.length ? `&team=${team.join(",")}` : ""}`;
   const [page, setPage] = useState(1);
   const [opened, setOpened] = useState<{ id: string; name: string } | null>(null);
   const [editing, setEditing] = useState(false);
@@ -132,17 +134,17 @@ export default function TrafficPage() {
     const o = q.get("crm");
     if (o === "delta" || o === "draw" || o === "remote") {
       setOrg(o);
-      const t = q.get("team") ?? "";
-      if (/^[a-z0-9-]{1,40}$/.test(t)) setTeam(t);
+      const t = (q.get("team") ?? "").split(",").filter((k) => /^[a-z0-9-]{1,40}$/.test(k));
+      setTeam(t.filter((k, i) => t.indexOf(k) === i).slice(0, 30));
     }
   }, []);
-  const chooseScope = (o: "all" | TrafficOrg, t: string) => {
+  const chooseScope = (o: "all" | TrafficOrg, t: string[]) => {
     setOrg(o);
-    setTeam(o === "all" ? "" : t);
+    setTeam(o === "all" ? [] : t);
     setPage(1);
     const q = new URLSearchParams(window.location.search);
     if (o === "all") q.delete("crm"); else q.set("crm", o);
-    if (o === "all" || !t) q.delete("team"); else q.set("team", t);
+    if (o === "all" || !t.length) q.delete("team"); else q.set("team", t.join(","));
     const qs = q.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
   };
@@ -264,8 +266,12 @@ export default function TrafficPage() {
   const toNoTeam = (all?.totals.received ?? 0) - teams.reduce((n, t) => n + t.received, 0);
   // The CRM picked: its split teams for the team filter, and whether a share or a known line is in view.
   const orgTeams = rules.data?.crms.find((c) => c.code === org)?.teams ?? [];
-  const shareInScope = (s: { org: TrafficOrg; key: string }) => org === "all" || (s.org === org && (!team || s.key === team));
-  const scopeName = org === "all" ? "" : [crmName.get(org) ?? org, team ? (team === "none" ? "Already in the CRM" : orgTeams.find((t) => t.key === team)?.name ?? team) : ""].filter(Boolean).join(" · ");
+  const shareInScope = (s: { org: TrafficOrg; key: string }) => org === "all" || (s.org === org && (!team.length || team.includes(s.key)));
+  const teamName = (k: string) => (k === "none" ? "Already in the CRM" : orgTeams.find((t) => t.key === k)?.name ?? k);
+  const teamsLabel = !team.length ? "Every team" : team.length === 1 ? teamName(team[0]) : `${teamName(team[0])} +${team.length - 1} more`;
+  const scopeName = org === "all" ? "" : [crmName.get(org) ?? org, team.length ? teamsLabel : ""].filter(Boolean).join(" · ");
+  // Tick or untick one team.
+  const toggleTeam = (k: string) => chooseScope(org, team.includes(k) ? team.filter((x) => x !== k) : [...team, k]);
   const allUnavailable = sheet === "all" && (noAllYet(summary.error) || noAllYet(leads.error));
   // The CRMs the tab sends to: this sheet's, or on All every sheet's.
   const uses = new Set(sheet === "all" ? (rules.data?.sheets ?? []).flatMap((s) => s.uses) : current?.uses ?? []);
@@ -424,31 +430,39 @@ export default function TrafficPage() {
       {/* CRM, then one of its split teams (the user, 2026-12-14) — for everything below. */}
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted-foreground">CRM</span>
-        <Button size="sm" variant={org === "all" ? "default" : "outline"} onClick={() => chooseScope("all", "")}>All CRMs</Button>
+        <Button size="sm" variant={org === "all" ? "default" : "outline"} onClick={() => chooseScope("all", [])}>All CRMs</Button>
         {(rules.data?.crms ?? []).map((c) => (
-          <Button key={c.code} size="sm" variant={org === c.code ? "default" : "outline"} onClick={() => chooseScope(c.code, "")}>
+          <Button key={c.code} size="sm" variant={org === c.code ? "default" : "outline"} onClick={() => chooseScope(c.code, [])}>
             {c.name}
           </Button>
         ))}
         {org !== "all" && (
           <>
             <span className="ml-2 text-muted-foreground">Team</span>
-            <select
-              value={team}
-              onChange={(e) => chooseScope(org, e.target.value)}
-              className="rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
-              aria-label="Team"
-            >
-              <option value="">Every team</option>
-              {orgTeams.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
-              <option value="none">Already in the CRM (duplicates)</option>
-            </select>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline" aria-label="Teams">
+                  {teamsLabel} <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64">
+                <DropdownMenuItem onSelect={(e) => { e.preventDefault(); chooseScope(org, []); }}>
+                  <Check className={cn("h-4 w-4", team.length ? "opacity-0" : "")} /> Every team
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {[...orgTeams, { key: "none", name: "Already in the CRM (duplicates)" }].map((t) => (
+                  <DropdownMenuItem key={t.key} onSelect={(e) => { e.preventDefault(); toggleTeam(t.key); }}>
+                    <Check className={cn("h-4 w-4", team.includes(t.key) ? "" : "opacity-0")} /> {t.name}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         )}
         {org !== "all" && (
           <button
             type="button"
-            onClick={() => chooseScope("all", "")}
+            onClick={() => chooseScope("all", [])}
             className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           >
             Clear
@@ -516,9 +530,9 @@ export default function TrafficPage() {
                       <button
                         key={`${t.org}:${t.key}`}
                         type="button"
-                        onClick={() => chooseScope(t.org, team === t.key ? "" : t.key)}
+                        onClick={() => toggleTeam(t.key)}
                         className="space-y-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        title={team === t.key ? "Show every team" : `Only ${t.name}`}
+                        title={team.includes(t.key) ? `Take ${t.name} out of the filter` : `Add ${t.name} to the filter`}
                       >
                         <div className="flex items-baseline justify-between gap-2 text-sm">
                           <span className="min-w-0 truncate font-medium">{t.name}</span>
@@ -687,7 +701,7 @@ export default function TrafficPage() {
                   </div>
                 );
               })}
-              {seg.known.some((k) => k.count > 0 && (org === "all" || (k.org === org && (!team || team === "none")))) && (
+              {seg.known.some((k) => k.count > 0 && (org === "all" || (k.org === org && (!team.length || team.includes("none"))))) && (
                 <p className="text-xs text-muted-foreground">
                   Already in a CRM, sent back there outside the split:{" "}
                   {seg.known.filter((k) => k.count > 0 && (org === "all" || k.org === org)).map((k) => `${k.name} ${k.count}`).join(" · ")}
@@ -722,7 +736,7 @@ export default function TrafficPage() {
             </div>
             <select
               value={org}
-              onChange={(e) => chooseScope(e.target.value as typeof org, "")}
+              onChange={(e) => chooseScope(e.target.value as typeof org, [])}
               className="rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
               aria-label="CRM"
             >

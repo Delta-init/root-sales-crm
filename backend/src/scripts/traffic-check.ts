@@ -1237,6 +1237,20 @@ async function main() {
     const shoaibDraw = (await get(`/traffic/summary?sheet=shoaib&org=draw&${span}`)).body?.data;
     check("one sheet: totals scoped, the split itself still whole", shoaibDraw?.totals?.received === (await leadsIn({ sheet: "shoaib", destination: "draw" }))
       && show(shoaibDraw?.segments) === show(shoaibAll?.segments), show(shoaibDraw?.totals));
+    // Several teams ticked at once (the user, 2026-12-14: "multi select").
+    const two = teamsOf.filter((t) => t.key !== "none").slice(0, 2);
+    const twoKeys = two.map((t) => t.key).join(",");
+    const twoSum = (await get(`/traffic/summary?sheet=all&org=delta&team=${twoKeys}&${span}`)).body?.data;
+    check("two teams: both teams' leads together", two.length === 2 && twoSum?.totals?.received === two[0].received + two[1].received
+      && show((twoSum?.teams ?? []).map((t: Json) => t.key).sort()) === show(two.map((t) => t.key).sort()), show(twoSum?.teams));
+    const twoList = (await get(`/traffic/leads?sheet=all&org=delta&team=${twoKeys}&limit=100&${span}`)).body?.data;
+    check("…and the leads list the same", twoList?.total === twoSum?.totals?.received, show(twoList?.total));
+    const none = teamsOf.find((t) => t.key === "none");
+    const withNone = (await get(`/traffic/summary?sheet=all&org=delta&team=${two[0]?.key},none&${span}`)).body?.data;
+    check("a team and \"none\": that team plus the CRM's duplicates", withNone?.totals?.received === (two[0]?.received ?? 0) + (none?.received ?? 0), show(withNone?.totals));
+    check("a team list that is not keys: refused", (await get(`/traffic/summary?sheet=all&org=delta&team=a,,b&${span}`)).status === 400
+      && (await get(`/traffic/leads?sheet=all&org=delta&team=Delta&${span}`)).status === 400);
+
     const unfiltered = (await get(`/traffic/summary?sheet=all&org=all&${span}`)).body?.data;
     check("All CRMs: the same numbers as with no filter", show(unfiltered?.totals) === show(allSum?.totals));
     check("a team without a CRM: refused", (await get(`/traffic/summary?sheet=all&team=delta&${span}`)).status === 400
