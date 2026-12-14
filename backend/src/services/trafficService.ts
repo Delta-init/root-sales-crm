@@ -35,7 +35,7 @@ import type {
  */
 
 export const ORGS: TrafficOrg[] = ["delta", "draw", "remote"];
-export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads", "delta-trading-hub", "ai-leads"];
+export const SHEETS: TrafficSheet[] = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads", "delta-trading-hub", "ai-leads", "delta-commerce-academy"];
 const SHORT: Record<TrafficOrg, string> = { delta: "Delta", draw: "Draw", remote: "Remote" };
 
 export const isSheet = (v: unknown): v is TrafficSheet => SHEETS.includes(v as TrafficSheet);
@@ -299,6 +299,24 @@ export const SHEET_CONFIG: Record<TrafficSheet, SheetConfig> = {
       [lead.details, lead.adName && `Ad: ${lead.adName}`, lead.adset && `Ad set: ${lead.adset}`].filter(Boolean).join("\n"),
     teams: { all: [team("ai-academy", "AI Academy team", "remote", 100)] },
     checkOrgs: ["remote"],
+  },
+  /*
+   * The Delta Commerce Academy website's enquiries (the user, 2026-12-14: "directly CMA team, Basit"): no header row —
+   * A date, B name, C phone, D message, E the page — no email and no lead id. Every lead to Remote CRM for its CMA
+   * team, labelled DELTA COMMERCE ACADEMY; Basit is picked on the Lead traffic page (Edit split), as Dinesh was for
+   * Nepali leads — until then nobody is named and Remote's own source rule shares it. Only Remote counts as already
+   * having the person. Undated rows allowed, keyed by this sheet. Its own script: sheets/delta-commerce-academy.gs.
+   */
+  "delta-commerce-academy": {
+    name: "Delta Commerce Academy",
+    about: "The Commerce Academy website's enquiries — every lead to Remote CRM's CMA team (Basit).",
+    segments: [{ key: "all", label: "All leads", source: "DELTA COMMERCE ACADEMY" }],
+    segmentOf: () => "all",
+    creative: (lead) => lead.details,
+    teams: { all: [team("cma", "CMA team", "remote", 100)] },
+    undated: true,
+    checkOrgs: ["remote"],
+    keyBySheet: true,
   },
 };
 

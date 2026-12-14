@@ -1099,7 +1099,7 @@ async function main() {
   const aiRules = (await call("GET", "/traffic/rules", undefined, root)).body?.data;
   const ai = sheetIn(aiRules, "ai-leads");
   check("it is the tenth sheet, AI leads: one split, all of it to Remote with nobody named, source AI LEADS",
-    aiRules?.sheets?.map((s: Json) => s.key).join(",") === "abhin,shoaib,trading-leads-nitro,digital-lead,philippines-leads,dilshad-sir-leads,jura-leads,nepali-leads,delta-trading-hub,ai-leads"
+    aiRules?.sheets?.map((s: Json) => s.key).slice(0, 10).join(",") === "abhin,shoaib,trading-leads-nitro,digital-lead,philippines-leads,dilshad-sir-leads,jura-leads,nepali-leads,delta-trading-hub,ai-leads"
     && ai?.name === "AI leads" && segOf(ai, "all")?.source === "AI LEADS" && show(ai?.uses) === show(["remote"])
     && show(segOf(ai, "all")?.shares?.map((s: Json) => [s.org, s.percent, s.assignTo])) === show([["remote", 100, null]]), show(ai));
   const aiPing = await call("GET", "/traffic/intake/ping?sheet=ai-leads", undefined, { "x-traffic-key": SHEET_KEY });
@@ -1130,6 +1130,42 @@ async function main() {
   check("somebody Remote already has is a duplicate there", ak[1]?.status === "duplicate" && ak[1]?.destination === "remote", show(ak[1]));
   const aiSum = (await call("GET", "/traffic/summary?sheet=ai-leads", undefined, root)).body?.data;
   check("the page counts them: 2 to Remote, 1 duplicate, 1 invalid", aiSum?.totals?.sent === 2 && aiSum?.totals?.duplicates === 1 && aiSum?.totals?.invalid === 1, show(aiSum?.totals));
+
+  // ── The Delta Commerce Academy sheet (2026-12-14) ─────────────────────────
+  step("Delta Commerce Academy — website enquiries to Remote CRM's CMA team; only Remote counts");
+  await sheetBudget(10);
+  const dcaRules = (await call("GET", "/traffic/rules", undefined, root)).body?.data;
+  const dca = sheetIn(dcaRules, "delta-commerce-academy");
+  check("it is the eleventh sheet, Delta Commerce Academy: all of it to Remote's CMA team, nobody named yet, source DELTA COMMERCE ACADEMY",
+    dcaRules?.sheets?.map((s: Json) => s.key).join(",") === "abhin,shoaib,trading-leads-nitro,digital-lead,philippines-leads,dilshad-sir-leads,jura-leads,nepali-leads,delta-trading-hub,ai-leads,delta-commerce-academy"
+    && dca?.name === "Delta Commerce Academy" && segOf(dca, "all")?.source === "DELTA COMMERCE ACADEMY" && show(dca?.uses) === show(["remote"])
+    && show(segOf(dca, "all")?.shares?.map((s: Json) => [s.key, s.name, s.org, s.percent, s.assignTo])) === show([["cma", "CMA team", "remote", 100, null]]), show(dca));
+  const dcaPing = await call("GET", "/traffic/intake/ping?sheet=delta-commerce-academy", undefined, { "x-traffic-key": SHEET_KEY });
+  check("its connection test names it, and only Remote", dcaPing.status === 200 && dcaPing.body?.data?.name === "Delta Commerce Academy"
+    && show(dcaPing.body?.data?.crms?.map((c: Json) => c.code)) === show(["remote"]), show(dcaPing.body));
+  // As sheets/delta-commerce-academy.gs builds them: no lead id, no email, the message and page in the note.
+  const dcaRow = (n: number, extra: Record<string, unknown> = {}) => ({
+    id: "", tab: "Sheet1", created_time: `2026-12-14T0${n}:29:36.000Z`, full_name: `Commerce ${n}`, phone_number: `+97150731580${n}`,
+    email: "", platform: "Website", details: `Message: Tell me about CMA\nPage: /\nSubmitted: 14 Dec 2026, 13:29\nSheet row: ${n}`, ...extra,
+  });
+  const dcaPost = (rows: unknown[]) => post({ sheet: "delta-commerce-academy", rows });
+  const [deltaAtC, drawAtC, remoteAtC] = [crm.delta.rows.length, crm.draw.rows.length, crm.remote.rows.length];
+  const c1 = await dcaPost([dcaRow(1), dcaRow(2, { created_time: "" })]);
+  check("a dated row and an undated one, neither with an email, both go to Remote", c1.status === 200
+    && (c1.body?.data?.results ?? []).length === 2 && (c1.body?.data?.results ?? []).every((r: Json) => r.status === "sent" && r.destination === "remote"), show(c1.body));
+  const cOne = crm.remote.rows.slice(remoteAtC).find((r) => r.full_name === "Commerce 1");
+  check("Remote gets source DELTA COMMERCE ACADEMY and the message, page and date in the note",
+    cOne?.source === "DELTA COMMERCE ACADEMY" && !cOne?.assigned_to && cOne?.phone_number === "+971507315801"
+    && cOne?.ad_creative === "Message: Tell me about CMA\nPage: /\nSubmitted: 14 Dec 2026, 13:29\nSheet row: 1", show(cOne));
+  check("…nothing to Delta or Draw", crm.delta.rows.length === deltaAtC && crm.draw.rows.length === drawAtC);
+  const cKnown = await dcaPost([dcaRow(3, { full_name: "Commerce known to Remote", phone_number: "+971509999001" })]);
+  check("somebody Remote already has is a duplicate there", cKnown.body?.data?.results?.[0]?.status === "duplicate"
+    && cKnown.body?.data?.results?.[0]?.destination === "remote", show(cKnown.body));
+  const remoteBeforeAgain = crm.remote.rows.length;
+  const cAgain = await dcaPost([dcaRow(1)]);
+  check("sent again: nothing posted twice", cAgain.body?.data?.results?.[0]?.destination === "remote" && crm.remote.rows.length === remoteBeforeAgain, show(cAgain.body));
+  const cSum = (await call("GET", "/traffic/summary?sheet=delta-commerce-academy", undefined, root)).body?.data;
+  check("the page counts them: 2 to Remote, 1 duplicate", cSum?.totals?.sent === 2 && cSum?.totals?.duplicates === 1, show(cSum?.totals));
 
   // ── The Leads list, by the page's dates ────────────────────────────────────
   step("The Leads list by date — the page's Today, 30 days, This month and Custom");
@@ -1170,7 +1206,7 @@ async function main() {
   const gulfNow = new Date(Date.now() + 4 * 60 * 60_000).toISOString().slice(0, 10);
   const span = `from=2020-01-01&to=${gulfNow}`;
   const inSpan = { receivedAt: { $gte: new Date("2019-12-31T20:00:00Z"), $lt: new Date(Date.parse(`${gulfNow}T00:00:00+04:00`) + 24 * 60 * 60_000) } };
-  const KEYS = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads", "delta-trading-hub", "ai-leads"];
+  const KEYS = ["abhin", "shoaib", "trading-leads-nitro", "digital-lead", "philippines-leads", "dilshad-sir-leads", "jura-leads", "nepali-leads", "delta-trading-hub", "ai-leads", "delta-commerce-academy"];
   const TOTALS = ["received", "sent", "duplicates", "invalid", "waiting", "failed"];
   const leadsIn = (q: Record<string, unknown>) => db.collection("trafficleads").countDocuments({ sheet: { $in: KEYS }, ...inSpan, ...q });
   const allSum = (await call("GET", `/traffic/summary?sheet=all&${span}`, undefined, root)).body?.data;
