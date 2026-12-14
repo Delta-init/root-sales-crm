@@ -1393,6 +1393,102 @@ const maskPhone = (p: string) => (p.length > 7 ? `${p.slice(0, 4)}${"•".repeat
 
 export type LeadFilter = "all" | "waiting" | "failed" | "sent" | "duplicate" | "invalid";
 
+/**
+ * The Leads table's own filters (the user, 2026-12-14: "every option wise filter"). Search, sheets and statuses are
+ * Root's own; CRM status, who holds it, calls and notes are read from the CRMs for every lead the rest leaves (at most
+ * FILTER_CAP), then filtered and paged here.
+ */
+export interface LeadTableFilters {
+  /** A name, or digits of a phone number. */
+  q?: string;
+  /** On the All tab: only these sheets. */
+  sheets?: TrafficSheet[];
+  /** Several of the status tabs at once. */
+  filters?: LeadFilter[];
+  /** CRM statuses as shown ("Follow Up"); "Not found" = no CRM lead. */
+  crmStatus?: string[];
+  /** Who holds it in the CRM, by name; "Nobody" = no one yet. */
+  assigned?: string[];
+  calls?: "none" | "some";
+  note?: "yes" | "no";
+}
+export const NOT_FOUND = "Not found";
+export const NOBODY = "Nobody";
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The Mongo filter for everything Root itself knows about a lead. */
+function leadsQuery(opts: {
+  sheet: TrafficSheet | "all"; filter: LeadFilter; org: TrafficOrg | "all"; team?: string[];
+  from?: string; to?: string; fromTime?: string; toTime?: string;
+} & LeadTableFilters): Record<string, unknown> {
+  const q: Record<string, unknown> = {
+    sheet: opts.sheet === "all" ? { $in: opts.sheets?.length ? opts.sheets.filter((x) => SHEETS.includes(x)) : SHEETS } : opts.sheet,
+  };
+  const statuses = (opts.filters?.length ? opts.filters : [opts.filter]).filter((f) => f !== "all");
+  if (statuses.length && !(opts.filters ?? []).includes("all")) {
+    q.status = { $in: statuses.flatMap((f) => (f === "waiting" ? WAITING : [f])) };
+  }
+  if (opts.org !== "all") Object.assign(q, scopeMatch({ org: opts.org, team: opts.team }));
+  if (opts.fromTime && opts.toTime) Object.assign(q, hoursMatch({ from: opts.fromTime, to: opts.toTime }));
+  if (opts.from || opts.to) {
+    q.receivedAt = {
+      ...(opts.from ? { $gte: gulfStart(opts.from) } : {}),
+      ...(opts.to ? { $lt: new Date(gulfStart(opts.to).getTime() + 24 * 60 * 60_000) } : {}),
+    };
+  }
+  const text = (opts.q ?? "").trim();
+  if (text) {
+    const digits = text.replace(/\D/g, "");
+    q.$or = [
+      { name: { $regex: escapeRe(text), $options: "i" } },
+      ...(digits.length >= 3 ? [{ phone: { $regex: escapeRe(digits) } }] : []),
+    ];
+  }
+  return q;
+}
+
+const tooMany = () => Object.assign(
+  new Error(`More than ${5000} leads on these dates — narrow the dates to filter by CRM status, person, calls or notes`),
+  { statusCode: 400 },
+);
+
+/** The leads (newest first) the CRM filters leave, of every lead Root's own filters leave. */
+async function crmFiltered(q: Record<string, unknown>, f: LeadTableFilters): Promise<string[]> {
+  const { crmFactsCached, FILTER_CAP } = await import("./trafficLeadDetailService.js");
+  const ids = (await TrafficLead.find(q).sort({ receivedAt: -1 }).limit(FILTER_CAP + 1).select("_id").lean()).map((d) => String(d._id));
+  if (ids.length > FILTER_CAP) throw tooMany();
+  const facts = await crmFactsCached(ids);
+  return ids.filter((id) => {
+    const x = facts[id];
+    const found = !!x?.crm && !x.unreadable && x.status !== undefined;
+    if (f.crmStatus?.length && !f.crmStatus.includes(found ? x!.status || NOT_FOUND : NOT_FOUND)) return false;
+    if (f.assigned?.length && !(found && f.assigned.includes(x!.assignedTo || NOBODY))) return false;
+    if (f.calls && !(found && (f.calls === "some" ? (x!.calls ?? 0) > 0 : !x!.calls))) return false;
+    if (f.note && !(found && (f.note === "yes" ? !!x!.lastNote : !x!.lastNote))) return false;
+    return true;
+  });
+}
+
+/** What the CRM filters can be set to for the leads on these dates: each CRM status and person, with how many. */
+export async function leadFilterOptions(opts: Parameters<typeof listLeads>[0]) {
+  const { crmFactsCached, FILTER_CAP } = await import("./trafficLeadDetailService.js");
+  const base = { ...opts, crmStatus: undefined, assigned: undefined, calls: undefined, note: undefined };
+  const ids = (await TrafficLead.find(leadsQuery(base)).sort({ receivedAt: -1 }).limit(FILTER_CAP + 1).select("_id").lean()).map((d) => String(d._id));
+  if (ids.length > FILTER_CAP) return { tooMany: true, crmStatuses: [], assigned: [] };
+  const facts = await crmFactsCached(ids);
+  const tally = (pick: (x: (typeof facts)[string] | undefined) => string) => {
+    const m = new Map<string, number>();
+    for (const id of ids) { const k = pick(facts[id]); m.set(k, (m.get(k) ?? 0) + 1); }
+    return [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  };
+  const found = (x: (typeof facts)[string] | undefined) => !!x?.crm && !x.unreadable && x.status !== undefined;
+  return {
+    tooMany: false,
+    crmStatuses: tally((x) => (found(x) ? x!.status || NOT_FOUND : NOT_FOUND)),
+    assigned: tally((x) => (found(x) ? x!.assignedTo || NOBODY : NOT_FOUND)).filter((a) => a.name !== NOT_FOUND),
+  };
+}
+
 export async function listLeads(opts: {
   /** One sheet's leads, or — on the All tab — every sheet's. */
   sheet: TrafficSheet | "all";
@@ -1408,24 +1504,22 @@ export async function listLeads(opts: {
   /** …and in these hours of each of them (HH:MM, Gulf time) — see hoursMatch. */
   fromTime?: string;
   toTime?: string;
-}) {
-  const q: Record<string, unknown> = { sheet: opts.sheet === "all" ? { $in: SHEETS } : opts.sheet };
-  if (opts.filter === "waiting") q.status = { $in: WAITING };
-  else if (opts.filter !== "all") q.status = opts.filter;
-  if (opts.org !== "all") Object.assign(q, scopeMatch({ org: opts.org, team: opts.team }));
-  if (opts.fromTime && opts.toTime) Object.assign(q, hoursMatch({ from: opts.fromTime, to: opts.toTime }));
-  if (opts.from || opts.to) {
-    q.receivedAt = {
-      ...(opts.from ? { $gte: gulfStart(opts.from) } : {}),
-      ...(opts.to ? { $lt: new Date(gulfStart(opts.to).getTime() + 24 * 60 * 60_000) } : {}),
-    };
+} & LeadTableFilters) {
+  const q = leadsQuery(opts);
+  const byCrm = !!(opts.crmStatus?.length || opts.assigned?.length || opts.calls || opts.note);
+  let items: Awaited<ReturnType<typeof pageOf>>, total: number;
+  const pageOf = (query: Record<string, unknown>, skip: number) =>
+    TrafficLead.find(query).sort({ receivedAt: -1 }).skip(skip).limit(opts.limit).lean();
+  if (byCrm) {
+    // Filtered on what the CRMs say: the matching ids, newest first, and this page of them.
+    const kept = await crmFiltered(q, opts);
+    total = kept.length;
+    const ids = kept.slice((opts.page - 1) * opts.limit, opts.page * opts.limit);
+    items = await pageOf({ _id: { $in: ids.map((i) => new Types.ObjectId(i)) } }, 0);
+  } else {
+    [items, total] = await Promise.all([pageOf(q, (opts.page - 1) * opts.limit), TrafficLead.countDocuments(q)]);
   }
-
-  const [items, total, rules] = await Promise.all([
-    TrafficLead.find(q).sort({ receivedAt: -1 }).skip((opts.page - 1) * opts.limit).limit(opts.limit).lean(),
-    TrafficLead.countDocuments(q),
-    getRules(),
-  ]);
+  const rules = await getRules();
   // Each lead's team by its own sheet's split: on the All tab they come from several.
   const teamName = (sheet: TrafficSheet, segment: string, key: string) =>
     rules.get(sheet)?.segments.find((s) => s.key === segment)?.shares.find((s) => s.key === key)?.name ?? key;

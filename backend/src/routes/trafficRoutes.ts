@@ -7,7 +7,7 @@ import { findLeads, moveFromRoot, moveTargets, movesView, undoFromRoot } from ".
 import { record } from "../services/auditService.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
-import { ping, intake, statuses, getRules, putRules, summary, leads, retry, crmUsers, leadsCrm, leadCrmDetail } from "../controllers/trafficController.js";
+import { ping, intake, statuses, getRules, putRules, summary, leads, retry, crmUsers, leadsCrm, leadCrmDetail, leadsOptions } from "../controllers/trafficController.js";
 
 const router = Router();
 
@@ -44,6 +44,7 @@ router.get("/summary", requireTrafficAccess("view"), summary);
 router.get("/leads", requireTrafficAccess("view"), leads);
 // What happened to each lead in its CRM: the table's columns, and one lead's WhatsApp, calls, activity and notes.
 router.get("/leads/crm", requireTrafficAccess("view"), leadsCrm);
+router.get("/leads/options", requireTrafficAccess("view"), leadsOptions);
 router.get("/leads/:id/crm", requireTrafficAccess("view"), leadCrmDetail);
 router.put("/rules/:sheet", requireTrafficAccess("manage"), putRules);
 router.post("/leads/:id/retry", requireTrafficAccess("manage"), retry);

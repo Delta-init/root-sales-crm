@@ -1251,6 +1251,17 @@ async function main() {
     check("a team list that is not keys: refused", (await get(`/traffic/summary?sheet=all&org=delta&team=a,,b&${span}`)).status === 400
       && (await get(`/traffic/leads?sheet=all&org=delta&team=Delta&${span}`)).status === 400);
 
+    // The Leads table's own filters over HTTP (2026-12-14); the CRM-side ones are checked in traffic-lead-detail-check.
+    const sentOrInvalid = (await get(`/traffic/leads?sheet=all&filters=sent,invalid&limit=1&${span}`)).body?.data;
+    check("table: several statuses at once", sentOrInvalid?.total === (await leadsIn({ status: { $in: ["sent", "invalid"] } })), show(sentOrInvalid?.total));
+    const onlyShoaib = (await get(`/traffic/leads?sheet=all&sheets=shoaib&limit=1&${span}`)).body?.data;
+    check("table: only some sheets", onlyShoaib?.total === (await leadsIn({ sheet: "shoaib" })) && onlyShoaib.total > 0, show(onlyShoaib?.total));
+    check("table: a status or sheet that is not one is refused", (await get(`/traffic/leads?sheet=all&filters=sent,nope&${span}`)).status === 400
+      && (await get(`/traffic/leads?sheet=all&sheets=nobody&${span}`)).status === 400);
+    const opts = await get(`/traffic/leads/options?sheet=all&${span}`);
+    check("table: the pick lists answer", opts.status === 200 && Array.isArray(opts.body?.data?.crmStatuses) && Array.isArray(opts.body?.data?.assigned), show(opts.body));
+    check("…and need lead-traffic access", (await call("GET", `/traffic/leads/options?sheet=all&${span}`, undefined, member)).status === 403);
+
     const unfiltered = (await get(`/traffic/summary?sheet=all&org=all&${span}`)).body?.data;
     check("All CRMs: the same numbers as with no filter", show(unfiltered?.totals) === show(allSum?.totals));
     check("a team without a CRM: refused", (await get(`/traffic/summary?sheet=all&team=delta&${span}`)).status === 400

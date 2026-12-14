@@ -14,6 +14,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { gulfToday } from "@/components/tracker/DayPicker";
 import { SplitDialog } from "@/components/traffic/SplitDialog";
 import { LeadCrmDialog } from "@/components/traffic/LeadCrmDialog";
+import {
+  LeadFiltersBar, NO_FILTERS, anyFilter, crmFilterOn, filtersFromUrl, filtersQs, filtersToUrl,
+  type FilterOptions, type LeadTableFilters,
+} from "@/components/traffic/LeadFilters";
 import { api, apiErrorMessage } from "@/lib/axios";
 import { useAuth } from "@/providers/AuthProvider";
 import { cn } from "@/lib/utils";
@@ -32,15 +36,6 @@ const RANGES = [
 type RangeKey = (typeof RANGES)[number]["key"];
 const LAST_DAYS: Partial<Record<RangeKey, number>> = { today: 0, "7d": 6, "30d": 29 };
 
-const FILTERS = [
-  { key: "all", label: "All" },
-  { key: "waiting", label: "Waiting" },
-  { key: "failed", label: "Failed" },
-  { key: "sent", label: "Sent" },
-  { key: "duplicate", label: "Duplicates" },
-  { key: "invalid", label: "Invalid" },
-] as const;
-type FilterKey = (typeof FILTERS)[number]["key"];
 
 const shiftDay = (date: string, days: number) =>
   new Date(new Date(`${date}T12:00:00Z`).getTime() + days * 86_400_000).toISOString().slice(0, 10);
@@ -109,7 +104,9 @@ export default function TrafficPage() {
   const [hours, setHours] = useState({ from: "", to: "" });
   const hoursOn = Boolean(hours.from && hours.to && hours.from !== hours.to);
   const hoursQs = hoursOn ? `&fromTime=${hours.from}&toTime=${hours.to}` : "";
-  const [filter, setFilter] = useState<FilterKey>("all");
+  // The Leads table's own filters (2026-12-14), in the address too.
+  const [tf, setTf] = useState<LeadTableFilters>(NO_FILTERS);
+  const [wantOptions, setWantOptions] = useState(false);
   // One CRM, and of it any of its split teams (the user, 2026-12-14: "multi select"); "none" = its leads that were
   // already there. None ticked is every team. In the address.
   const [org, setOrg] = useState<"all" | TrafficOrg>("all");
@@ -131,6 +128,7 @@ export default function TrafficPage() {
   }, []);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
+    setTf(filtersFromUrl(q));
     const o = q.get("crm");
     if (o === "delta" || o === "draw" || o === "remote") {
       setOrg(o);
@@ -145,6 +143,15 @@ export default function TrafficPage() {
     const q = new URLSearchParams(window.location.search);
     if (o === "all") q.delete("crm"); else q.set("crm", o);
     if (o === "all" || !t.length) q.delete("team"); else q.set("team", t.join(","));
+    const qs = q.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+  };
+
+  const chooseFilters = (f: LeadTableFilters) => {
+    setTf(f);
+    setPage(1);
+    const q = new URLSearchParams(window.location.search);
+    filtersToUrl(q, f);
     const qs = q.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
   };
@@ -190,11 +197,20 @@ export default function TrafficPage() {
     refetchInterval: 30_000,
   });
   const leads = useQuery({
-    queryKey: ["traffic-leads", sheet, filter, scopeQs, from, to, hoursQs, page],
+    queryKey: ["traffic-leads", sheet, filtersQs(tf), scopeQs, from, to, hoursQs, page],
     queryFn: async () =>
-      (await api.get(`/traffic/leads?sheet=${sheet}&filter=${filter}${scopeQs}&from=${from}&to=${to}${hoursQs}&page=${page}&limit=25`))
+      (await api.get(`/traffic/leads?sheet=${sheet}${filtersQs(tf)}${scopeQs}&from=${from}&to=${to}${hoursQs}&page=${page}&limit=25`))
         .data.data as TrafficLeadPage,
     refetchInterval: 30_000,
+  });
+
+  // What the CRM status and Assigned picks can be, read from the CRMs once one of them is opened.
+  const filterOptions = useQuery({
+    queryKey: ["traffic-leads-options", sheet, filtersQs(tf, false), scopeQs, from, to, hoursQs],
+    queryFn: async () =>
+      (await api.get(`/traffic/leads/options?sheet=${sheet}${filtersQs(tf, false)}${scopeQs}&from=${from}&to=${to}${hoursQs}`)).data.data as FilterOptions,
+    enabled: wantOptions || crmFilterOn(tf),
+    staleTime: 60_000,
   });
 
   // What happened to the leads on screen in their CRMs: status, holder, calls, latest note (read from the CRMs).
@@ -721,37 +737,22 @@ export default function TrafficPage() {
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 pb-3">
           <CardTitle className="text-base">Leads</CardTitle>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap gap-1">
-              {FILTERS.map((f) => (
-                <Button
-                  key={f.key}
-                  size="sm"
-                  variant={filter === f.key ? "secondary" : "ghost"}
-                  onClick={() => { setFilter(f.key); setPage(1); }}
-                >
-                  {f.label}
-                </Button>
-              ))}
-            </div>
-            <select
-              value={org}
-              onChange={(e) => chooseScope(e.target.value as typeof org, [])}
-              className="rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
-              aria-label="CRM"
-            >
-              <option value="all">All CRMs</option>
-              {(rules.data?.crms ?? []).map((c) => (
-                <option key={c.code} value={c.code}>{c.name}</option>
-              ))}
-            </select>
-          </div>
+          <LeadFiltersBar
+            value={tf}
+            onChange={chooseFilters}
+            sheets={sheet === "all" ? (rules.data?.sheets ?? []).map((x) => ({ key: x.key, name: x.name })) : []}
+            options={filterOptions.data}
+            optionsLoading={filterOptions.isFetching}
+            onWantOptions={() => setWantOptions(true)}
+          />
         </CardHeader>
         <CardContent>
           {leads.isLoading ? (
             <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
           ) : !leads.data?.items.length ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">No leads here for these dates.</p>
+            <p className="py-10 text-center text-sm text-muted-foreground">
+              {leads.isError ? apiErrorMessage(leads.error, "Couldn't load the leads") : anyFilter(tf) ? "No leads match these filters." : "No leads here for these dates."}
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

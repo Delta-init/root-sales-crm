@@ -123,6 +123,30 @@ async function main() {
   try { await leadDetail(String(new Types.ObjectId())); } catch (e) { missing = (e as { statusCode?: number }).statusCode ?? 0; }
   check("an unknown lead is a 404", missing === 404, missing);
 
+  console.log("Table filters");
+  const { listLeads, leadFilterOptions } = await import("../services/trafficService.js");
+  const names = async (f: Record<string, unknown>) =>
+    ((await listLeads({ sheet: "all", filter: "all", org: "all", page: 1, limit: 25, ...f })).items as { name: string }[]).map((l) => l.name).sort().join(",");
+  check("CRM status: Follow Up", (await names({ crmStatus: ["Follow Up"] })) === "Lead A", await names({ crmStatus: ["Follow Up"] }));
+  check("CRM status: two at once", (await names({ crmStatus: ["Follow Up", "Pending Response"] })) === "Lead A,Lead B");
+  check("CRM status: Not found takes no-CRM and unreadable leads", (await names({ crmStatus: ["Not found"] })) === "Lead C,Lead D", await names({ crmStatus: ["Not found"] }));
+  check("Assigned: one person", (await names({ assigned: ["Sales Rep"] })) === "Lead B");
+  check("Calls: called", (await names({ calls: "some" })) === "Lead A,Lead B");
+  check("Calls: not called yet (only leads found in a CRM)", (await names({ calls: "none" })) === "");
+  check("Note: has one / has none", (await names({ note: "yes" })) === "Lead A" && (await names({ note: "no" })) === "Lead B");
+  check("CRM filters together", (await names({ crmStatus: ["Follow Up", "Pending Response"], note: "no" })) === "Lead B");
+  check("Search: by name", (await names({ q: "lead b" })) === "Lead B");
+  check("Search: by phone digits", (await names({ q: "551112" })) === "Lead B");
+  check("Search: odd characters are text, not a pattern", (await names({ q: "Lead (A" })) === "");
+  check("Statuses: several at once", (await names({ filters: ["invalid"] })) === "Lead C" && (await names({ filters: ["invalid", "sent"] })) === "Lead A,Lead B,Lead C,Lead D");
+  check("Sheets: only those", (await names({ sheets: ["ai-leads"] })) === "Lead D" && (await names({ sheets: ["abhin", "ai-leads"] })) === "Lead B,Lead C,Lead D");
+  const paged = await listLeads({ sheet: "all", filter: "all", org: "all", page: 2, limit: 1, crmStatus: ["Follow Up", "Pending Response"] });
+  check("CRM filters page and count", paged.total === 2 && paged.items.length === 1, { total: paged.total, n: paged.items.length });
+  const opts = await leadFilterOptions({ sheet: "all", filter: "all", org: "all", page: 1, limit: 25 });
+  const asMap = (l: { name: string; count: number }[]) => Object.fromEntries(l.map((x) => [x.name, x.count]));
+  check("options: each CRM status with how many", JSON.stringify(asMap(opts.crmStatuses)) === JSON.stringify({ "Not found": 2, "Follow Up": 1, "Pending Response": 1 }), opts.crmStatuses);
+  check("options: each person with how many", JSON.stringify(asMap(opts.assigned)) === JSON.stringify({ "Rep One": 1, "Sales Rep": 1 }), opts.assigned);
+
   console.log("Read only");
   const count = async (conn: mongoose.Connection) => Promise.all(["leads", "users", "teams", "lead_calls", "threecx_calls", "whatsapp_messages"].map((n) => conn.collection(n).countDocuments()));
   const before = JSON.stringify([await count(draw), await count(delta)]);

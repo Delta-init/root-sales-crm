@@ -222,33 +222,63 @@ const leadsQuery = z.object({
   // The same hours of each of those days (Gulf time), both or neither.
   fromTime: TIME.optional(),
   toTime: TIME.optional(),
+  // The table's own filters (2026-12-14). Lists: statuses and sheets comma-separated; CRM statuses and names "|"-separated.
+  q: z.string().max(100).optional(),
+  filters: z.string().regex(/^(all|waiting|failed|sent|duplicate|invalid)(,(all|waiting|failed|sent|duplicate|invalid))*$/, "filters are status tabs, comma-separated").optional(),
+  sheets: z.string().max(400).optional(),
+  crmStatus: z.string().max(600).optional(),
+  assigned: z.string().max(2000).optional(),
+  calls: z.enum(["none", "some"]).optional(),
+  note: z.enum(["yes", "no"]).optional(),
 });
 
-export const leads = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+const listOf = (v: string | undefined, sep: string) => (v ? [...new Set(v.split(sep).map((x) => x.trim()).filter(Boolean))].slice(0, 50) : undefined);
+
+/** The lead-list query, checked; an error message when it does not make sense. */
+function leadsArgs(req: AuthenticatedRequest): Parameters<typeof traffic.listLeads>[0] | string {
   const parsed = leadsQuery.safeParse(req.query);
-  if (!parsed.success) {
-    sendError(res, parsed.error.issues[0]?.message ?? "Invalid query", 400);
-    return;
-  }
-  if (Boolean(parsed.data.fromTime) !== Boolean(parsed.data.toTime)) {
-    sendError(res, "fromTime and toTime are HH:MM, and come together", 400);
-    return;
-  }
-  if (parsed.data.from && parsed.data.to && parsed.data.from > parsed.data.to) {
-    sendError(res, "'from' is after 'to'", 400);
-    return;
-  }
-  const sheet = sheetOrAll(parsed.data.sheet);
-  if (!sheet) {
-    sendError(res, unknownSheet(parsed.data.sheet), 400);
-    return;
-  }
-  if (parsed.data.team && parsed.data.org === "all") {
-    sendError(res, "team comes with an org", 400);
+  if (!parsed.success) return parsed.error.issues[0]?.message ?? "Invalid query";
+  const d = parsed.data;
+  if (Boolean(d.fromTime) !== Boolean(d.toTime)) return "fromTime and toTime are HH:MM, and come together";
+  if (d.from && d.to && d.from > d.to) return "'from' is after 'to'";
+  const sheet = sheetOrAll(d.sheet);
+  if (!sheet) return unknownSheet(d.sheet);
+  if (d.team && d.org === "all") return "team comes with an org";
+  const sheets = listOf(d.sheets, ",");
+  if (sheets?.some((x) => !traffic.isSheet(x))) return "sheets are lead sheets' keys, comma-separated";
+  return {
+    ...d,
+    sheet,
+    team: d.team ? teamsIn(d.team) : undefined,
+    filters: listOf(d.filters, ",") as traffic.LeadFilter[] | undefined,
+    sheets: sheets as TrafficSheet[] | undefined,
+    crmStatus: listOf(d.crmStatus, "|"),
+    assigned: listOf(d.assigned, "|"),
+  };
+}
+
+/** What the table's CRM filters can be set to on these dates: CRM statuses and people, with counts. */
+export const leadsOptions = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  const args = leadsArgs(req);
+  if (typeof args === "string") {
+    sendError(res, args, 400);
     return;
   }
   try {
-    sendSuccess(res, "Leads", await traffic.listLeads({ ...parsed.data, team: parsed.data.team ? teamsIn(parsed.data.team) : undefined, sheet }));
+    sendSuccess(res, "Filter options", await traffic.leadFilterOptions(args));
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const leads = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  const args = leadsArgs(req);
+  if (typeof args === "string") {
+    sendError(res, args, 400);
+    return;
+  }
+  try {
+    sendSuccess(res, "Leads", await traffic.listLeads(args));
   } catch (error) {
     next(error);
   }

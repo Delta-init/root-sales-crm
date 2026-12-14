@@ -87,9 +87,27 @@ async function names(conn: Connection, coll: "users" | "teams", ids: unknown[]):
 }
 
 /** The Leads table's columns for the rows on screen (up to 100), keyed by the traffic lead's id. */
-export async function crmColumns(ids: string[]): Promise<Record<string, CrmRow>> {
+export const crmColumns = (ids: string[]) => crmFacts(ids.slice(0, 100));
+
+/**
+ * The same for every lead the table's CRM filters look through (2026-12-14: up to FILTER_CAP), kept a minute so paging
+ * through the filtered list and the filter's pick lists do not read the CRMs again each time.
+ */
+export const FILTER_CAP = 5000;
+const factsCache = new Map<string, { at: number; facts: Record<string, CrmRow> }>();
+export async function crmFactsCached(ids: string[]): Promise<Record<string, CrmRow>> {
+  const key = ids.join(",");
+  const hit = factsCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.facts;
+  const facts = await crmFacts(ids.slice(0, FILTER_CAP));
+  if (factsCache.size > 20) factsCache.clear();
+  factsCache.set(key, { at: Date.now(), facts });
+  return facts;
+}
+
+async function crmFacts(ids: string[]): Promise<Record<string, CrmRow>> {
   const { list, down, raw } = await crmSources();
-  const where = await resolve(ids.slice(0, 100), raw);
+  const where = await resolve(ids, raw);
   const out: Record<string, CrmRow> = {};
   for (const id of ids) {
     const w = where.get(id);
