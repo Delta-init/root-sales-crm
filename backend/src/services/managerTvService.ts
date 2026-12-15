@@ -1,5 +1,5 @@
-import { resolveTarget } from "../lib/targetClient.js";
-import { isPastTvMonth, salesTv, salesTvMonth, type SalesTvOptions } from "./salesTvService.js";
+import { callTarget, resolveTarget } from "../lib/targetClient.js";
+import { crmsMonthToDay, FIRST_TV_MONTH, isPastTvMonth, monthToDay, salesTv, salesTvMonth, type SalesTvOptions } from "./salesTvService.js";
 import { hiddenIdsFor } from "./tvHideService.js";
 import { oldBooksNoCrmUser, type OldBooksLine } from "./oldBooksService.js";
 
@@ -17,6 +17,11 @@ import { oldBooksNoCrmUser, type OldBooksLine } from "./oldBooksService.js";
  *
  * Asked with `real=1` (2026-11-14): the board without the amounts typed for the CS TV (the CS TV amounts page,
  * csTvAmountsService.ts) — managers read what was collected. A CS Portal server from before that takes no notice.
+ *
+ * The header's second pill (the user, 2026-12-15, picked from drawings: "a second pill beside the first" — "By the
+ * 14th · Nov AED 310K · Best AED 402K Oct"): `byDay`, what each earlier month had reached by the end of today's date,
+ * counted as the header counts this month. The screen shows last month's and the best of them. See "The earlier
+ * months by this day" below.
  */
 
 const CODE = "commission";
@@ -147,6 +152,128 @@ const oldBooksWithin = (month: string) => Promise.race([oldBooksNoCrmUser(month)
 /** This month in Dubai, YYYY-MM. */
 const dubaiMonth = () => new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 7);
 
+// ── The earlier months by this day (the user, 2026-12-15) ────────────────────────────────────────────────────────────
+
+/*
+ * What each earlier month had reached by the end of today's date — the 1st to the 14th of November on 14 December —
+ * counted as the header counts this month: the three CRMs' people (salesTvService crmsMonthToDay), the CS team's
+ * course payments by the moment each was approved (CS Portal's /service/cs-tv-payments, the list behind the Excel
+ * export), and the old-books line by the day paid. Whole Dubai days: a day is all the CRMs and finance keep of a
+ * payment.
+ *
+ * Months gone by hardly change, so they are counted at most every half hour (every five minutes while a part can't be
+ * read) and a screen waits for them only while there is nothing to show yet. A month with a part that can't be read
+ * carries no figure — the one already counted for this day stands, else none: never a total with a piece missing. The
+ * last twelve months at most, none before the TVs' first (October 2026).
+ */
+const BY_DAY_MS = 30 * 60_000;
+const BY_DAY_RETRY_MS = 5 * 60_000;
+const BY_DAY_WAIT_MS = 1_500;
+const BY_DAY_MONTHS = 12;
+
+export interface TvByDay { day: number; months: Array<{ month: string; aed: number | null }> }
+const byDay: { key: string | null; value: TvByDay | null; askedAt: number; inflight: Promise<void> | null } = { key: null, value: null, askedAt: 0, inflight: null };
+
+/** Today in Dubai: its month and its date. */
+const dubaiDate = (nowMs = Date.now()) => { const g = new Date(nowMs + 4 * 3_600_000); return { month: g.toISOString().slice(0, 7), day: g.getUTCDate() }; };
+
+/** The months before `month` the TVs can show, oldest first — the last `count`, none before FIRST_TV_MONTH. */
+export function monthsBefore(month: string, count = BY_DAY_MONTHS): string[] {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const out: string[] = [];
+  for (let i = count; i >= 1; i--) {
+    const v = new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7);
+    if (v >= FIRST_TV_MONTH) out.push(v);
+  }
+  return out;
+}
+
+/** CS Portal writes a moment as a date's own text ("Sat Nov 14 2026 12:06:55 GMT+0000 (Coordinated Universal Time)"). */
+const momentOf = (v: unknown) => {
+  const t = Date.parse(String(v ?? ""));
+  return Number.isNaN(t) ? Date.parse(String(v ?? "").replace(/\s*\(.*\)\s*$/, "")) : t;
+};
+
+/** The CS team's course payments of a month approved before `to`, AED — null when CS Portal can't say. */
+export async function csMonthToDay(month: string, to: Date): Promise<number | null> {
+  try {
+    const target = await resolveTarget(CODE);
+    const data = await callTarget<{ payments?: Array<{ aed?: number; at?: string }> }>(
+      target, `/cs-tv-payments?location=${CS_LOCATION}&month=${month}`, { method: "GET", verb: "share its CS payments" },
+    );
+    if (!Array.isArray(data?.payments)) return null;
+    let cents = 0;
+    for (const p of data.payments) {
+      const at = momentOf(p.at);
+      // A moment that can't be read: no figure rather than one with payments missing.
+      if (Number.isNaN(at)) return null;
+      if (at < to.getTime()) cents += Math.round((Number(p.aed) || 0) * 100);
+    }
+    return cents / 100;
+  } catch {
+    return null;
+  }
+}
+
+/** What of an old-books month had been paid by the end of a day of it. */
+export function oldBooksToDay(rows: OldBooksLine["rows"], month: string, day: number): number {
+  const last = `${month}-${String(Math.min(31, Math.max(1, Math.floor(day)))).padStart(2, "0")}`;
+  return Math.round(rows.filter((r) => r.paidOn.slice(0, 7) === month && r.paidOn <= last).reduce((a, r) => a + r.amount * 100, 0)) / 100;
+}
+
+/** A total from its parts — none when any part is unknown. */
+export function byDayTotal(parts: Array<number | null>): number | null {
+  let cents = 0;
+  for (const p of parts) {
+    if (p === null) return null;
+    cents += Math.round(p * 100);
+  }
+  return cents / 100;
+}
+
+const BY_DAY_READ = { crms: crmsMonthToDay, cs: csMonthToDay, oldBooks: oldBooksNoCrmUser };
+
+/**
+ * One month's money by the end of a day of it, as the header counts a month: the CRMs', the CS team's and the
+ * old-books line. A CRM unknown: the month has no figure whatever the rest says, so nobody else is asked.
+ */
+export async function monthToDayTotal(month: string, day: number, read: typeof BY_DAY_READ = BY_DAY_READ): Promise<number | null> {
+  const sales = byDayTotal(Object.values(await read.crms(month, day)));
+  if (sales === null) return null;
+  const [cs, ob] = await Promise.all([read.cs(month, monthToDay(month, day).to), read.oldBooks(month)]);
+  return byDayTotal([sales, cs, ob.status === "ok" ? oldBooksToDay(ob.rows, month, day) : null]);
+}
+
+function refreshByDay(now: number): Promise<void> {
+  if (byDay.inflight) return byDay.inflight;
+  const { month, day } = dubaiDate(now);
+  const key = `${month}:${day}`;
+  // A new day: yesterday's figures are never shown as today's.
+  if (byDay.key !== key) { byDay.key = key; byDay.value = null; byDay.askedAt = 0; }
+  const whole = byDay.value !== null && byDay.value.months.every((m) => m.aed !== null);
+  if (byDay.askedAt && now - byDay.askedAt < (whole ? BY_DAY_MS : BY_DAY_RETRY_MS)) return Promise.resolve();
+  byDay.askedAt = now;
+  byDay.inflight = (async () => {
+    const had = new Map((byDay.value?.months ?? []).map((m) => [m.month, m.aed]));
+    const months: TvByDay["months"] = [];
+    // One month after another: the CRMs' databases are never asked for a year at once.
+    for (const m of monthsBefore(month)) {
+      const aed = await monthToDayTotal(m, day).catch(() => null);
+      // Unreadable this time: the figure already counted for this day stands.
+      months.push({ month: m, aed: aed ?? had.get(m) ?? null });
+    }
+    // Midnight passed meanwhile: these are yesterday's — the next screen has them counted again.
+    if (byDay.key === key) byDay.value = { day, months };
+  })().catch(() => undefined).finally(() => { byDay.inflight = null; });
+  return byDay.inflight;
+}
+
+/** The earlier months by today's date, once counted for today. */
+function byDayNow(): TvByDay | null {
+  const { month, day } = dubaiDate();
+  return byDay.value && byDay.key === `${month}:${day}` ? byDay.value : null;
+}
+
 /**
  * The old-books line (2026-11-25, oldBooksService.ts): finance's old books no CRM counts, in the header's total. A
  * public screen gets the salesperson and the amount, not the invoice, and a plain sentence for an error.
@@ -174,15 +301,25 @@ export async function managerTv(opts: SalesTvOptions & { month?: unknown } = {})
   }
   // Everybody in the CRMs' tables — dilshad, the Sales Managers and the team leaders too (2026-10-23); the Sales TV
   // hides them.
-  const [sales, , ob] = await Promise.all([salesTv({ ...opts, withBosses: true, hide: hidden(), hideIds }), within(refreshCs(Date.now()), WAIT_MS), oldBooksWithin(dubaiMonth())]);
+  // The earlier months by this day (2026-12-15): counted beside it, waited for only while there are none to show.
+  const earlier = refreshByDay(Date.now());
+  const [sales, , ob] = await Promise.all([
+    salesTv({ ...opts, withBosses: true, hide: hidden(), hideIds }), within(refreshCs(Date.now()), WAIT_MS), oldBooksWithin(dubaiMonth()),
+    byDayNow() ? null : within(earlier, BY_DAY_WAIT_MS),
+  ]);
+  const months = byDayNow();
   const since = validIso(opts.since) ? Date.parse(opts.since) : null;
   const closes = [...sales.closes, ...csCloses(since)].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   // Stamped after both: a payment Root first saw while the Sales TV was answering is in this answer, so the
   // screen's next ?since= must not bring it again.
-  return { ...sales, serverTime: new Date().toISOString(), past: false, closes, cs: csCard(opts.publicView === true), oldBooks: oldBooksCard(ob, opts.publicView === true) };
+  return {
+    ...sales, serverTime: new Date().toISOString(), past: false, closes, cs: csCard(opts.publicView === true), oldBooks: oldBooksCard(ob, opts.publicView === true),
+    ...(months ? { byDay: months } : {}),
+  };
 }
 
 /** For the check script: forget what was asked. */
 export function resetManagerTvForTests(): void {
   state.data = null; state.at = 0; state.askedAt = 0; state.error = null; state.inflight = null; state.seen.clear(); csPast.clear();
+  byDay.key = null; byDay.value = null; byDay.askedAt = 0; byDay.inflight = null;
 }

@@ -4,8 +4,8 @@ import { createContext, useContext, useEffect, useRef, useState, type CSSPropert
 import { AlertTriangle, ChevronLeft, ChevronRight, Eye, EyeOff, Maximize, Minimize, Trophy, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  breakLabel, crmTag, crmTone, fmtClock, fmtInt, fmtMoney, fmtRevenue, fmtShort, fmtTalk, initials, monthLabel, monthYearLabel, pastTvMonths,
-  type SalesTvBreak, type SalesTvClose, type SalesTvCrm, type SalesTvCs, type SalesTvCsPerson, type SalesTvFetcher, type SalesTvOldBooks, type SalesTvPerson,
+  breakLabel, byDayLine, crmTag, crmTone, fmtClock, fmtInt, fmtMoney, fmtRevenue, fmtShort, fmtTalk, initials, monthLabel, monthShort, monthYearLabel, ordinal, pastTvMonths,
+  type SalesTvBreak, type SalesTvByDay, type SalesTvClose, type SalesTvCrm, type SalesTvCs, type SalesTvCsPerson, type SalesTvFetcher, type SalesTvOldBooks, type SalesTvPerson,
 } from "@/lib/salesTv";
 import { setSoundPref, soundUnlocked, unlockSound, useSoundPref, useSoundUnlocked, type SaleClosed } from "@/lib/saleAnnouncement";
 import { SaleCelebration, celebrate } from "./SaleCelebration";
@@ -155,6 +155,7 @@ export function SalesTvBoard({
   const [cs, setCs] = useState<SalesTvCs | null>(null);
   const [mentors, setMentors] = useState<SalesTvCs | null>(null);
   const [oldBooks, setOldBooks] = useState<SalesTvOldBooks | null>(null);
+  const [byDay, setByDay] = useState<SalesTvByDay | null>(null);
   const [onBreak, setOnBreak] = useState<SalesTvBreak[]>([]);
   const [closes, setCloses] = useState<SalesTvClose[]>([]);
   const [lastOk, setLastOk] = useState<number | null>(null);
@@ -203,6 +204,7 @@ export function SalesTvBoard({
     setCrms(null);
     setCs(null);
     setMentors(null);
+    setByDay(null);
     setCloses([]);
     setOnBreak([]);
     const tick = async () => {
@@ -228,6 +230,7 @@ export function SalesTvBoard({
         if (d.cs) setCs(d.cs);
         if (d.mentors) setMentors(d.mentors);
         setOldBooks(d.oldBooks ?? null);
+        setByDay(d.byDay ?? null);
         setOnBreak(d.onBreak);
         setLastOk(Date.now());
         setFetchError(null);
@@ -245,6 +248,9 @@ export function SalesTvBoard({
 
   const serverNow = now + offset.current;
   const gap = "gap-[clamp(0.5rem,0.7vw,1.1rem)]";
+  // The Manager TV's totals, and beside them the earlier months by this day (live only: a month gone by has no "today").
+  const totals = withCs && crms && !withMentors ? boardTotals(crms, cs, past, oldBooks) : null;
+  const earlier = totals && !past ? byDayLine(byDay, totals.month) : null;
 
   // Remote's people outside Team Avengers (AI Academy, Digital, CMA …) make a card of their own, shown only once the
   // arrow on Team Avengers is pressed (the user, 2026-11-06); the header's totals still count everybody.
@@ -265,7 +271,7 @@ export function SalesTvBoard({
     <div ref={root} className={cn("stv relative", boardFont.className, tv ? "stv-tv flex h-[100dvh] flex-col overflow-hidden p-[clamp(0.5rem,0.7vw,1.1rem)]" : "rounded-2xl p-3 sm:p-4")}>
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <Header tv={tv} serverNow={serverNow} lastOk={lastOk} now={now} fetchError={fetchError} rootRef={root} title={title} subtitle={subtitle}
-        totals={withCs && crms && !withMentors ? boardTotals(crms, cs, past, oldBooks) : null} months={months ? { month, pick: pickMonth } : null}
+        totals={totals} byDay={earlier} months={months ? { month, pick: pickMonth } : null}
         parts={withMentors ? [halfTotals(csLabels.person, cs, past), halfTotals(mentorLabels.title, mentors, past)] : null} />
 
       {withCs && !withMentors && oldBooks && (oldBooks.monthAed > 0 || oldBooks.error) && <OldBooksStrip ob={oldBooks} />}
@@ -353,9 +359,10 @@ function halfTotals(label: string, card: SalesTvCs | null, past = false) {
   return { label, today: past ? undefined : card ? card.totals.todayAed : null, month: card?.totals.monthAed ?? 0, monthName: monthLabel(card?.month ?? null) };
 }
 
-function Header({ tv, serverNow, lastOk, now, fetchError, rootRef, title, subtitle, totals, months, parts }: {
+function Header({ tv, serverNow, lastOk, now, fetchError, rootRef, title, subtitle, totals, byDay, months, parts }: {
   tv: boolean; serverNow: number; lastOk: number | null; now: number; fetchError: string | null; rootRef: RefObject<HTMLDivElement>;
   title: string; subtitle: string; totals?: ReturnType<typeof boardTotals> | null;
+  byDay?: ReturnType<typeof byDayLine>;
   months?: { month: string | null; pick: (m: string | null) => void } | null;
   parts?: Array<ReturnType<typeof halfTotals>> | null;
 }) {
@@ -417,6 +424,25 @@ function Header({ tv, serverNow, lastOk, now, fetchError, rootRef, title, subtit
               <span className="text-[color:var(--mute)]">·</span>
             </>}
             <span>{totals.monthName} <b className="text-[color:var(--money)]" title={fmtRevenue(totals.month)}>AED <Money n={totals.month} /></b></span>
+          </span>
+        )}
+        {/* The earlier months by this day (the user, 2026-12-15: "a second pill beside the first"): last month's, and
+            the best month's — this month once it is ahead of them all. The figures without "AED" (the pill beside it
+            says it): with it the header is too wide for one line of a 1920-wide TV. */}
+        {byDay && (
+          <span
+            className={cn("num inline-flex items-center gap-2 rounded-full border border-[color:var(--line)] px-3 py-1 font-medium text-[color:var(--ink2)]", T.small)}
+            title={`Collected from the 1st to the end of the ${ordinal(byDay.day)} of each month`}
+            data-testid="board-by-day"
+          >
+            <span className="text-[color:var(--mute)]">By the {ordinal(byDay.day)}</span>
+            <span>{monthShort(byDay.last.month)} <b className="text-[color:var(--ink)]" title={fmtRevenue(byDay.last.aed)}><Money n={byDay.last.aed} /></b></span>
+            {byDay.best && <>
+              <span className="text-[color:var(--mute)]">·</span>
+              {byDay.best.month
+                ? <span>Best <b className="text-[color:var(--money)]" title={fmtRevenue(byDay.best.aed)}><Money n={byDay.best.aed} /></b> <span className="text-[color:var(--mute)]">{monthShort(byDay.best.month)}</span></span>
+                : <span>Best <b className="text-[color:var(--money)]">this month</b></span>}
+            </>}
           </span>
         )}
         {parts?.map((h) => (

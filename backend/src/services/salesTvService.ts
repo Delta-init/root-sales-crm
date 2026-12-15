@@ -216,7 +216,7 @@ function dubaiToday(): { day: string; from: Date; to: Date } {
  * revenue (a balance payment once finance approved it; a Bangalore enrolment's rupees in AED), from the CRM's
  * database; null when it can't be read.
  */
-async function revenueTodayBy(code: CrmCode, range: { from: Date; to: Date }): Promise<Map<string, number> | null> {
+async function revenueTodayBy(code: CrmCode, range: { from: Date; to: Date }, maxTimeMS = LEADS_QUERY_MS): Promise<Map<string, number> | null> {
   try {
     const { sources } = await getSources();
     const src = sources.find((x) => x.org.code === code);
@@ -229,7 +229,7 @@ async function revenueTodayBy(code: CrmCode, range: { from: Date; to: Date }): P
       { $match: COUNTED_PAYMENT },
       { $match: { "payments.paidAt": inDay } },
       { $group: { _id: "$assignedTo", n: { $sum: "$payments.amount" } } },
-    ], { maxTimeMS: LEADS_QUERY_MS }).toArray();
+    ], { maxTimeMS }).toArray();
     return new Map(rows.map((r) => [String(r._id), Number(r.n) || 0]));
   } catch {
     return null;
@@ -568,6 +568,40 @@ export async function salesTvMonth(month: string, opts: SalesTvOptions = {}) {
   const pub = opts.publicView === true;
   const crms = SALES_TV_CRMS.map((code) => crmCard(code, states.get(code)!, opts, pub));
   return { serverTime: new Date().toISOString(), month, crms, onBreak: [] as TvBreak[], closes: [] as TvClose[] };
+}
+
+// ── A month gone by, up to a day of it (the Manager TV's second pill, 2026-12-15) ────────────────────────────────────
+
+const BY_DAY_QUERY_MS = 20_000;
+
+/**
+ * A month from its 1st to the end of a day of it, in whole Dubai days — the whole month when it has fewer days. Whole
+ * days because a day is all the CRMs keep of a payment (00:00 UTC of the date typed in their forms, 00:00 in Dubai from
+ * a close): both fall inside their own day here, and outside the next.
+ */
+export function monthToDay(month: string, day: number): { from: Date; to: Date } {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  const to = Math.min(Date.UTC(y, m, 1), Date.UTC(y, m - 1, Math.max(1, Math.floor(day)) + 1));
+  return { from: new Date(Date.UTC(y, m - 1, 1) - DUBAI_OFFSET_MS), to: new Date(to - DUBAI_OFFSET_MS) };
+}
+
+/**
+ * Each CRM's money in a month gone by, up to the end of a day of it (AED): the payments collected by then on the leads
+ * of the people that month's board lists — the bosses and the hidden too, as the Manager TV's header counts a month —
+ * read from the CRM's database as "today" is. Null for a CRM whose board for that month, or whose database, can't be
+ * read.
+ */
+export async function crmsMonthToDay(month: string, day: number): Promise<Record<CrmCode, number | null>> {
+  const states = await pastStates(month);
+  const range = monthToDay(month, day);
+  const out = { delta: null, draw: null, remote: null } as Record<CrmCode, number | null>;
+  await Promise.all(SALES_TV_CRMS.map(async (code) => {
+    const s = states.get(code);
+    if (!s?.people) return;
+    const by = await revenueTodayBy(code, range, BY_DAY_QUERY_MS);
+    if (by) out[code] = Math.round(shownPeople(s, true).reduce((a, p) => a + (by.get(p.id) ?? 0), 0) * 100) / 100;
+  }));
+  return out;
 }
 
 /** For the check script: forget the months asked for. */

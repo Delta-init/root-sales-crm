@@ -23,6 +23,12 @@
  *                        among the closes ("CS payment"), only the new ones with ?since=; asked at most every 20 s;
  *                        CS Portal down: the CS card says so (plainly on the open link), the CRMs carry on;
  *                        /manager-tv root admins only, /public/manager-tv open
+ *   Case 9  earlier months by this day (2026-12-15) the Manager TV's second pill: each earlier month up to the end of
+ *                        today's date, in whole Dubai days — Delta's from its database on the people that month's
+ *                        board lists (not a rupee payment, a balance payment finance hasn't approved, a day too early
+ *                        or too late, nor somebody the board doesn't list), the CS team's from CS Portal's list of
+ *                        that month's payments, the old-books line by the day paid; a month with a part that can't be
+ *                        read carries no figure; nothing of it on the Sales TV or a month gone by
  *
  * Run through scripts/sales-tv-check.sh. Scratch database on 127.0.0.1 only; the CRMs and HRMS are a stand-in.
  */
@@ -87,6 +93,30 @@ const drawCloses: Json[] = [
 
 // Last month (the Manager TV's month switch, 2026-11-01).
 const MONTH_PREV = (() => { const g = new Date(Date.now() + 4 * 3_600_000); const d = new Date(Date.UTC(g.getUTCFullYear(), g.getUTCMonth() - 1, 1)); return d.toISOString().slice(0, 7); })();
+
+// The earlier months by this day (Case 9), worked out here on its own: last month's 1st to the end of today's date in
+// Dubai — the whole of it when last month is shorter.
+const PREV = (() => {
+  const g = new Date(Date.now() + 4 * 3_600_000);
+  const y = g.getUTCFullYear(), m = g.getUTCMonth(), today = g.getUTCDate();
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const day = Math.min(today, lastDay);
+  const utc = (dd: number) => new Date(Date.UTC(y, m - 1, dd));                     // a day as the CRMs' forms store it: 00:00 UTC
+  const dubai = (dd: number) => new Date(Date.UTC(y, m - 1, dd) - 4 * 3_600_000);   // …and as a close stores it: 00:00 in Dubai
+  return { today, day, lastDay, utc, dubai, from: dubai(1), to: dubai(day + 1) };
+})();
+// CS Portal's list of a month's CS payments (/service/cs-tv-payments, functions/csTv.ts there): a moment as a date's
+// own text.
+const csPayHits: { query: string; secret: boolean }[] = [];
+let csPayDown = false, csPayBadMoment = false;
+const csPayments = (month: string) => ({
+  location: "dubai", month, payments: month !== MONTH_PREV ? [] : [
+    { id: "q1", cs_id: "c1", cs: "Noor", aed: 4000, at: String(PREV.from) },                                   // the month's first moment
+    { id: "q2", cs_id: "c1", cs: "Noor", aed: 1500.5, at: String(new Date(PREV.to.getTime() - 60_000)) },      // a minute before the day ends
+    { id: "q3", cs_id: "c2", cs: "Omar", aed: 2500, at: csPayBadMoment ? "no moment" : String(PREV.utc(PREV.day)) },
+    { id: "q4", cs_id: "c2", cs: "Omar", aed: 9000, at: String(PREV.to) },                                      // the next day's first moment: not yet
+  ],
+});
 
 function crmAnswer(crm: string, url: URL) {
   // Delta knows ?month= (that month's standings, with some today figures Root must not show); Draw is from before it
@@ -166,6 +196,11 @@ const stand = createServer((req, res) => {
   const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   const crm = url.pathname.split("/")[1] ?? "";
   if (crm === "commission") {
+    if (url.pathname === "/commission/api/v1/service/cs-tv-payments") {
+      csPayHits.push({ query: url.search, secret: req.headers["x-portal-secret"] === "sales-tv-e2e-commission" });
+      if (csPayDown) return send(500, { success: false, error: { message: "payments exploded at 10.0.0.9" } });
+      return send(200, { success: true, data: csPayments(url.searchParams.get("month") ?? "") });
+    }
     if (url.pathname !== "/commission/api/public/cs-tv") return send(404, { error: "Not found" });
     csHits.push(url.search);
     if (csDown) return send(500, { error: "CS board exploded at 10.0.0.9" });
@@ -231,6 +266,20 @@ async function main() {
     { name: "L3", phone: "3", status: "assigned", assignedTo: DELTA_ID.dev, createdAt: new Date() },
     { name: "L4", phone: "4", status: "assigned", assignedTo: DELTA_ID.eli, createdAt: new Date(monthStart.getTime() - 60_000) }, // last month, a minute before
     { name: "L5", phone: "5", status: "new", assignedTo: null, createdAt: new Date() },
+    // Last month's money (Case 9), on leads given last month — so nobody new is "working this month" by them.
+    // Asha: AED 1,800 by this day — the 1st, the same date (as a close stores it), a balance payment finance approved;
+    // not her rupees, a balance payment still waiting, the day before the month began, nor the day after that date.
+    { name: "P1", phone: "11", status: "enrolled", assignedTo: DELTA_ID.asha, createdAt: new Date(monthStart.getTime() - 60_000), payments: [
+      { amount: 1000, paidAt: PREV.utc(1) }, { amount: 500, paidAt: PREV.dubai(PREV.day) },
+      { amount: 300, paidAt: PREV.utc(1), finance: { externalId: "bp-3", state: "approved" } },
+      { amount: 999, paidAt: PREV.utc(1), currency: "INR" }, { amount: 700, paidAt: PREV.utc(1), finance: { externalId: "bp-4", state: "pending" } },
+      { amount: 250, paidAt: PREV.utc(0) }, { amount: 4000, paidAt: PREV.to },
+    ] },
+    // Dilshad, hidden on the Manager TV but counted: AED 2,000 on the same date. Eli: AED 800 on the 1st.
+    { name: "P2", phone: "12", status: "enrolled", assignedTo: DELTA_ID.dilshad, createdAt: new Date(monthStart.getTime() - 60_000), payments: [{ amount: 2000, paidAt: PREV.utc(PREV.day) }] },
+    { name: "P3", phone: "13", status: "enrolled", assignedTo: DELTA_ID.eli, createdAt: new Date(monthStart.getTime() - 60_000), payments: [{ amount: 800, paidAt: PREV.dubai(1) }] },
+    // Somebody that month's board doesn't list: counted nowhere, as the board's own total leaves them out.
+    { name: "P4", phone: "14", status: "enrolled", assignedTo: oid(), createdAt: new Date(monthStart.getTime() - 60_000), payments: [{ amount: 5000, paidAt: PREV.utc(1) }] },
   ]);
   // Who leads and manages (2026-10-23): Falcons led by Tom; Dev leads only an inactive team; Sam the Sales Manager;
   // Ada a Super Admin.
@@ -449,7 +498,9 @@ async function main() {
   const pmd = pm.body?.data ?? {};
   const pDelta = crmOf(pmd, "delta");
   check("?month=<last month>: that month, marked past, the three CRMs and the CS team", pm.status === 200 && pmd.month === MONTH_PREV && pmd.past === true && (pmd.crms ?? []).length === 3, show({ month: pmd.month, past: pmd.past }));
-  check("…Delta asked for that month", hits.slice(hitsBefore).some((h) => h.crm === "delta" && h.query.includes(`month=${MONTH_PREV}`)), show(hits.slice(hitsBefore)));
+  // Asked already by the live board's earlier months by this day (Case 9), and kept a few minutes: at some point, once.
+  check("…Delta asked for that month — once, though the live board's second pill reads it too", hits.filter((h) => h.crm === "delta" && h.query.includes(`month=${MONTH_PREV}`)).length === 1,
+    show(hits.slice(hitsBefore).concat(hits.filter((h) => h.query.includes("month=")))));
   check("…its standings: Asha (5 closings, AED 20,000) first, then Cara and Eli (each given a lead that month) — from that month's leads, not this one's",
     (pDelta.people ?? []).map((p: Json) => p.name).join() === "Asha,Cara,Eli" && pDelta.people?.[0]?.closingsMonth === 5 && pDelta.people?.[0]?.revenueMonth === 20000, show(pDelta.people?.map((p: Json) => [p.name, p.closingsMonth, p.revenueMonth])));
   check("…nothing of today: every today figure 0, today's money unknown, no breaks, no closes", (pDelta.people ?? []).every((p: Json) => !p.closingsToday && !p.callsToday && !p.connectedToday && !p.talkSecondsToday)
@@ -501,6 +552,78 @@ async function main() {
   const logs = await mongoose.connection.collection("auditlogs").find({ action: "tv_hide_changed" }).toArray();
   check("every change in the audit log", logs.length === 3 && logs.some((l) => /sales-tv: hidden Asha/.test(String(l.detail))) && logs.some((l) => /shown again Asha/.test(String(l.detail))), show(logs.map((l) => l.detail)));
   await put("/tv-hide/manager-tv", { people: [] }, root);
+
+  step("Case 9 — the earlier months by this day (the Manager TV's second pill)");
+  // What the server asked the CRMs for it, before this script asks them itself below.
+  const monthHits = hits.filter((h) => h.query.includes("month="));
+  {
+    const { monthToDay, crmsMonthToDay } = await import("../services/salesTvService");
+    const { monthsBefore, oldBooksToDay, byDayTotal, csMonthToDay, monthToDayTotal } = await import("../services/managerTvService");
+    const iso = ({ from, to }: { from: Date; to: Date }) => [from.toISOString(), to.toISOString()];
+    same("November up to the 15th: 1 to 15 November, whole Dubai days", iso(monthToDay("2026-11", 15)), ["2026-10-31T20:00:00.000Z", "2026-11-15T20:00:00.000Z"]);
+    same("…up to the 1st: that day only", iso(monthToDay("2026-11", 1)), ["2026-10-31T20:00:00.000Z", "2026-11-01T20:00:00.000Z"]);
+    same("…up to the 31st: the whole of November, not a day of December", iso(monthToDay("2026-11", 31)), ["2026-10-31T20:00:00.000Z", "2026-11-30T20:00:00.000Z"]);
+    same("February up to the 30th: the whole of February", iso(monthToDay("2027-02", 30)), ["2027-01-31T20:00:00.000Z", "2027-02-28T20:00:00.000Z"]);
+    same("the months before December 2026: October and November — none before the TVs began", monthsBefore("2026-12"), ["2026-10", "2026-11"]);
+    same("…before October 2026: none", monthsBefore("2026-10"), []);
+    same("…before March 2028: the last twelve, oldest first", [monthsBefore("2028-03").length, monthsBefore("2028-03")[0], monthsBefore("2028-03")[11]], [12, "2027-03", "2028-02"]);
+    const obRows = [
+      { invoiceNumber: "A", salesperson: "x", amount: 100.1, paidOn: "2026-11-01" }, { invoiceNumber: "B", salesperson: "x", amount: 200.2, paidOn: "2026-11-15" },
+      { invoiceNumber: "C", salesperson: "x", amount: 999, paidOn: "2026-11-16" },
+    ];
+    same("the old-books line by a day: that day's too, not the next; the whole month by the 31st", [oldBooksToDay(obRows, "2026-11", 15), oldBooksToDay(obRows, "2026-11", 31)], [300.3, 1299.3]);
+    same("a total from its parts — none with a part unknown", [byDayTotal([1000.1, 200.2, 0]), byDayTotal([1000.1, null, 0]), byDayTotal([])], [1200.3, null, 0]);
+
+    // Delta's last month up to today's date, from its database on the people that month's board lists.
+    const crms = await crmsMonthToDay(MONTH_PREV, PREV.today);
+    check("Delta, last month by this day: AED 4,600 — Asha 1,800 (the 1st, the same date, an approved balance payment; not her rupees, the pending one, the day before the 1st, the day after), Dilshad 2,000 (hidden, counted), Eli 800; not somebody the board doesn't list",
+      crms.delta === 4600, show(crms));
+    check("…Draw (its server can't show a past month) and Remote (an old server): unknown, not 0", crms.draw === null && crms.remote === null, show(crms));
+    const whole = await crmsMonthToDay(MONTH_PREV, 31);
+    check("…the whole of last month: the day after that date too, when it is still that month", whole.delta === (PREV.day < PREV.lastDay ? 8600 : 4600), show(whole));
+
+    // The CS team's, from CS Portal's list of that month's payments.
+    csPayDown = true;
+    const csBefore9 = csPayHits.length;
+    check("the CS team, CS Portal's list away: unknown", (await csMonthToDay(MONTH_PREV, PREV.to)) === null, show(csPayHits.slice(csBefore9)));
+    csPayDown = false;
+    check("…AED 8,000.50 by the end of that day — the month's first moment and a minute before the day ends, not the next day's first moment", (await csMonthToDay(MONTH_PREV, PREV.to)) === 8000.5);
+    check("…asked for that month, with Root's secret", csPayHits.slice(csBefore9).every((h) => h.secret && h.query === `?location=dubai&month=${MONTH_PREV}`) && csPayHits.length === csBefore9 + 2, show(csPayHits.slice(csBefore9)));
+    csPayBadMoment = true;
+    check("…a payment whose moment can't be read: no figure rather than one with a payment missing", (await csMonthToDay(MONTH_PREV, PREV.to)) === null);
+    csPayBadMoment = false;
+
+    // The month's total: the three CRMs, the CS team, the old-books line. Draw's, Remote's and finance's are made up
+    // here (the stand-in has none); Delta's and the CS team's are read for real.
+    const obLine = (status: "ok" | "error") => async () => ({ monthAed: 0, status, error: status === "ok" ? null : "Finance is away",
+      rows: status !== "ok" ? [] : [{ invoiceNumber: "A", salesperson: "x", amount: 100.25, paidOn: `${MONTH_PREV}-01` },
+        ...(PREV.day < PREV.lastDay ? [{ invoiceNumber: "B", salesperson: "x", amount: 7000, paidOn: `${MONTH_PREV}-${String(PREV.day + 1).padStart(2, "0")}` }] : [])] });
+    const filled = async (m: string, d: number) => ({ ...(await crmsMonthToDay(m, d)), draw: 1200, remote: 300.25 });
+    const paysBefore = csPayHits.length;
+    same("a month's total by this day: Delta 4,600 + Draw 1,200 + Remote 300.25 + the CS team 8,000.50 + old books 100.25 (not the next day's 7,000)",
+      await monthToDayTotal(MONTH_PREV, PREV.today, { crms: filled, cs: csMonthToDay, oldBooks: obLine("ok") }), 14201);
+    check("…the CS team asked once for it", csPayHits.length === paysBefore + 1, show(csPayHits.slice(paysBefore)));
+    same("…finance away: no figure — never a total with a piece missing", await monthToDayTotal(MONTH_PREV, PREV.today, { crms: filled, cs: csMonthToDay, oldBooks: obLine("error") }), null);
+    same("…CS Portal away: no figure", await monthToDayTotal(MONTH_PREV, PREV.today, { crms: filled, cs: async () => null, oldBooks: obLine("ok") }), null);
+    const paysMid = csPayHits.length;
+    same("…a CRM unknown: no figure", await monthToDayTotal(MONTH_PREV, PREV.today, { crms: crmsMonthToDay, cs: csMonthToDay, oldBooks: obLine("ok") }), null);
+    check("……and nobody else asked for it", csPayHits.length === paysMid, show(csPayHits.slice(paysMid)));
+  }
+  // Through the server: here Draw's and Remote's earlier months can't be read, so every month is without a figure.
+  let liveBy: Json = null;
+  for (let i = 0; i < 40 && !liveBy; i++) {
+    liveBy = (await call("/manager-tv", root)).body?.data?.byDay ?? null;
+    if (!liveBy) await sleep(500);
+  }
+  const { monthsBefore: before9 } = await import("../services/managerTvService");
+  same("Manager TV: the earlier months by today's date — each month from the TVs' first to last month, none with a figure while a CRM's can't be read",
+    liveBy, { day: PREV.today, months: before9(MONTH_NOW).map((month: string) => ({ month, aed: null })) });
+  const pubBy = await call("/public/manager-tv");
+  same("…the open link the same, and still no email anywhere", [pubBy.body?.data?.byDay, /@/.test(JSON.stringify(pubBy.body?.data ?? {}).replace(/https?:\/\/[^"]*/g, ""))], [liveBy, false]);
+  check("…each CRM asked for each earlier month once — not for every screen", ["delta", "draw", "remote"].every((c) => before9(MONTH_NOW).every((m: string) => monthHits.filter((h) => h.crm === c && h.query.includes(`month=${m}`)).length === 1)), show(monthHits));
+  check("the Sales TV: nothing of it", !("byDay" in ((await call("/sales-tv", root)).body?.data ?? { byDay: 1 })));
+  const past9 = (await call(`/manager-tv?month=${MONTH_PREV}`, root)).body?.data ?? {};
+  check("a month gone by: nothing of it either", past9.past === true && !("byDay" in past9), show(past9.byDay ?? null));
 
   step("Case 4 — root admins only for the signed-in page");
   check("no session: 401", (await call("/sales-tv")).status === 401);

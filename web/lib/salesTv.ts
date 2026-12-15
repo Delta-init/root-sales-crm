@@ -105,6 +105,16 @@ export interface SalesTvOldBooks {
   rows: Array<{ salesperson: string; amount: number; paidOn: string; invoiceNumber?: string }>;
 }
 
+/**
+ * The Manager TV's second pill (2026-12-15): what each earlier month had reached by the end of today's date (`day`),
+ * oldest first and ending with last month, AED — counted as the header counts this month. A month whose figure can't
+ * be read carries null.
+ */
+export interface SalesTvByDay {
+  day: number;
+  months: Array<{ month: string; aed: number | null }>;
+}
+
 export interface SalesTvData {
   serverTime: string;
   crms: SalesTvCrm[];
@@ -119,6 +129,8 @@ export interface SalesTvData {
   /** The Manager TV's month switch (2026-11-01): a month gone by, as it ended — no closes, nothing of today. */
   past?: boolean;
   month?: string;
+  /** The Manager TV, live only (2026-12-15): the earlier months by this day. A backend from before it sends none. */
+  byDay?: SalesTvByDay;
 }
 
 /**
@@ -180,6 +192,42 @@ export function monthLabel(m: string | null): string {
   if (!m || !/^\d{4}-\d{2}$/.test(m)) return "This month";
   const [y, mo] = m.split("-").map(Number) as [number, number];
   return new Date(Date.UTC(y, mo - 1, 1)).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+}
+
+/** 1 → "1st", 2 → "2nd", 3 → "3rd", 11 → "11th", 22 → "22nd". */
+export function ordinal(n: number): string {
+  const v = Math.abs(Math.round(n));
+  const tail = v % 100 >= 11 && v % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][v % 10] ?? "th");
+  return `${v}${tail}`;
+}
+
+/** "2026-11" → "Nov". */
+export function monthShort(m: string): string {
+  const [y, mo] = m.split("-").map(Number) as [number, number];
+  return new Date(Date.UTC(y, mo - 1, 1)).toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+}
+
+/**
+ * What the Manager TV's second pill says (the user, 2026-12-15: "a second pill beside the first"): last month by this
+ * day, and the best month by this day — an earlier month with its figure, or this month (`month: null`) once it is
+ * ahead of them all. Nothing while last month's figure is unknown; no "best" while any month's is, or while there is
+ * no money to call best.
+ */
+export function byDayLine(byDay: SalesTvByDay | null | undefined, thisMonthAed: number): {
+  day: number; last: { month: string; aed: number }; best: { month: string | null; aed: number } | null;
+} | null {
+  if (!byDay || !Array.isArray(byDay.months) || !Number.isInteger(byDay.day) || byDay.day < 1 || byDay.day > 31) return null;
+  const last = byDay.months[byDay.months.length - 1];
+  if (!last || typeof last.aed !== "number") return null;
+  const known = byDay.months.filter((m): m is { month: string; aed: number } => typeof m.aed === "number");
+  let best: { month: string | null; aed: number } | null = null;
+  if (known.length === byDay.months.length) {
+    // Of equal months, the newest.
+    const top = known.reduce((a, m) => (m.aed >= a.aed ? m : a));
+    best = thisMonthAed > top.aed ? { month: null, aed: thisMonthAed } : { month: top.month, aed: top.aed };
+    if (best.aed <= 0) best = null;
+  }
+  return { day: byDay.day, last: { month: last.month, aed: last.aed }, best };
 }
 
 /** Each CRM's colour on the board: the stripe on its table and its tag on breaks and closes. */
