@@ -58,6 +58,8 @@ export interface IAdminUser extends Document {
   /** Their office's organization in finance and in the HRMS, by id — "" until picked. */
   officeFinanceOrg: string;
   officeHrmsOrg: string;
+  /** Finance's deep reports (the Report Org), for their office's organization — only while kept to an office. */
+  reportOrgAccess: boolean;
   lastLoginAt: Date | null;
   comparePassword(candidate: string): Promise<boolean>;
 }
@@ -226,6 +228,8 @@ export type AuditAction =
   | "salespeople_access_changed"
   // Somebody kept to one office, or let out of it (2026-12-16).
   | "office_changed"
+  // The Report Org given to, or taken from, somebody kept to an office (2026-12-16).
+  | "report_org_access_changed"
   | "tv_hide_changed"
   // A backup started by hand, and an archive taken home — each is a whole portal's data.
   | "backup_run"
@@ -434,6 +438,8 @@ export interface JwtPayload {
   office?: string;
   officeFinanceOrg?: string;
   officeHrmsOrg?: string;
+  /** The Report Org for their office's organization (2026-12-16) — false for anybody not kept to an office. */
+  reportOrgAccess?: boolean;
 }
 
 /** A sales rep's session. Distinct from an admin's — `kind` is what stops an

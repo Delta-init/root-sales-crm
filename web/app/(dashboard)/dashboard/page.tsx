@@ -24,7 +24,7 @@ import { cn, timeIn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { WalletCard } from "@/components/wallet/WalletCard";
 import { ReportOrgCard } from "@/components/report-org/ReportOrgCard";
-import type { Organization, TargetKind } from "@/lib/types";
+import { keptToOffice, mayOpenReportOrg, type Organization, type TargetKind } from "@/lib/types";
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -180,7 +180,7 @@ export default function DashboardPage() {
         nobody has created an account for them anywhere yet — which is
         somebody's job rather than a fault.
       */}
-      {orgs && orgs.length === 0 && (
+      {orgs && orgs.length === 0 && !mayOpenReportOrg(admin) && (
         <Card className="border-border/50">
           <CardContent className="py-12 text-center">
             <p className="text-sm font-medium text-foreground">
@@ -195,7 +195,8 @@ export default function DashboardPage() {
         </Card>
       )}
 
-      {orgs && orgs.length > 0 && (
+      {/* Somebody with no system of their own still gets the Report Org's card when it is theirs to open. */}
+      {orgs && (orgs.length > 0 || mayOpenReportOrg(admin)) && (
         <motion.div
           variants={containerVariants}
           initial="hidden"
@@ -203,10 +204,11 @@ export default function DashboardPage() {
           className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
         >
           {/* The Report Org: an org inside Root itself, so it opens Root's own pages rather than another
-              system (2026-11-26). Root admins only, like the pages behind it. */}
-          {admin?.role === "root_admin" && (
+              system (2026-11-26). Root admins — and somebody kept to an office who was given it (2026-12-16),
+              for their office's organization. */}
+          {mayOpenReportOrg(admin) && (
             <motion.div variants={itemVariants}>
-              <ReportOrgCard />
+              <ReportOrgCard officeOnly={keptToOffice(admin)} />
             </motion.div>
           )}
           {orgs.map((org) => {

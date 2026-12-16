@@ -1123,7 +1123,7 @@ export const setOffice = async (req: AuthenticatedRequest, res: Response, next: 
       if (id && !ORG_ID.test(id)) { sendError(res, `${label} is not an organization`, 400); return; }
     }
 
-    const person = await AdminUser.findById(userId).select("email role office officeFinanceOrg officeHrmsOrg trafficAccess pendingAccess reportAccess salespeopleAccess");
+    const person = await AdminUser.findById(userId).select("email role office officeFinanceOrg officeHrmsOrg trafficAccess pendingAccess reportAccess salespeopleAccess reportOrgAccess");
     if (!person) { sendError(res, "No such person", 404); return; }
     if (person.role === "root_admin") {
       sendError(res, "Root admins see every office — make them a Member first", 409);
@@ -1140,6 +1140,8 @@ export const setOffice = async (req: AuthenticatedRequest, res: Response, next: 
         person.pendingAccess = PENDING_TABS.filter((t) => rule.pending.includes(t));
         person.salespeopleAccess = rule.salesCodes.length > 0;
         person.trafficAccess = "none";
+        // Finance's deep reports are not part of the pages an office starts with: given apart, on purpose.
+        person.reportOrgAccess = false;
       }
       person.office = office;
       person.officeFinanceOrg = financeOrg;
@@ -1154,6 +1156,8 @@ export const setOffice = async (req: AuthenticatedRequest, res: Response, next: 
       person.office = "all";
       person.officeFinanceOrg = "";
       person.officeHrmsOrg = "";
+      // Kept to no office the Report Org is a root admin's only: the tick does not stay behind.
+      person.reportOrgAccess = false;
     }
     await person.save();
 
@@ -1167,6 +1171,47 @@ export const setOffice = async (req: AuthenticatedRequest, res: Response, next: 
     sendSuccess(res, "Office updated", {
       id: String(person._id), office: person.office, officeFinanceOrg: person.officeFinanceOrg, officeHrmsOrg: person.officeHrmsOrg,
       trafficAccess: person.trafficAccess, pendingAccess: person.pendingAccess, reportAccess: person.reportAccess, salespeopleAccess: person.salespeopleAccess,
+      reportOrgAccess: person.reportOrgAccess === true,
     });
+  } catch (err) { next(err); }
+};
+
+/**
+ * Finance's deep reports — the Report Org — for somebody kept to an office (2026-12-16): on, they open it for their
+ * office's finance organization and no other. Only for somebody kept to an office that has it: kept to none, it
+ * would be every organization's books, and that stays a root admin's.
+ */
+export const setReportOrgAccess = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = String(req.params["userId"] ?? "");
+    const on = (req.body as { on?: unknown })?.on;
+    if (typeof on !== "boolean") {
+      sendError(res, "on must be true or false", 400);
+      return;
+    }
+    const person = await AdminUser.findById(userId).select("email role office reportOrgAccess");
+    if (!person) { sendError(res, "No such person", 404); return; }
+    if (person.role === "root_admin") {
+      sendError(res, "Root admins already see the Report Org", 409);
+      return;
+    }
+    const rule = lockOf(person);
+    if (on && !rule?.reportOrg) {
+      sendError(res, "The Report Org is only given to somebody kept to an office — set their office first", 409);
+      return;
+    }
+
+    const before = person.reportOrgAccess === true;
+    person.reportOrgAccess = on;
+    await person.save();
+
+    await record(req, "report_org_access_changed", {
+      adminId: req.admin!.adminId,
+      adminEmail: req.admin!.email,
+      org: null,
+      detail: `Report Org for ${person.email} (${rule?.label || "no office"}): ${before ? "on" : "off"} → ${on ? "on" : "off"}`,
+    });
+
+    sendSuccess(res, "Report Org access updated", { id: String(person._id), reportOrgAccess: person.reportOrgAccess });
   } catch (err) { next(err); }
 };

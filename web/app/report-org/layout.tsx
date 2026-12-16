@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { ReportOrgShell } from "@/components/report-org/ReportOrgShell";
 import { useAuth } from "@/providers/AuthProvider";
+import { mayOpenReportOrg } from "@/lib/types";
 
 /*
  * The Report Org, an org that lives inside Root (2026-11-26).
@@ -22,7 +23,9 @@ import { useAuth } from "@/providers/AuthProvider";
 export default function ReportOrgLayout({ children }: { children: React.ReactNode }) {
   const { admin, isLoading } = useAuth();
   const router = useRouter();
-  const allowed = admin?.role === "root_admin";
+  // Root admins — and somebody kept to an office who was given it (2026-12-16), for their office's organization;
+  // the server decides that, on every report.
+  const allowed = mayOpenReportOrg(admin);
 
   useEffect(() => {
     if (isLoading) return;

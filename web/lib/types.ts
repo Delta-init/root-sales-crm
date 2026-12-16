@@ -56,8 +56,14 @@ export interface Admin {
    * only stop offering the switches that would do nothing.
    */
   office?: string;
+  /** The Report Org — finance's deep reports — for their office's organization (2026-12-16). Root admins have it all. */
+  reportOrgAccess?: boolean;
   lastLoginAt: string | null;
 }
+
+/** Whether somebody may open the Report Org: a root admin, or somebody kept to an office who was given it. */
+export const mayOpenReportOrg = (admin: { role?: string; reportOrgAccess?: boolean } | null | undefined): boolean =>
+  admin?.role === "root_admin" || admin?.reportOrgAccess === true;
 
 /** Whether somebody signed in is kept to one office (so the Dubai / Bangalore switches are not theirs). */
 export const keptToOffice = (admin: { office?: string } | null | undefined): boolean => !!admin?.office && admin.office !== "all";
@@ -342,7 +348,9 @@ export interface PersonDetail {
     office?: string;
     officeFinanceOrg?: string;
     officeHrmsOrg?: string;
-    officeTabs?: { reports: string[]; pending: string[] } | null;
+    officeTabs?: { reports: string[]; pending: string[]; reportOrg?: boolean } | null;
+    /** Finance's deep reports (the Report Org) for their office's organization — only while kept to an office. */
+    reportOrgAccess?: boolean;
   };
   targets: TargetView[];
 }

@@ -84,6 +84,12 @@ const adminUserSchema = new Schema<IAdminUser>(
     office: { type: String, enum: OFFICES, default: "all" },
     officeFinanceOrg: { type: String, default: "", trim: true },
     officeHrmsOrg: { type: String, default: "", trim: true },
+    /*
+     * Finance's deep reports — the Report Org (2026-12-16) — for somebody kept to an office: their office's finance
+     * organization and no other, on every report. It means nothing for anybody kept to no office (the Report Org
+     * stays a root admin's), and is taken off when they are let out of theirs. Off by default.
+     */
+    reportOrgAccess: { type: Boolean, default: false },
     lastLoginAt: { type: Date, default: null },
   },
   { timestamps: true, versionKey: false }

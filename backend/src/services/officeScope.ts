@@ -119,6 +119,31 @@ export async function officeCourseProgress(lock: OfficeLock | null, q: Q) {
   return { ...oneAcademy(await courseProgress({ ...q, academy }), academy), office: lock.office };
 }
 
+/* ── The Report Org: finance's deep reports ──────────────────────────────── */
+
+/**
+ * One of the Report Org's reports (2026-12-16). Each is finance's answer for one organization, and finance says
+ * which: kept to an office, the office's organization is put in front of whatever was asked for, and an answer for
+ * any other is refused whole — whichever report it is, and whichever is added later.
+ */
+export async function officeReportOrg(lock: OfficeLock | null, run: (q: Q) => Promise<unknown>, q: Q) {
+  if (!lock) return run(q);
+  const org = orgOf(lock.financeOrg, "finance");
+  const data = rec(await run({ ...q, org }));
+  if (String(rec(data.org).id ?? "").toLowerCase() !== org) throw refused("Finance answered for another organization — nothing is shown", 409);
+  return { ...data, office: lock.office };
+}
+
+/** The Report Org's organizations to pick from: every one of finance's — kept to an office, its own and no other. */
+export async function officeReportOrgOrganizations(lock: OfficeLock | null) {
+  if (!lock) return financeOrganizations();
+  const org = orgOf(lock.financeOrg, "finance");
+  const data = await financeOrganizations();
+  const organizations = rows(data.organizations).filter((o) => String(o.id ?? "").toLowerCase() === org);
+  if (!organizations.length) throw refused("Finance does not list this office's organization — nothing is shown", 409);
+  return { ...data, organizations, office: lock.office };
+}
+
 /* ── Pending ─────────────────────────────────────────────────────────────── */
 
 /** Finance's approvals waiting and late entries, one organization's: its rows, and the counts made again from them. */

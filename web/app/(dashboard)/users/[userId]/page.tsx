@@ -132,6 +132,11 @@ export default function PersonAccessPage() {
       void qc.invalidateQueries({ queryKey: ["access", "people"] });
     },
   });
+  /* Finance's deep reports — the Report Org — for somebody kept to an office: their office's organization only. */
+  const setReportOrg = useMutation({
+    mutationFn: async (on: boolean) => api.patch(`/access/${userId}/report-org`, { on }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["person-access", userId] }),
+  });
   /* Finance's and the HRMS's organizations, asked only once somebody is (or is being) kept to an office. */
   const keptHere = !!data && !!data.person.office && data.person.office !== "all";
   const choices = useQuery({
@@ -349,6 +354,25 @@ export default function PersonAccessPage() {
                 })}
               </div>
             )}
+            {kept && person.officeTabs?.reportOrg && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 accent-primary"
+                  checked={person.reportOrgAccess === true}
+                  disabled={setReportOrg.isPending}
+                  onChange={(e) => setReportOrg.mutate(e.target.checked)}
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">Finance deep reports (Report Org)</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Revenue, expenses, profit and loss, payroll, commission, bank and controls — Bangalore&apos;s organization only.
+                    {!person.officeFinanceOrg ? " Stays closed until Bangalore's finance organization is picked above." : ""}
+                  </span>
+                </span>
+              </label>
+            )}
+            {setReportOrg.isError && <p className="text-xs text-destructive">Could not save — try again.</p>}
             {choices.isError && kept && <p className="text-xs text-destructive">The organizations could not be read — try again.</p>}
             {setOffice.isError && <p className="text-xs text-destructive">Could not save — try again.</p>}
           </CardContent>

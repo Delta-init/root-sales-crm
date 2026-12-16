@@ -4,11 +4,15 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { SectionView } from "@/components/report-org/SectionView";
 import { sectionBySlug } from "@/components/report-org/data";
+import { useAuth } from "@/providers/AuthProvider";
+import { keptToOffice } from "@/lib/types";
 
 /** One section of the Report Org: executive, sales, finance, reconciliation or controls. */
 export default function ReportOrgSectionPage() {
   const { section: slug } = useParams<{ section: string }>();
-  const section = sectionBySlug(slug);
+  // The sections here are samples — every CRM's made-up figures — so somebody kept to an office has none of them.
+  const { admin } = useAuth();
+  const section = keptToOffice(admin) ? null : sectionBySlug(slug);
 
   if (!section) {
     return (

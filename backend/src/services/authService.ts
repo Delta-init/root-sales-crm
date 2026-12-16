@@ -23,6 +23,7 @@ function asSeen(admin: IAdminUser) {
       pendingAccess: [...(admin.pendingAccess ?? [])],
       reportAccess: [...(admin.reportAccess ?? [])],
       salespeopleAccess: admin.salespeopleAccess === true,
+      reportOrgAccess: admin.reportOrgAccess === true,
     }),
     office: lock ? String(admin.office) : "all",
     officeFinanceOrg: lock ? admin.officeFinanceOrg ?? "" : "",

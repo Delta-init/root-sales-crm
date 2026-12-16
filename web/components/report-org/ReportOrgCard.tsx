@@ -10,8 +10,10 @@ import { Card, CardContent } from "@/components/ui/card";
  * and every screen that walks the registry (Pending, Users, the grant picker)
  * asks each one a question the Report Org could not answer. This org is Root's
  * own pages, so it is drawn here and opens a page rather than a door.
+ *
+ * For somebody kept to an office (2026-12-16) it says what they get: finance's reports for their office only.
  */
-export function ReportOrgCard() {
+export function ReportOrgCard({ officeOnly = false }: { officeOnly?: boolean }) {
   return (
     <Card className="group h-full border-emerald-500/40 transition-colors hover:border-emerald-500/80">
       <CardContent className="flex h-full flex-col p-4">
@@ -26,14 +28,23 @@ export function ReportOrgCard() {
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <Coins className="h-3 w-3" />
-            AED and INR, apart
-          </span>
-          <span className="flex items-center gap-1">
-            <Layers className="h-3 w-3" />
-            Every CRM
-          </span>
+          {officeOnly ? (
+            <span className="flex items-center gap-1">
+              <Coins className="h-3 w-3" />
+              Finance reports · your office only
+            </span>
+          ) : (
+            <>
+              <span className="flex items-center gap-1">
+                <Coins className="h-3 w-3" />
+                AED and INR, apart
+              </span>
+              <span className="flex items-center gap-1">
+                <Layers className="h-3 w-3" />
+                Every CRM
+              </span>
+            </>
+          )}
         </div>
 
         <Link

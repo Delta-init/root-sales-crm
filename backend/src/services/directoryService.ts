@@ -115,11 +115,12 @@ export const directoryService = {
     person: {
       id: string; name: string; email: string; role: string; status: string; trafficAccess: string; pendingAccess: string[]; reportAccess: string[]; salespeopleAccess: boolean;
       /** The office they are kept to ("all" for none) with its finance and HRMS organizations, and the tabs it allows. */
-      office: string; officeFinanceOrg: string; officeHrmsOrg: string; officeTabs: { reports: string[]; pending: string[] } | null;
+      office: string; officeFinanceOrg: string; officeHrmsOrg: string; officeTabs: { reports: string[]; pending: string[]; reportOrg: boolean } | null;
+      reportOrgAccess: boolean;
     };
     targets: TargetView[];
   }> {
-    const person = await AdminUser.findById(userId).select("name email role status trafficAccess pendingAccess reportAccess salespeopleAccess office officeFinanceOrg officeHrmsOrg");
+    const person = await AdminUser.findById(userId).select("name email role status trafficAccess pendingAccess reportAccess salespeopleAccess office officeFinanceOrg officeHrmsOrg reportOrgAccess");
     if (!person) throw httpError("No such person", 404);
 
     const orgs = await Organization.find({ isActive: true })
@@ -205,7 +206,9 @@ export const directoryService = {
         office: lock ? String(person.office) : "all",
         officeFinanceOrg: lock ? person.officeFinanceOrg ?? "" : "",
         officeHrmsOrg: lock ? person.officeHrmsOrg ?? "" : "",
-        officeTabs: lock ? { reports: [...lock.reports], pending: [...lock.pending] } : null,
+        officeTabs: lock ? { reports: [...lock.reports], pending: [...lock.pending], reportOrg: lock.reportOrg } : null,
+        // The Report Org for their office's organization: only while kept to an office that has it.
+        reportOrgAccess: !!lock && lock.reportOrg && person.reportOrgAccess === true,
       },
       targets: views,
     };

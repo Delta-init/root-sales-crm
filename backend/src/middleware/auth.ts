@@ -33,7 +33,7 @@ export const authenticate = async (
     // Hit the DB on every request rather than trusting the token alone. This
     // endpoint set can open three production CRMs, so revoking an admin has to
     // take effect immediately, not whenever their token happens to expire.
-    const admin = await AdminUser.findById(decoded.adminId).select("status role email trafficAccess pendingAccess reportAccess salespeopleAccess office officeFinanceOrg officeHrmsOrg");
+    const admin = await AdminUser.findById(decoded.adminId).select("status role email trafficAccess pendingAccess reportAccess salespeopleAccess office officeFinanceOrg officeHrmsOrg reportOrgAccess");
     if (!admin) {
       sendError(res, "Admin no longer exists", 401);
       return;
@@ -66,6 +66,7 @@ export const authenticate = async (
       pendingAccess: [...(admin.pendingAccess ?? [])],
       reportAccess: [...(admin.reportAccess ?? [])],
       salespeopleAccess: admin.salespeopleAccess === true,
+      reportOrgAccess: admin.reportOrgAccess === true,
     });
     req.admin = {
       adminId: admin._id.toString(),
@@ -163,6 +164,20 @@ export const requireSalespeopleAccess = (req: AuthenticatedRequest, res: Respons
   const a = req.admin;
   if (!a || (a.role !== "root_admin" && a.salespeopleAccess !== true)) {
     sendError(res, "You do not have access to Salespeople", 403);
+    return;
+  }
+  next();
+};
+
+/**
+ * The Report Org — finance's deep reports: root admins, and somebody kept to an office who was given it (Users →
+ * their page, 2026-12-16). Kept to no office it is nobody else's: the cut in `authenticate` reads the tick as off.
+ * What they then see is their office's organization alone (services/officeScope.ts).
+ */
+export const requireReportOrg = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+  const a = req.admin;
+  if (!a || (a.role !== "root_admin" && a.reportOrgAccess !== true)) {
+    sendError(res, "You do not have access to the Report Org", 403);
     return;
   }
   next();

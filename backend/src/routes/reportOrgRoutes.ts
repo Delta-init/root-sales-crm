@@ -1,6 +1,8 @@
 import { Router, type Response, type NextFunction } from "express";
-import { authenticate, requireRole } from "../middleware/auth.js";
-import { financeAging, financeCommission, financeExpenses, financePayroll, financeVat, financePl, financePlLines, financeManagementProfit, financeManagementLines, financeFinancial, financeFinancialLines, financeReconciliation, financeReconciliationLines, financeControls, financeControlsLines, financeExecutive, financeOrganizations, financeOverview, financeRevenue } from "../services/reportOrgFinanceService.js";
+import { authenticate, requireReportOrg } from "../middleware/auth.js";
+import { financeAging, financeCommission, financeExpenses, financePayroll, financeVat, financePl, financePlLines, financeManagementProfit, financeManagementLines, financeFinancial, financeFinancialLines, financeReconciliation, financeReconciliationLines, financeControls, financeControlsLines, financeExecutive, financeOverview, financeRevenue } from "../services/reportOrgFinanceService.js";
+import { officeReportOrg, officeReportOrgOrganizations } from "../services/officeScope.js";
+import { lockFor } from "../lib/office.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 
@@ -9,16 +11,20 @@ import type { AuthenticatedRequest } from "../types/index.js";
  * organizations, one organization's headline figures, the Revenue report (invoiced or collected, grouped and
  * filtered) and the Expense report, each asked of finance and passed on as it answers.
  *
- * Root admins only, and decided here: finance's side of this checks nothing but Root's secret, so this is the only
+ * Root admins, and decided here: finance's side of this checks nothing but Root's secret, so this is the only
  * place that says who may read the company's revenue. Somebody viewing as another person has that person's role.
+ *
+ * And somebody kept to an office who was given it (2026-12-16) — for their office's finance organization alone.
+ * Every report goes through `answer` below, which puts that organization in front of whatever was asked for and
+ * refuses an answer finance gives for another; so a report added here later is cut the same way without being told.
  */
 const router = Router();
-router.use(authenticate, requireRole("root_admin"));
+router.use(authenticate, requireReportOrg);
 
 const answer = (title: string, run: (q: Record<string, unknown>) => Promise<unknown>) =>
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      sendSuccess(res, title, await run(req.query as Record<string, unknown>));
+      sendSuccess(res, title, await officeReportOrg(lockFor(req.admin), run, req.query as Record<string, unknown>));
     } catch (error) {
       const status = (error as { statusCode?: number }).statusCode;
       if (status) return sendError(res, (error as Error).message, status);
@@ -26,7 +32,16 @@ const answer = (title: string, run: (q: Record<string, unknown>) => Promise<unkn
     }
   };
 
-router.get("/finance/organizations", answer("Finance organizations", () => financeOrganizations()));
+// The one answer that is not a report for an organization: the list of them — kept to an office, their own only.
+router.get("/finance/organizations", async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, "Finance organizations", await officeReportOrgOrganizations(lockFor(req.admin)));
+  } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status) return sendError(res, (error as Error).message, status);
+    next(error);
+  }
+});
 router.get("/finance/overview", answer("Finance overview", financeOverview));
 router.get("/finance/revenue", answer("Revenue report", financeRevenue));
 router.get("/finance/expenses", answer("Expense report", financeExpenses));

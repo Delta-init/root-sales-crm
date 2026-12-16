@@ -11,6 +11,7 @@
  *   Case 3  Reports, kept to Bangalore — the office is put in front of whatever was asked for
  *   Case 4  Pending, kept to Bangalore — cut here, counted again
  *   Case 5  Salespeople, calls, booked meetings; and everything that is not the office's
+ *   Case 5b the Report Org — finance's deep reports — given apart, and every report for the office's organization
  *   Case 6  nobody else changed: the same ticks without the lock, and a root admin
  *   Case 7  viewing as them; let out again; a root admin; an office nobody wrote a rule for
  *
@@ -66,6 +67,8 @@ const asked: Record<string, Record<string, string>[]> = {};
 const log = (key: string, q: URLSearchParams) => { (asked[key] ??= []).push(Object.fromEntries(q)); };
 const last = (key: string) => asked[key]?.at(-1) ?? null;
 const count = (key: string) => asked[key]?.length ?? 0;
+/** What finance's deep reports (the Report Org's) were asked: which, and every organization named in the question. */
+const reportAsks: { path: string; orgs: string[] }[] = [];
 /** Ways the stand-in can misbehave: answer for the wrong office, or not at all. */
 const wrong = { finance: false, hrms: false, lms: false, csLeak: false, csNoSplit: false, hrmsDown: false, noOrgList: false };
 
@@ -93,6 +96,14 @@ const stand = createServer((req, res) => {
       const org = wrong.finance ? financeOrgs[0]! : want ? financeOrgs.find((o) => o.id === want) : financeOrgs[0]!;
       if (!org) return reply(422, { success: false, message: "No such organization" });
       return ok({ org, organizations: financeOrgs, expenses: { total: { amount: org.id === F_BLR ? 500 : 9000 }, rows: [] } });
+    }
+    if (path.startsWith("/reports/")) {
+      // Every deep report: one organization's, named in the answer — the one asked for, or the first when none is.
+      reportAsks.push({ path, orgs: q.getAll("org") });
+      const want = q.get("org");
+      const org = wrong.finance ? financeOrgs[0]! : want ? financeOrgs.find((o) => o.id === want) : financeOrgs[0]!;
+      if (!org) return reply(422, { success: false, message: "No such organization" });
+      return ok({ generatedAt: "2026-12-16T08:00:00.000Z", org, period: { from: q.get("from"), to: q.get("to") }, figure: org.id === F_BLR ? 500 : 9000 });
     }
     if (path === "/finance-watch") {
       const row = (id: string, type: string, orgId: string, delayed: boolean) => ({ id, type, kind: type === "invoice" ? "Enrolment invoices" : "Bills", waitingMinutes: delayed ? 90 : 5, delayed, orgId, orgName: orgId === F_BLR ? "South Branch" : "Head Office" });
@@ -211,6 +222,9 @@ async function main() {
   const open = await auth("free@office-e2e.test");
   const nobody = await auth("plain@office-e2e.test");
   const office = (id: unknown, body: unknown, who = root) => send("PATCH", `/access/${String(id)}/office`, body, who);
+  const reportOrg = (id: unknown, on: unknown, who = root) => send("PATCH", `/access/${String(id)}/report-org`, { on }, who);
+  const REPORTS = ["overview", "revenue", "expenses", "aging", "commission", "payroll", "vat", "pl", "pl-lines", "management-profit", "management-profit-lines", "financial", "financial-lines",
+    "reconciliation", "reconciliation-lines", "controls", "controls-lines", "executive"];
 
   step("Case 1 — the switch");
   let r = await office(blr._id, { office: "mars" });
@@ -231,11 +245,12 @@ async function main() {
   same("given every Reports tab Bangalore has — and none of the others held before", r.body?.data?.reportAccess, ["cs", "sales:banglore", "finance", "hrms", "students"]);
   same("given every Pending tab Bangalore has — and none of the others", r.body?.data?.pendingAccess, ["cs", "sales:banglore", "finance"]);
   check("Salespeople on, Lead traffic taken away", r.body?.data?.salespeopleAccess === true && r.body?.data?.trafficAccess === "none");
+  check("the Report Org is not one of the pages an office starts with", r.body?.data?.reportOrgAccess === false);
   r = await call("/auth/me", kept);
   check("their own screens are told so", r.body?.data?.office === "bangalore" && r.body?.data?.trafficAccess === "none" && !("password" in (r.body?.data ?? {})), JSON.stringify(r.body?.data));
   r = await call(`/access/person/${blr._id}`, root);
   same("their page shows the office and the tabs it allows", [r.status, r.body?.data?.person?.office, r.body?.data?.person?.officeTabs],
-    [200, "bangalore", { reports: ["sales:banglore", "finance", "hrms", "cs", "students"], pending: ["sales:banglore", "finance", "cs"] }]);
+    [200, "bangalore", { reports: ["sales:banglore", "finance", "hrms", "cs", "students"], pending: ["sales:banglore", "finance", "cs"], reportOrg: true }]);
   r = await call("/access/people", root);
   same("the Users list says who is kept to an office", (r.body?.data ?? []).map((p: Json) => [p.email, p.office]).sort(),
     [["blr@office-e2e.test", "bangalore"], ["free@office-e2e.test", "all"], ["plain@office-e2e.test", "all"], ["root@office-e2e.test", "all"]]);
@@ -275,10 +290,17 @@ async function main() {
   r = await call("/pending/finance", kept);
   check("Pending → Finance stays closed", r.status === 409 && !r.body?.data, `${r.status}`);
   same("finance and the HRMS's reports were not even asked", [count("finance/finance-report"), count("hrms/hrms-report")], [before[0], before[2]]);
+  r = await reportOrg(blr._id, true);
+  const asksBefore = reportAsks.length;
+  r = await call(`/report-org/finance/overview?org=${F_HQ}`, kept);
+  check("given the Report Org, with no organization picked: a report stays closed and says what is missing", r.status === 409 && /organization is chosen/.test(r.body?.message ?? "") && !r.body?.data, `${r.status} ${r.body?.message}`);
+  check("…and so does its list of organizations — and finance is asked nothing", (await call("/report-org/finance/organizations", kept)).status === 409 && reportAsks.length === asksBefore);
 
   r = await office(blr._id, { office: "bangalore", financeOrg: F_BLR.toUpperCase(), hrmsOrg: H_BLR });
   same("the organizations picked — and the ticks left as they were", [r.status, r.body?.data?.officeFinanceOrg, r.body?.data?.officeHrmsOrg, r.body?.data?.reportAccess],
     [200, F_BLR, H_BLR, ["cs", "sales:banglore", "finance", "hrms"]]);
+  check("…the Report Org tick too", r.body?.data?.reportOrgAccess === true);
+  await reportOrg(blr._id, false);
   await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["sales:banglore", "finance", "hrms", "cs", "students"] }, root);
 
   step("Case 3 — Reports, kept to Bangalore");
@@ -389,6 +411,69 @@ async function main() {
   check("Lead traffic and every root-admin page: refused", leaked.length === 0, leaked.join(", "));
   check("they cannot let themselves out", (await office(blr._id, { office: "all" }, kept)).status === 403 && (await AdminUser.findById(blr._id))!.office === "bangalore");
 
+  step("Case 5b — the Report Org: given apart, and every report for the office's organization");
+  leaked = [];
+  for (const path of ["organizations", ...REPORTS]) if ((await call(`/report-org/finance/${path}`, kept)).status !== 403) leaked.push(path);
+  check("kept to Bangalore and not given it: all 18 reports and the list of organizations are refused", leaked.length === 0, leaked.join(", "));
+  check("a tick that is not yes or no: refused", (await reportOrg(blr._id, "yes")).status === 400);
+  check("somebody who is not a root admin cannot give it", (await reportOrg(blr._id, true, open)).status === 403);
+  r = await reportOrg(free._id, true);
+  check("it cannot be given to somebody kept to no office — that would be every organization's books", r.status === 409 && /kept to an office/.test(r.body?.message ?? ""), `${r.status} ${r.body?.message}`);
+  check("…nor to a root admin, who has it", (await reportOrg(rootId, true)).status === 409);
+  check("nobody to give it to: 404", (await reportOrg(new Types.ObjectId(), true)).status === 404);
+  check("…and none of those wrote anything", (await AdminUser.findById(free._id))!.reportOrgAccess !== true && (await AdminUser.findById(blr._id))!.reportOrgAccess !== true);
+  r = await reportOrg(blr._id, true);
+  check("given to the person kept to Bangalore", r.status === 200 && r.body?.data?.reportOrgAccess === true, `${r.status} ${JSON.stringify(r.body)}`);
+  check("their own screens are told so", (await call("/auth/me", kept)).body?.data?.reportOrgAccess === true);
+  r = await call(`/access/person/${blr._id}`, root);
+  same("their page shows the tick, and that their office can have it", [r.body?.data?.person?.reportOrgAccess, r.body?.data?.person?.officeTabs?.reportOrg], [true, true]);
+
+  let wrongOnes: string[] = [];
+  for (const path of REPORTS) {
+    const n = reportAsks.length;
+    r = await call(`/report-org/finance/${path}?org=${F_HQ}&from=2026-12-01&to=2026-12-16`, kept);
+    const asked = reportAsks.slice(n);
+    if (r.status !== 200 || r.body?.data?.org?.id !== F_BLR || r.body?.data?.figure !== 500 || r.body?.data?.office !== "bangalore"
+      || asked.length !== 1 || JSON.stringify(asked[0]!.orgs) !== JSON.stringify([F_BLR])) wrongOnes.push(`${path} (${r.status}, asked ${JSON.stringify(asked.map((a) => a.orgs))})`);
+  }
+  check("all 18 reports, Dubai's organization asked for by address: finance is asked for Bangalore's, and Bangalore's is what comes back", wrongOnes.length === 0, wrongOnes.join("; "));
+  let n = reportAsks.length;
+  r = await call(`/report-org/finance/revenue?org=${F_HQ}&org=${"0".repeat(24)}`, kept);
+  same("two organizations asked for at once: still Bangalore's alone", [r.status, r.body?.data?.org?.id, reportAsks.slice(n).map((a) => a.orgs)], [200, F_BLR, [[F_BLR]]]);
+  r = await call("/report-org/finance/organizations", kept);
+  same("the organizations to pick from: Bangalore's only", [r.status, r.body?.data?.organizations], [200, [financeOrgs[1]]]);
+  wrong.finance = true;
+  wrongOnes = [];
+  for (const path of REPORTS) {
+    r = await call(`/report-org/finance/${path}`, kept);
+    if (r.status !== 409 || r.body?.data || JSON.stringify(r.body).includes("Head Office")) wrongOnes.push(`${path} (${r.status})`);
+  }
+  check("finance answering for another organization: all 18 refused whole, and nothing of it shown", wrongOnes.length === 0, wrongOnes.join("; "));
+  wrong.finance = false;
+  wrong.noOrgList = true;
+  check("finance not listing its organizations: nothing is listed for them", (await call("/report-org/finance/organizations", kept)).status === 409);
+  wrong.noOrgList = false;
+  r = await send("POST", `/access/person/${blr._id}/impersonate`, {}, root);
+  check("a root admin viewing as them gets the same: Bangalore's organization only",
+    (await call(`/report-org/finance/pl?org=${F_HQ}`, { authorization: `Bearer ${r.body?.data?.token}` })).body?.data?.org?.id === F_BLR
+    && ((await call("/report-org/finance/organizations", { authorization: `Bearer ${r.body?.data?.token}` })).body?.data?.organizations ?? []).length === 1);
+  r = await reportOrg(blr._id, false);
+  check("taken away: refused at once", r.status === 200 && r.body?.data?.reportOrgAccess === false && (await call("/report-org/finance/overview", kept)).status === 403);
+  await reportOrg(blr._id, true);
+
+  // A tick on the record of somebody kept to no office — written past the switch — opens nothing.
+  await AdminUser.updateOne({ _id: plain._id }, { $set: { reportOrgAccess: true } });
+  check("a Report Org tick on somebody kept to no office is not obeyed", (await call("/report-org/finance/overview", nobody)).status === 403
+    && (await call("/report-org/finance/organizations", nobody)).status === 403 && (await call("/auth/me", nobody)).body?.data?.reportOrgAccess === false);
+  check("a member with every Reports tick and no office still cannot open it", (await call("/report-org/finance/overview", open)).status === 403);
+  n = reportAsks.length;
+  r = await call("/report-org/finance/overview", root);
+  same("a root admin, nothing asked: finance is asked for none and answers for its first — as before", [r.status, r.body?.data?.org?.id, reportAsks.slice(n).map((a) => a.orgs), "office" in (r.body?.data ?? {})], [200, F_HQ, [[]], false]);
+  r = await call(`/report-org/finance/payroll?org=${F_BLR}`, root);
+  same("…and for the one they ask for", [r.body?.data?.org?.id, reportAsks.at(-1)?.orgs], [F_BLR, [F_BLR]]);
+  r = await call("/report-org/finance/organizations", root);
+  same("…with every organization to pick from", [r.status, (r.body?.data?.organizations ?? []).length, "office" in (r.body?.data ?? {})], [200, 2, false]);
+
   step("Case 6 — nobody else changed");
   r = await call("/portal-reports/finance", open);
   same("the same ticks with no office: Finance answers for the first organization and names them all", [r.status, last("finance/finance-report")?.org ?? null, r.body?.data?.org?.id, (r.body?.data?.organizations ?? []).length], [200, null, F_HQ, 2]);
@@ -425,22 +510,26 @@ async function main() {
   r = await office(blr._id, { office: "all" });
   same("let out: no office, no organizations — and the tabs that would have widened are unticked", [r.status, r.body?.data?.office, r.body?.data?.officeFinanceOrg, r.body?.data?.officeHrmsOrg, r.body?.data?.reportAccess, r.body?.data?.pendingAccess, r.body?.data?.salespeopleAccess],
     [200, "all", "", "", ["sales:banglore"], ["sales:banglore"], false]);
+  check("…and the Report Org tick is taken off: it never opens every organization", r.body?.data?.reportOrgAccess === false && (await AdminUser.findById(blr._id))!.reportOrgAccess === false
+    && (await call("/report-org/finance/overview", kept)).status === 403);
   check("…so Finance, the CS portal and Salespeople are closed until ticked again", (await call("/portal-reports/finance", kept)).status === 403 && (await call("/pending/cs", kept)).status === 403 && (await call("/salespeople", kept)).status === 403);
   await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["sales:banglore", "finance", "mentors"] }, root);
   r = await call("/portal-reports/finance", kept);
   check("ticked again by a root admin, with no office: every organization — the tick now means what it means for anybody", r.status === 200 && (r.body?.data?.organizations ?? []).length === 2 && (await call("/portal-reports/mentors", kept)).status !== 403);
   r = await send("PATCH", `/access/${blr._id}/role`, { role: "root_admin" }, root);
   check("and now they can be made a root admin", r.status === 200 && r.body?.data?.role === "root_admin", `${r.status}`);
+  check("…who has the Report Org for every organization", ((await call("/report-org/finance/organizations", kept)).body?.data?.organizations ?? []).length === 2);
 
   // Written straight into the database, past the switch: what the gates make of records nobody should have.
   await AdminUser.updateOne({ _id: blr._id }, { $set: { office: "bangalore", officeFinanceOrg: F_BLR, officeHrmsOrg: H_BLR } });
   r = await call("/portal-reports/finance", kept);
   check("a root admin whose record names an office still sees every office (the switch refuses the pair; the record is not obeyed)",
     r.status === 200 && (r.body?.data?.organizations ?? []).length === 2 && (await call("/auth/me", kept)).body?.data?.office === "all" && (await call("/access/people", kept)).status === 200);
-  await AdminUser.collection.updateOne({ _id: free._id }, { $set: { office: "atlantis" } });
+  await AdminUser.collection.updateOne({ _id: free._id }, { $set: { office: "atlantis", reportOrgAccess: true, officeFinanceOrg: F_BLR } });
   leaked = [];
   for (const path of ["/portal-reports/finance", "/portal-reports/cs", "/portal-reports/sales", "/portal-reports/sales/banglore", "/portal-reports/students?from=2026-12-01&to=2026-12-16", "/portal-reports/mentors",
-    "/pending/finance", "/pending/cs", "/pending/sales", "/pending/hrms", "/salespeople", `/salespeople/banglore/${ravi}`, "/meetings-booked?email=ravi@blr-e2e.test", "/traffic/summary"]) {
+    "/pending/finance", "/pending/cs", "/pending/sales", "/pending/hrms", "/salespeople", `/salespeople/banglore/${ravi}`, "/meetings-booked?email=ravi@blr-e2e.test", "/traffic/summary",
+    "/report-org/finance/overview", "/report-org/finance/organizations"]) {
     if ((await call(path, open)).status !== 403) leaked.push(path);
   }
   check("an office nobody wrote a rule for opens nothing — never everything", leaked.length === 0, leaked.join(", "));
@@ -448,8 +537,11 @@ async function main() {
   same("…and their screens are told they hold nothing", [r.body?.data?.reportAccess, r.body?.data?.pendingAccess, r.body?.data?.salespeopleAccess, r.body?.data?.trafficAccess], [[], [], false, "none"]);
 
   same("the rule, read directly: no office and \"all\" keep nobody; a root admin is kept to none", [officeRule(""), officeRule(undefined), officeRule("all"), lockOf({ role: "root_admin", office: "bangalore" })], [null, null, null, null]);
-  same("…and a member's ticks cut to Bangalore", capGrants(officeRule("bangalore"), { trafficAccess: "manage", pendingAccess: ["cs", "hrms", "sales:delta", "sales:banglore"], reportAccess: ["mentors", "students", "sales:draw"], salespeopleAccess: true }),
-    { trafficAccess: "none", pendingAccess: ["cs", "sales:banglore"], reportAccess: ["students"], salespeopleAccess: true });
+  same("…and a member's ticks cut to Bangalore", capGrants(officeRule("bangalore"), { trafficAccess: "manage", pendingAccess: ["cs", "hrms", "sales:delta", "sales:banglore"], reportAccess: ["mentors", "students", "sales:draw"], salespeopleAccess: true, reportOrgAccess: true }),
+    { trafficAccess: "none", pendingAccess: ["cs", "sales:banglore"], reportAccess: ["students"], salespeopleAccess: true, reportOrgAccess: true });
+  same("…the Report Org tick read as off for anybody kept to no office, and for an office with no rule",
+    [capGrants(null, { trafficAccess: "view", pendingAccess: [], reportAccess: ["finance"], salespeopleAccess: false, reportOrgAccess: true }).reportOrgAccess,
+      capGrants(officeRule("atlantis"), { trafficAccess: "none", pendingAccess: [], reportAccess: [], salespeopleAccess: false, reportOrgAccess: true }).reportOrgAccess], [false, false]);
 
   console.log(`\n${checks - failures}/${checks} checks passed`);
 }

@@ -69,6 +69,8 @@ const auditLogSchema = new Schema<IAuditLog>(
         "salespeople_access_changed",
         // Somebody kept to one office, or let out of it (2026-12-16).
         "office_changed",
+        // The Report Org given to, or taken from, somebody kept to an office (2026-12-16).
+        "report_org_access_changed",
         "tv_hide_changed",
         // A backup started by hand, and an archive taken home — each is a whole portal's data.
         "backup_run",

@@ -7,6 +7,8 @@ import { ArrowLeft, ChevronRight } from "lucide-react";
 import { ImpersonationBanner } from "@/components/shared/ImpersonationBanner";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/providers/AuthProvider";
+import { keptToOffice } from "@/lib/types";
 import { NAV, type CrmCode, type Currency } from "./data";
 import { FinanceMenu } from "./finance/FinanceMenu";
 import { CONTROLS, RECONCILIATION, type Category } from "./finance/catalog";
@@ -197,6 +199,10 @@ function Brand() {
 
 export function ReportOrgShell({ children }: { children: ReactNode }) {
   const path = usePathname();
+  // Kept to an office (2026-12-16): the sections read live from finance, each for their office's organization. The
+  // sample section is every CRM's made-up figures, so it is not offered.
+  const { admin } = useAuth();
+  const menu = keptToOffice(admin) ? NAV.filter((s) => s.live) : NAV;
   const [thisMonth] = useState(dubaiMonth);
   const [crm, setCrm] = useState<CrmCode>("all");
   const [currency, setCurrency] = useState<Currency>("AED");
@@ -242,7 +248,7 @@ export function ReportOrgShell({ children }: { children: ReactNode }) {
             {/* The menu scrolls by itself: with a report group open it is longer than the screen, and the way back to
                 Root stays in view under it. */}
             <nav className="-mr-2 min-h-0 flex-1 space-y-0.5 overflow-y-auto pr-2" aria-label="Report Org sections">
-              {NAV.map((s) => {
+              {menu.map((s) => {
                 const on = isOn(s.slug);
                 const Icon = s.icon;
                 // The section with report groups under it: its own row is the page that is open only when no report is.
@@ -308,7 +314,7 @@ export function ReportOrgShell({ children }: { children: ReactNode }) {
               </div>
               <nav className="overflow-x-auto px-3" aria-label="Report Org sections">
                 <div className="flex w-max gap-1 pb-2">
-                  {NAV.map((s) => {
+                  {menu.map((s) => {
                     const on = isOn(s.slug);
                     const Icon = s.icon;
                     return (

@@ -7,7 +7,7 @@ import {
   targetRoles, describePerson, setRoleInTarget, grantMany,
   setStatus, deletePerson, setStatusMany, deleteMany,
   peoplePresence, impersonate, setTrafficAccess, setPendingAccess, setReportAccess, setSalespeopleAccess,
-  setOffice, officeChoices,
+  setOffice, officeChoices, setReportOrgAccess,
 } from "../controllers/accessController.js";
 
 const router = Router();
@@ -69,6 +69,8 @@ router.patch("/:userId/reports", setReportAccess);
 router.patch("/:userId/salespeople", setSalespeopleAccess);
 // Kept to one office, or let out of it (2026-12-16).
 router.patch("/:userId/office", setOffice);
+// Finance's deep reports (the Report Org) for somebody kept to an office (2026-12-16).
+router.patch("/:userId/report-org", setReportOrgAccess);
 router.patch("/:userId/:target/role", setRoleInTarget);
 
 export default router;
