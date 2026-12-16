@@ -118,7 +118,7 @@ export default function RegistryPage() {
                   <div className="flex-[2] space-y-1 text-xs text-muted-foreground">
                     <Row label="App" value={t.appUrl} />
                     <Row label="API" value={t.apiUrl} />
-                    <Row label="Signs in as" value={t.serviceEmail} />
+                    <Row label="Root admins become" value={t.rootAdminRole} />
                     <div className="flex flex-wrap gap-3 pt-0.5">
                       <Flag on={t.hasSsoSecret} label="Shared secret" />
                       {t.kind === "crm" && <Flag on={t.hasMongoUri} label="Report access" />}

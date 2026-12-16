@@ -164,7 +164,7 @@ const run = async () => {
 
     // Reported by variable name: "banglore is missing apiUrl" sends somebody
     // to read code, "BANGLORE_API_URL is unset" does not.
-    const missing = missingFor(code, ["appUrl", "apiUrl", "ssoSecret", "serviceEmail"]);
+    const missing = missingFor(code, ["appUrl", "apiUrl", "ssoSecret"]);
 
     console.log(
       `org     ${code.padEnd(9)} ${seed.currency}  ${seed.timezone.padEnd(14)}` +

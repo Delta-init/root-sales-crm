@@ -77,11 +77,23 @@ const accounts: Record<string, Record<string, string>> = {
 };
 const silent = new Set<string>();
 const asked: { code: string; email: string }[] = [];
-const standin = createServer((req, res) => {
+/* Accounts the portal created through /service/provision-user, as each system would. */
+const provisions: { code: string; email: string; name: string; role: string }[] = [];
+const standin = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://x");
   const code = url.pathname.split("/")[1] ?? "";
   const send = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
   if (String(req.headers["x-portal-secret"] ?? "") !== `secret-for-${code}`) return send(401, { success: false, message: "Bad secret" });
+  if (url.pathname === `/${code}/api/v1/service/provision-user` && req.method === "POST") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw || "{}") as { email?: string; name?: string; role?: string };
+    const email = String(body.email ?? "").toLowerCase();
+    provisions.push({ code, email, name: String(body.name ?? ""), role: String(body.role ?? "") });
+    if (accounts[code]?.[email]) return send(200, { success: true, data: { created: false, userId: "x", detail: `${email} already here` } });
+    (accounts[code] ??= {})[email] = "active";
+    return send(200, { success: true, data: { created: true, userId: "new", detail: `Created ${email} as ${body.role}` } });
+  }
   if (url.pathname !== `/${code}/api/v1/service/user`) return send(404, { success: false, message: "Route not found" });
   if (silent.has(code)) { req.socket.destroy(); return; }
   const email = (url.searchParams.get("email") ?? "").toLowerCase();
@@ -189,20 +201,60 @@ step("Letting them through their own door, and no other");
   check("...but does reach HRMS", Boolean(hr.url), "no url");
 }
 
-step("Keeping the other two roles as they were");
+step("Root admins go in as themselves, and get an account where they have none");
 {
   const before = asked.length;
   const anywhere = await ssoService.launch(session(root), "draw", "127.0.0.1");
   check("a root admin still opens anything, with no rows at all", Boolean(anywhere.url));
   const minted = await SsoToken.findOne({ org: "draw" }).sort({ createdAt: -1 });
-  check("...still as the service account, as an administrator should",
-    minted?.subjectEmail === "root@deltainstitutions.com", `subject=${minted?.subjectEmail}`);
+  check("...as themselves now, not the shared service account",
+    minted?.subjectEmail === root.email, `subject=${minted?.subjectEmail}`);
+  check("...under their own name", minted?.subjectName === "Root Admin", `name=${minted?.subjectName}`);
+  const firstMade = provisions.filter((p) => p.code === "draw" && p.email === root.email);
+  check("having no account in Draw, one was created there first",
+    firstMade.length === 1 && firstMade[0].role === "Super Admin", JSON.stringify(firstMade));
+  check("...and the launch says so", anywhere.provisioned?.role === "Super Admin", JSON.stringify(anywhere.provisioned));
+  check("...after asking Draw whether they had one", asked.slice(before).some((a) => a.code === "draw" && a.email === root.email), JSON.stringify(asked.slice(before)));
 
+  const again = await ssoService.launch(session(root), "draw", "127.0.0.1");
+  check("the second time, nothing is created", !again.provisioned
+    && provisions.filter((p) => p.code === "draw" && p.email === root.email).length === 1, JSON.stringify(provisions));
+
+  accounts.banglore[root.email] = "active";
+  const own = await ssoService.launch(session(root), "banglore", "127.0.0.1");
+  check("an account they already have is used as it is, never re-made or raised",
+    !own.provisioned && !provisions.some((p) => p.code === "banglore" && p.email === root.email), JSON.stringify(provisions));
+
+  const fin = await ssoService.launch(session(root), "finance-banglore", "127.0.0.1");
+  check("in finance they are made its organization admin, the most finance lets a portal give",
+    fin.provisioned?.role === "admin", JSON.stringify(fin.provisioned));
+
+  process.env.HRMS_ROOT_ADMIN_ROLE = "HR Director";
+  const hr = await ssoService.launch(session(root), "hrms", "127.0.0.1");
+  check("{CODE}_ROOT_ADMIN_ROLE chooses the role instead", hr.provisioned?.role === "HR Director", JSON.stringify(hr.provisioned));
+  delete process.env.HRMS_ROOT_ADMIN_ROLE;
+
+  accounts.delta = { ...(accounts.delta ?? {}), [root.email]: "inactive" };
+  let switchedOff = "";
+  try { await ssoService.launch(session(root), "delta", "127.0.0.1"); }
+  catch (e) { switchedOff = (e as Error).message; }
+  check("an account switched off in that system stays off, even for a root admin",
+    /is inactive/i.test(switchedOff) && !provisions.some((p) => p.code === "delta" && p.email === root.email), `"${switchedOff}"`);
+  delete accounts.delta[root.email];
+
+  const repBefore = provisions.length;
+  let repNoAccount = "";
+  try { await ssoService.launch(session(rep), "draw", "127.0.0.1"); }
+  catch (e) { repNoAccount = (e as Error).message; }
+  check("a member with no account is still refused, and nothing is created for them",
+    /do not have an account/i.test(repNoAccount) && provisions.length === repBefore, `"${repNoAccount}"`);
+
+  const viewerBefore = asked.length;
   let viewerRefused = "";
   try { await ssoService.launch(session(viewer), "delta", "127.0.0.1"); }
   catch (e) { viewerRefused = (e as Error).message; }
   check("a viewer opens nothing", /cannot open these systems/i.test(viewerRefused), `"${viewerRefused}"`);
-  check("...and neither of them makes Root ask the system anything", asked.length === before, JSON.stringify(asked.slice(before)));
+  check("...without Root asking the system anything", asked.length === viewerBefore, JSON.stringify(asked.slice(viewerBefore)));
 }
 
 step("Closing a door");

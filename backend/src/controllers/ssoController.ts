@@ -26,6 +26,15 @@ export const launch = async (
 
   try {
     const result = await ssoService.launch(admin, orgCode, clientIp(req));
+    // Created on the way in: written down as its own act, before the launch.
+    if (result.provisioned) {
+      await record(req, "account_provisioned", {
+        adminId: admin.impersonatedBy?.id ?? admin.adminId,
+        adminEmail: admin.impersonatedBy?.email ?? admin.email,
+        org: result.org.code,
+        detail: `Created ${admin.email}'s own account in ${result.org.name} as ${result.provisioned.role} on first launch — ${result.provisioned.detail}`,
+      });
+    }
     /*
      * Recorded against whoever is really holding the session.
      *

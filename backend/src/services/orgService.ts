@@ -1,6 +1,6 @@
 import { Organization } from "../models/Organization.js";
 import type { IOrganization } from "../types/index.js";
-import { targetConfig, envKeyFor, missingFor } from "../config/targets.js";
+import { targetConfig, envKeyFor, missingFor, rootAdminRoleFor } from "../config/targets.js";
 
 /**
  * Whitelist of fields safe to send to the browser.
@@ -57,7 +57,8 @@ export const toAdmin = (org: IOrganization) => {
     timezone: org.timezone,
     currency: org.currency,
     fxToBase: org.fxToBase,
-    serviceEmail: cfg.serviceEmail,
+    /** What a root admin is created as there, the first time they open it. */
+    rootAdminRole: rootAdminRoleFor(org.code),
     accent: org.accent,
     isActive: org.isActive,
     sortOrder: org.sortOrder,
@@ -69,7 +70,7 @@ export const toAdmin = (org: IOrganization) => {
     hasMongoUri: Boolean(cfg.mongoUri),
     hasSsoSecret: Boolean(cfg.ssoSecret),
     /** What is still unset, by variable name, so nobody has to go and look. */
-    missing: missingFor(org.code, ["appUrl", "apiUrl", "ssoSecret", "serviceEmail"]),
+    missing: missingFor(org.code, ["appUrl", "apiUrl", "ssoSecret"]),
   };
 };
 

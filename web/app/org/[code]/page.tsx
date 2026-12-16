@@ -98,6 +98,8 @@ export default function OrgWorkspacePage() {
   /** Mint a token and return the landing URL. Callers decide where to put it. */
   const mint = useCallback(async () => {
     const { data } = await api.post("/sso/launch", { org: code });
+    const made = data.data.provisioned as { role: string } | undefined;
+    if (made) toast.success(`Your account was created here as ${made.role}`);
     return data.data.url as string;
   }, [code]);
 

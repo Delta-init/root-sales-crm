@@ -88,3 +88,24 @@ export function allServiceSecrets(codes: string[]): { code: string; secret: stri
     .map((code) => ({ code, secret: targetConfig(code).ssoSecret }))
     .filter((e) => e.secret.length > 0);
 }
+
+/**
+ * The role a root admin is given in a system where they have no account yet.
+ *
+ * Each system names its top role differently, and the portal cannot ask
+ * which one is "the top": the CRMs, the HRMS and Media ERP call it Super Admin,
+ * the LMS and the CS Portal key it super_admin, and finance's super admin is a
+ * flag on the user that no organization role can grant, so its organization
+ * admin is the most a provisioning call can give. {CODE}_ROOT_ADMIN_ROLE
+ * overrides any of these without a code change.
+ */
+const ROOT_ADMIN_ROLE_DEFAULTS: Record<string, string> = {
+  "finance-hq": "admin",
+  "finance-banglore": "admin",
+  lms: "super_admin",
+  commission: "super_admin",
+};
+export const rootAdminRoleFor = (code: string): string =>
+  (process.env[`${envKeyFor(code)}_ROOT_ADMIN_ROLE`] ?? "").trim() ||
+  ROOT_ADMIN_ROLE_DEFAULTS[code] ||
+  "Super Admin";

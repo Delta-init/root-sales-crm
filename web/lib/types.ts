@@ -378,7 +378,8 @@ export interface RegistryTarget {
   timezone: string;
   currency: string;
   fxToBase: number;
-  serviceEmail: string;
+  /** What a root admin is created as there, the first time they open it. */
+  rootAdminRole: string;
   accent: string;
   isActive: boolean;
   sortOrder: number;
