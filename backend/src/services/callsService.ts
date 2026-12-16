@@ -395,7 +395,7 @@ export async function callsByPerson(f: Pick<CallFilters, "from" | "to">) {
 }
 
 /** A recording's link for the browser: signed by the portal that has it, 10 minutes. */
-export async function recordingLink(portal: string, id: string, indexRaw: unknown): Promise<{ url: string; expiresIn: number }> {
+export async function recordingLink(portal: string, id: string, indexRaw: unknown, location = ""): Promise<{ url: string; expiresIn: number }> {
   if (!CALL_PORTALS[portal]) throw httpError("Unknown portal", 400);
   if (!/^[a-f0-9]{24}$/i.test(id)) throw httpError("Invalid call id", 400);
   const index = /^\d{1,2}$/.test(String(indexRaw ?? "0")) ? Number(indexRaw ?? 0) : -1;
@@ -415,14 +415,16 @@ export async function recordingLink(portal: string, id: string, indexRaw: unknow
   }
 
   const target = await resolveTarget(portal);
-  let link: { path?: string; expiresIn?: number };
+  let link: { path?: string; expiresIn?: number; location?: string };
   try {
-    link = await callTarget<{ path?: string; expiresIn?: number }>(target, `/calls/${id}/recording-link?index=${index}`, { method: "GET", verb: "give that recording" });
+    // One office's staff only (somebody kept to an office): the portal is asked for that location and must say it back.
+    link = await callTarget<{ path?: string; expiresIn?: number; location?: string }>(target, `/calls/${id}/recording-link?index=${index}${location ? `&location=${location}` : ""}`, { method: "GET", verb: "give that recording" });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (/No recording/i.test(message)) throw httpError("No recording for this call", 404);
     throw error;
   }
+  if (location && link?.location !== location) throw Object.assign(httpError(`${org.name} did not check the office of this call — its server needs updating; nothing is played`, 409), { office: true });
   if (!link?.path || !link.path.startsWith("/")) throw httpError(`${org.name} gave no recording link`, 502);
   return { url: `${target.base}${link.path}`, expiresIn: num(link.expiresIn) };
 }

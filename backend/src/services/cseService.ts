@@ -155,12 +155,16 @@ export const csStudentWorkflowStudents = async (q: Record<string, unknown>) => {
  * reviews students left, from the LMS, with the commission CS Portal credited them — as its own Mentor Report
  * shows a Super Admin (GET /service/mentor-report). Gulf days, at most three months. Read-only.
  */
+/** One office's mentors only (2026-12-16): put there by services/officeScope.ts, never by a browser. */
+const officeLocation = (q: Record<string, unknown>): { location?: string } =>
+  q.location === "dubai" || q.location === "bangalore" ? { location: q.location } : {};
+
 export const mentorReport = async (q: Record<string, unknown>) => {
   const from = String(q.from ?? ""), to = String(q.to ?? "");
   if (!DAY.test(from) || !DAY.test(to)) throw bad("from and to are days (YYYY-MM-DD)");
   if (to < from) throw bad("from is after to");
   if (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 92 * 86_400_000) throw bad("At most three months at a time");
-  return ask<Record<string, unknown>>(`/mentor-report?${new URLSearchParams({ from, to })}`, "it has no mentors' report yet");
+  return ask<Record<string, unknown>>(`/mentor-report?${new URLSearchParams({ from, to, ...officeLocation(q) })}`, "it has no mentors' report yet");
 };
 
 /**
@@ -176,7 +180,7 @@ export const mentorReportDetails = async (q: Record<string, unknown>) => {
   if (!DAY.test(from) || !DAY.test(to)) throw bad("from and to are days (YYYY-MM-DD)");
   if (to < from) throw bad("from is after to");
   if (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 92 * 86_400_000) throw bad("At most three months at a time");
-  const params = new URLSearchParams({ kind, from, to });
+  const params = new URLSearchParams({ kind, from, to, ...officeLocation(q) });
   for (const k of ["mentorId", "programId"] as const) {
     const v = typeof q[k] === "string" ? (q[k] as string).trim() : "";
     if (!v) continue;
@@ -190,7 +194,7 @@ export const mentorReportDetails = async (q: Record<string, unknown>) => {
 export const mentorReviews = async (q: Record<string, unknown>) => {
   const instructorId = String(q.instructorId ?? "");
   if (!/^[0-9a-f]{24}$/i.test(instructorId)) throw bad("instructorId is required");
-  const params = new URLSearchParams({ instructorId, page: String(Math.max(1, Math.min(200, Number(q.page) || 1))) });
+  const params = new URLSearchParams({ instructorId, page: String(Math.max(1, Math.min(200, Number(q.page) || 1))), ...officeLocation(q) });
   for (const k of ["from", "to"] as const) if (typeof q[k] === "string" && DAY.test(q[k] as string)) params.set(k, q[k] as string);
   return ask<Record<string, unknown>>(`/mentor-reviews?${params}`, "it has no mentors' reviews yet");
 };

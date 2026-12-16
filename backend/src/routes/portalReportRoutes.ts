@@ -3,8 +3,7 @@ import { authenticate, requireReportTab } from "../middleware/auth.js";
 import { salesPortals } from "../services/salesPendingService.js";
 import { mentorReport, mentorReportDetails, mentorReviews } from "../services/cseService.js";
 import { salesLeadWorkflow, salesLeadWorkflowLeads, salesReport } from "../services/salesReportService.js";
-import { meetingsReport } from "../services/meetingsReportService.js";
-import { officeCourseProgress, officeCsReport, officeCsWorkflow, officeCsWorkflowStudents, officeFinanceReport, officeHrmsReport, officeStudentReport } from "../services/officeScope.js";
+import { officeMeetingsReport, officeMentors, officeCourseProgress, officeCsReport, officeCsWorkflow, officeCsWorkflowStudents, officeFinanceReport, officeHrmsReport, officeStudentReport } from "../services/officeScope.js";
 import { lockFor } from "../lib/office.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
@@ -102,7 +101,7 @@ router.get("/sales/:code/workflow/leads", requireReportTab(salesTab), async (req
    Mentor Report (2026-10-24) — and one mentor's reviews. */
 router.get("/mentors", requireReportTab("mentors"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Mentors report", await mentorReport(req.query as Record<string, unknown>));
+    sendSuccess(res, "Mentors report", await officeMentors(lockFor(req.admin), mentorReport, req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -112,7 +111,7 @@ router.get("/mentors", requireReportTab("mentors"), async (req: AuthenticatedReq
 /* What is behind one number of it, and the Programs and Meetings tabs (2026-10-27). */
 router.get("/mentors/details", requireReportTab("mentors"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Mentor report details", await mentorReportDetails(req.query as Record<string, unknown>));
+    sendSuccess(res, "Mentor report details", await officeMentors(lockFor(req.admin), mentorReportDetails, req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -121,7 +120,7 @@ router.get("/mentors/details", requireReportTab("mentors"), async (req: Authenti
 });
 router.get("/mentors/reviews", requireReportTab("mentors"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Mentor reviews", await mentorReviews(req.query as Record<string, unknown>));
+    sendSuccess(res, "Mentor reviews", await officeMentors(lockFor(req.admin), mentorReviews, req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -132,7 +131,7 @@ router.get("/mentors/reviews", requireReportTab("mentors"), async (req: Authenti
    CS Portal and the sales CRMs (2026-12-04, services/meetingsReportService.ts). */
 router.get("/mentors/meetings", requireReportTab("mentors"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Meetings report", await meetingsReport(req.query as Record<string, unknown>));
+    sendSuccess(res, "Meetings report", await officeMeetingsReport(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);

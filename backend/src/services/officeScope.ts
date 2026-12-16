@@ -1,9 +1,11 @@
 import { ORG_ID, refused, type OfficeLock } from "../lib/office.js";
-import { csPending, csReport, csStudentWorkflow, csStudentWorkflowStudents } from "./cseService.js";
+import { csPending, csReport, csStudentWorkflow, csStudentWorkflowStudents, mentorReport } from "./cseService.js";
+import { meetingsReport } from "./meetingsReportService.js";
+import { enrolmentFlow } from "./enrolmentFlowService.js";
 import { financeReport } from "./financeReportService.js";
 import { hrmsReport } from "./hrmsReportService.js";
 import { courseProgress, studentReport } from "./studentReportService.js";
-import { financeWatch } from "./salesPendingService.js";
+import { financeWatch, hrmsWatch } from "./salesPendingService.js";
 import { listSalespeople, type Period } from "./salespersonService.js";
 import { getSources } from "./crmConnections.js";
 import { financeOrganizations } from "./reportOrgFinanceService.js";
@@ -119,6 +121,41 @@ export async function officeCourseProgress(lock: OfficeLock | null, q: Q) {
   return { ...oneAcademy(await courseProgress({ ...q, academy }), academy), office: lock.office };
 }
 
+/* ── The Mentors report (step 3, 2026-12-16) ─────────────────────────────── */
+
+/** A browser never says which office: only the lock does. */
+const noLocation = (q: Q): Q => { const { location: _asked, ...rest } = q; return rest; };
+const NOT_CUT = "CS Portal answered for every office — its server needs updating; nothing is shown";
+
+/**
+ * One of the Mentors report's answers from CS Portal (the report, what is behind a number, a mentor's reviews): kept
+ * to an office, its location is put on the question and the answer must say that location back — an older CS Portal
+ * does not know the question and would answer for everybody, so its answer is refused whole.
+ */
+export async function officeMentors(lock: OfficeLock | null, run: (q: Q) => Promise<Rec>, q: Q) {
+  if (!lock) return run(noLocation(q));
+  const location = locationOf(lock);
+  const data = rec(await run({ ...q, location }));
+  if (data.location !== location) throw refused(NOT_CUT, 409);
+  return { ...data, office: lock.office };
+}
+
+/**
+ * The meetings report, which Root builds itself from the LMS, CS Portal and the CRMs: kept to an office, only the
+ * meetings (and the closes beside them) whose mentor is one of the office's — CS Portal says who they are.
+ */
+export async function officeMeetingsReport(lock: OfficeLock | null, q: Q) {
+  if (!lock) return meetingsReport(q);
+  const location = locationOf(lock);
+  const today = new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
+  const list = rec(await mentorReport({ from: today, to: today, location }));
+  if (list.location !== location) throw refused(NOT_CUT, 409);
+  const mine = new Set(rows(list.mentors).map((m) => String(m.email ?? "").trim().toLowerCase()).filter(Boolean));
+  const held = (m: { mentor: { email: string } }) => mine.has(String(m.mentor?.email ?? "").trim().toLowerCase());
+  const data = await meetingsReport(q);
+  return { ...data, meetings: data.meetings.filter(held), otherCloses: data.otherCloses.filter(held), office: lock.office };
+}
+
 /* ── The Report Org: finance's deep reports ──────────────────────────────── */
 
 /**
@@ -197,6 +234,27 @@ export async function officeFinanceWatch(lock: OfficeLock | null) {
 }
 
 /** What waits on the CSs of one location: its people and lists, and the totals CS Portal keeps for that location. */
+/**
+ * Pending → HRMS (step 3, 2026-12-16): kept to an office, the HRMS is asked for the office's organization and must
+ * name it in the answer — an older HRMS answers for every organization and names none, and is refused whole.
+ */
+export async function officeHrmsWatch(lock: OfficeLock | null) {
+  if (!lock) return hrmsWatch();
+  const org = orgOf(lock.hrmsOrg, "HRMS");
+  const data = rec(await hrmsWatch(org));
+  if (String(rec(data.org).id ?? "").toLowerCase() !== org) throw refused("The HRMS answered for every organization — its server needs updating; nothing is shown", 409);
+  return { ...data, office: lock.office };
+}
+
+/** Pending → Enrolments (step 3): kept to an office, the office's own sales CRM and no other. */
+export async function officeEnrolments(lock: OfficeLock | null) {
+  if (!lock) return enrolmentFlow();
+  const [code, ...more] = lock.rule.salesCodes;
+  if (!code || more.length) throw refused("Enrolments are not part of your office");
+  const data = await enrolmentFlow(code);
+  return { ...data, portals: data.portals.filter((p) => p.code === code), office: lock.office };
+}
+
 export async function officeCsPending(lock: OfficeLock | null) {
   const data = (await csPending()) as Rec;
   if (!lock) return data;

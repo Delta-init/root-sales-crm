@@ -42,8 +42,8 @@ router.get("/", mayListCalls, overview);
 // calls, which the salesperson page lists (2026-12-04).
 export const mayPlay = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
   const portal = String(req.params.portal);
-  // Kept to an office, a sales CRM's recording plays only for the office's own. (CS Portal's plays by the call's id,
-  // which only the office's own CS report hands out.)
+  // Kept to an office, a sales CRM's recording plays only for the office's own; CS Portal's only when the call was
+  // taken by the office's staff (the controller asks CS Portal for that location, 2026-12-16).
   if (portal !== "commission" && !inOffice(req, portal)) { sendError(res, "This sales CRM is not part of your office", 403); return; }
   const report = req.admin?.reportAccess ?? [];
   if (report.includes(`sales:${portal}` as never) || (portal === "commission" && report.includes("cs"))) return next();

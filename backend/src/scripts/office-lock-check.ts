@@ -70,7 +70,10 @@ const count = (key: string) => asked[key]?.length ?? 0;
 /** What finance's deep reports (the Report Org's) were asked: which, and every organization named in the question. */
 const reportAsks: { path: string; orgs: string[] }[] = [];
 /** Ways the stand-in can misbehave: answer for the wrong office, or not at all. */
-const wrong = { finance: false, hrms: false, lms: false, csLeak: false, csNoSplit: false, hrmsDown: false, noOrgList: false };
+const wrong = { finance: false, hrms: false, lms: false, csLeak: false, csNoSplit: false, hrmsDown: false, noOrgList: false, hrmsOld: false, csOld: false };
+/** Step 3: a mentor of each office (as CS Portal's teams say), their LMS ids, and a CS Portal call taken in each. */
+const M_DXB = "dxb.mentor@cs-e2e.test", M_BLR = "blr.mentor@cs-e2e.test", L_DXB = "3".repeat(24), L_BLR = "4".repeat(24);
+const CALL_DXB = "5".repeat(24), CALL_BLR = "6".repeat(24);
 
 const csRow = (location: string, cs: string, team: string) => ({ at: "2026-12-10T08:00:00.000Z", cs, team, location, deposit_aed: location === "dubai" ? 9000 : 700 });
 const pendingItem = (location: string, student: string) => ({ studentId: new Types.ObjectId().toString(), student, code: "S-1", csIds: [], cs: [], location });
@@ -129,7 +132,14 @@ const stand = createServer((req, res) => {
       if (!org) return reply(400, { success: false, message: "No such organization" });
       return ok({ org, organizations: hrmsOrgs, payroll: { total: { net: org.id === H_BLR ? 40000 : 900000 }, rows: [] } });
     }
-    if (path === "/hrms-watch") return ok({ today: "2026-12-16", counts: { leave: 1 }, items: { leave: [{ id: "l1", person: "Somebody", department: "Sales" }] } });
+    if (path === "/hrms-watch") {
+      // An HRMS from before step 3 does not know ?org: it answers for everybody and names no organization.
+      const want = wrong.hrmsOld ? null : q.get("org");
+      const org = !want ? null : wrong.hrms ? hrmsOrgs[0]! : hrmsOrgs.find((o) => o.id === want);
+      if (want && !org) return reply(400, { success: false, message: "No such organization" });
+      const leave = [{ id: "l1", person: "Dxb Person", department: "Sales", org: H_HQ }, { id: "l2", person: "Blr Person", department: "Sales", org: H_BLR }].filter((x) => !org || x.org === org.id);
+      return ok({ today: "2026-12-16", ...(wrong.hrmsOld ? {} : { org }), counts: { leave: leave.length }, items: { leave } });
+    }
   }
   if (portal === "commission") {
     const location = q.get("location");
@@ -165,17 +175,41 @@ const stand = createServer((req, res) => {
         everyLocation: { waiting: 5 },
       });
     }
-    if (path === "/mentor-report") return ok({ mentors: [] });
+    // The Mentors report (step 3): one location's mentors when asked, and it says so — a CS Portal from before does neither.
+    const mLoc = wrong.csOld ? null : location;
+    const said = wrong.csOld ? {} : { location: mLoc };
+    const mentors = [{ id: "m-dxb", name: "Dxb Mentor", email: M_DXB, lms_id: L_DXB, total: { held: 7 } }, { id: "m-blr", name: "Blr Mentor", email: M_BLR, lms_id: L_BLR, total: { held: 2 } }]
+      .filter((m) => !mLoc || (mLoc === "bangalore") === (m.email === M_BLR));
+    if (path === "/mentor-report") return ok({ from: q.get("from"), to: q.get("to"), everyone: !mLoc, ...said, mentors, lms: { available: true } });
+    if (path === "/mentor-report/details") return ok({ kind: q.get("kind"), total: mentors.length, rows: mentors.map((m) => ({ id: m.id, mentor: m.name })), ...(mLoc ? { location: mLoc } : {}) });
+    if (path === "/mentor-reviews") {
+      if (mLoc && (mLoc === "bangalore") !== (q.get("instructorId") === L_BLR)) return reply(404, { success: false, error: { message: "No such mentor in this location" } });
+      return ok({ reviews: [{ _id: "r1", rating: 5, comment: q.get("instructorId") === L_BLR ? "Blr review" : "Dxb review" }], total: 1, ...(mLoc ? { location: mLoc } : {}) });
+    }
+    const rec = path.match(/^\/calls\/([0-9a-f]{24})\/recording-link$/);
+    if (rec) {
+      if (mLoc && (mLoc === "bangalore") !== (rec[1] === CALL_BLR)) return reply(404, { success: false, error: { message: "No recording for this call" } });
+      return ok({ path: `/api/calls/recording?call=${rec[1]}`, expiresIn: 600, ...(mLoc ? { location: mLoc } : {}) });
+    }
   }
   if (portal === "lms") {
     const academy = wrong.lms ? "dubai" : q.get("academy") || "all";
     const academies = [{ slug: "dubai", name: "Dubai" }, { slug: "bangalore", name: "Bangalore" }];
     if (path === "/student-report") return ok({ from: q.get("from"), to: q.get("to"), academy, academies, bookings: { total: academy === "bangalore" ? 4 : 40 }, classes: [], students: [] });
     if (path === "/course-progress") return ok({ academy, program: "all", academies, courses: [] });
+    // Everybody's meetings, for the Meetings view: one held by each office's mentor.
+    if (path === "/meetings-booked" && q.get("all") === "1") {
+      const meeting = (id: string, email: string, name: string) => ({ id, title: "Course pitch", kind: "client", category: "course_pitch", startsAt: "2026-12-10T08:00:00.000Z", durationMins: 60,
+        attendees: [{ name: "A Client", email: "client@e2e.test" }], bookedByEmail: "dina@delta-e2e.test", bookedVia: null, mentor: { name, email }, status: "done", outcome: null });
+      return ok({ meetings: [meeting("mt-dxb", M_DXB, "Dxb Mentor"), meeting("mt-blr", M_BLR.toUpperCase(), "Blr Mentor")] });
+    }
     if (path === "/meetings-booked") return ok({ meetings: [], people: [] });
   }
   if (portal === "delta" || portal === "banglore") {
     if (path === "/calls") return ok({ stats: { calls: 0 }, people: [], calls: [], total: 0 });
+    // Each CRM's enrolment workflow: one close still open.
+    if (path === "/enrolment-flow") return ok({ total: 3, finished: 2, financeAnswered: true, open: [{ id: `${portal}-1`, name: portal === "banglore" ? "Blr Bhavna" : "Dubai Dev", course: "DWT",
+      academy: portal === "banglore" ? "bangalore" : "dubai", stage: "finance", stageState: "waiting", waitingOn: { role: "finance", name: "" }, closedBy: { id: "u1", name: portal === "banglore" ? "Ravi" : "Dina", email: "" }, closedAt: "2026-12-10T08:00:00.000Z", steps: [] }] });
   }
   return reply(404, { success: false, message: "Route not found" });
 });
@@ -242,32 +276,30 @@ async function main() {
 
   r = await office(blr._id, { office: "bangalore" });
   check("kept to Bangalore", r.status === 200 && r.body?.data?.office === "bangalore", `${r.status} ${JSON.stringify(r.body)}`);
-  same("given every Reports tab Bangalore has — and none of the others held before", r.body?.data?.reportAccess, ["cs", "sales:banglore", "finance", "hrms", "students"]);
-  same("given every Pending tab Bangalore has — and none of the others", r.body?.data?.pendingAccess, ["cs", "sales:banglore", "finance"]);
+  same("given every Reports tab Bangalore has — and none of the others held before", r.body?.data?.reportAccess, ["cs", "sales:banglore", "finance", "hrms", "mentors", "students"]);
+  same("given every Pending tab Bangalore has — and none of the others", r.body?.data?.pendingAccess, ["cs", "sales:banglore", "finance", "hrms", "enrolments"]);
   check("Salespeople on, Lead traffic taken away", r.body?.data?.salespeopleAccess === true && r.body?.data?.trafficAccess === "none");
   check("the Report Org is not one of the pages an office starts with", r.body?.data?.reportOrgAccess === false);
   r = await call("/auth/me", kept);
   check("their own screens are told so", r.body?.data?.office === "bangalore" && r.body?.data?.trafficAccess === "none" && !("password" in (r.body?.data ?? {})), JSON.stringify(r.body?.data));
   r = await call(`/access/person/${blr._id}`, root);
   same("their page shows the office and the tabs it allows", [r.status, r.body?.data?.person?.office, r.body?.data?.person?.officeTabs],
-    [200, "bangalore", { reports: ["sales:banglore", "finance", "hrms", "cs", "students"], pending: ["sales:banglore", "finance", "cs"], reportOrg: true }]);
+    [200, "bangalore", { reports: ["sales:banglore", "finance", "hrms", "cs", "students", "mentors"], pending: ["sales:banglore", "finance", "cs", "hrms", "enrolments"], reportOrg: true }]);
   r = await call("/access/people", root);
   same("the Users list says who is kept to an office", (r.body?.data ?? []).map((p: Json) => [p.email, p.office]).sort(),
     [["blr@office-e2e.test", "bangalore"], ["free@office-e2e.test", "all"], ["plain@office-e2e.test", "all"], ["root@office-e2e.test", "all"]]);
 
-  r = await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["finance", "mentors"] }, root);
-  check("a Reports tab that cannot be cut to one office cannot be ticked", r.status === 409 && /mentors/.test(r.body?.message ?? ""), `${r.status} ${r.body?.message}`);
+  r = await send("PATCH", `/access/${blr._id}/pending`, { tabs: ["finance", "media"] }, root);
+  check("a Pending tab that cannot be cut to one office (Media ERP) cannot be ticked", r.status === 409 && /media/.test(r.body?.message ?? ""), `${r.status} ${r.body?.message}`);
   r = await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["sales:delta"] }, root);
   check("…nor another office's sales CRM", r.status === 409, `${r.status}`);
-  r = await send("PATCH", `/access/${blr._id}/pending`, { tabs: ["finance", "hrms"] }, root);
-  check("a Pending tab that cannot be cut cannot be ticked", r.status === 409 && /hrms/.test(r.body?.message ?? ""), `${r.status} ${r.body?.message}`);
   r = await send("PATCH", `/access/${blr._id}/traffic`, { access: "view" }, root);
   check("Lead traffic cannot be given", r.status === 409, `${r.status}`);
   r = await send("PATCH", `/access/${blr._id}/role`, { role: "root_admin" }, root);
   check("they cannot be made a root admin while kept to an office", r.status === 409 && /All offices first/.test(r.body?.message ?? ""), `${r.status} ${r.body?.message}`);
   same("…and none of those changed anything", [(await AdminUser.findById(blr._id))!.role, [...(await AdminUser.findById(blr._id))!.reportAccess]],
-    ["member", ["cs", "sales:banglore", "finance", "hrms", "students"]]);
-  r = await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["sales:banglore", "finance", "hrms", "cs"] }, root);
+    ["member", ["cs", "sales:banglore", "finance", "hrms", "mentors", "students"]]);
+  r = await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["sales:banglore", "finance", "hrms", "cs", "mentors"] }, root);
   check("a tab the office has can be unticked", r.status === 200 && !(r.body?.data?.reportAccess ?? []).includes("students"), `${r.status}`);
 
   r = await call("/access/office-choices", root);
@@ -287,6 +319,9 @@ async function main() {
   r = await call(`/portal-reports/finance?org=${F_HQ}`, kept);
   check("…also when an organization is asked for by address", r.status === 409, `${r.status}`);
   check("Reports → HRMS stays closed", (await call("/portal-reports/hrms", kept)).status === 409);
+  const watchAsks = count("hrms/hrms-watch");
+  r = await call("/pending/hrms", kept);
+  check("Pending → HRMS stays closed too, and the HRMS is not asked", r.status === 409 && /organization is chosen/.test(r.body?.message ?? "") && !r.body?.data && count("hrms/hrms-watch") === watchAsks, `${r.status} ${r.body?.message}`);
   r = await call("/pending/finance", kept);
   check("Pending → Finance stays closed", r.status === 409 && !r.body?.data, `${r.status}`);
   same("finance and the HRMS's reports were not even asked", [count("finance/finance-report"), count("hrms/hrms-report")], [before[0], before[2]]);
@@ -298,10 +333,10 @@ async function main() {
 
   r = await office(blr._id, { office: "bangalore", financeOrg: F_BLR.toUpperCase(), hrmsOrg: H_BLR });
   same("the organizations picked — and the ticks left as they were", [r.status, r.body?.data?.officeFinanceOrg, r.body?.data?.officeHrmsOrg, r.body?.data?.reportAccess],
-    [200, F_BLR, H_BLR, ["cs", "sales:banglore", "finance", "hrms"]]);
+    [200, F_BLR, H_BLR, ["cs", "sales:banglore", "finance", "hrms", "mentors"]]);
   check("…the Report Org tick too", r.body?.data?.reportOrgAccess === true);
   await reportOrg(blr._id, false);
-  await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["sales:banglore", "finance", "hrms", "cs", "students"] }, root);
+  await send("PATCH", `/access/${blr._id}/reports`, { tabs: ["sales:banglore", "finance", "hrms", "cs", "students", "mentors"] }, root);
 
   step("Case 3 — Reports, kept to Bangalore");
   for (const [label, path] of [["nothing asked", "/portal-reports/finance"], ["Dubai's organization asked", `/portal-reports/finance?org=${F_HQ}`], ["no such organization asked", `/portal-reports/finance?org=${"0".repeat(24)}`]] as const) {
@@ -352,11 +387,34 @@ async function main() {
   r = await call("/portal-reports/sales", kept);
   same("the sales CRMs: the Banglore CRM only", (r.body?.data ?? []).map((x: Json) => x.code), ["banglore"]);
   check("the Banglore CRM's report opens (not a refusal)", (await call("/portal-reports/sales/banglore", kept)).status !== 403);
-  const closedReports = ["/portal-reports/sales/delta", "/portal-reports/sales/delta/workflow", "/portal-reports/sales/delta/workflow/leads", "/portal-reports/mentors", "/portal-reports/mentors/details",
-    "/portal-reports/mentors/reviews", "/portal-reports/mentors/meetings"];
+  const closedReports = ["/portal-reports/sales/delta", "/portal-reports/sales/delta/workflow", "/portal-reports/sales/delta/workflow/leads"];
   let leaked: string[] = [];
   for (const path of closedReports) if ((await call(path, kept)).status !== 403) leaked.push(path);
-  check("Dubai's sales CRM and Mentors: refused", leaked.length === 0, leaked.join(", "));
+  check("Dubai's sales CRM: refused", leaked.length === 0, leaked.join(", "));
+
+  step("Case 3b — the Mentors report, kept to Bangalore's mentors (step 3)");
+  const D = "from=2026-12-01&to=2026-12-16";
+  for (const [label, path] of [["nothing asked", `/portal-reports/mentors?${D}`], ["Dubai asked", `/portal-reports/mentors?${D}&location=dubai`]] as const) {
+    r = await call(path, kept);
+    same(`Mentors, ${label}: CS Portal asked for Bangalore, and Bangalore's mentors come back`, [r.status, last("commission/mentor-report")?.location, r.body?.data?.location, (r.body?.data?.mentors ?? []).map((m: Json) => m.name), r.body?.data?.office],
+      [200, "bangalore", "bangalore", ["Blr Mentor"], "bangalore"]);
+  }
+  r = await call(`/portal-reports/mentors/details?kind=classes&${D}&location=dubai`, kept);
+  same("what is behind a number: Bangalore's too", [r.status, last("commission/mentor-report/details")?.location, (r.body?.data?.rows ?? []).map((x: Json) => x.mentor)], [200, "bangalore", ["Blr Mentor"]]);
+  r = await call(`/portal-reports/mentors/reviews?instructorId=${L_BLR}`, kept);
+  same("a Bangalore mentor's reviews open", [r.status, last("commission/mentor-reviews")?.location, r.body?.data?.reviews?.[0]?.comment], [200, "bangalore", "Blr review"]);
+  r = await call(`/portal-reports/mentors/reviews?instructorId=${L_DXB}&location=dubai`, kept);
+  check("a Dubai mentor's reviews, asked by their id: nothing comes back", r.status !== 200 && !r.body?.data?.reviews && last("commission/mentor-reviews")?.location === "bangalore", `${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
+  r = await call(`/portal-reports/mentors/meetings?${D}`, kept);
+  same("the Meetings view: only the meeting a Bangalore mentor held (address case aside)", [r.status, (r.body?.data?.meetings ?? []).map((m: Json) => m.id), r.body?.data?.office], [200, ["mt-blr"], "bangalore"]);
+  wrong.csOld = true;
+  leaked = [];
+  for (const path of [`/portal-reports/mentors?${D}`, `/portal-reports/mentors/details?kind=classes&${D}`, `/portal-reports/mentors/reviews?instructorId=${L_DXB}`, `/portal-reports/mentors/meetings?${D}&fresh=1`]) {
+    const x = await call(path, kept);
+    if (x.status !== 409 || x.body?.data) leaked.push(`${path} (${x.status})`);
+  }
+  check("a CS Portal not yet updated (answers for everybody, names no office): all four refused whole", leaked.length === 0, leaked.join(", "));
+  wrong.csOld = false;
 
   step("Case 4 — Pending, kept to Bangalore");
   r = await call("/pending/finance", kept);
@@ -382,8 +440,24 @@ async function main() {
   same("the sales CRMs: the Banglore CRM only", (r.body?.data ?? []).map((x: Json) => x.code), ["banglore"]);
   check("its Pending tab opens (not a refusal)", (await call("/pending/sales/banglore", kept)).status !== 403);
   leaked = [];
-  for (const path of ["/pending", "/pending/calls", "/pending/sales/delta", "/pending/hrms", "/pending/media", "/pending/enrolments"]) if ((await call(path, kept)).status !== 403) leaked.push(path);
-  check("All portals, Dubai's sales CRM, HRMS, Media ERP and enrolments: refused", leaked.length === 0, leaked.join(", "));
+  for (const path of ["/pending", "/pending/calls", "/pending/sales/delta", "/pending/media"]) if ((await call(path, kept)).status !== 403) leaked.push(path);
+  check("All portals, Dubai's sales CRM and Media ERP: refused", leaked.length === 0, leaked.join(", "));
+
+  step("Case 4b — Pending → HRMS and Enrolments, kept to Bangalore (step 3)");
+  r = await call(`/pending/hrms?org=${H_HQ}`, kept);
+  same("HRMS: asked for Bangalore's organization (whatever the address says), and only its people wait", [r.status, last("hrms/hrms-watch")?.org, r.body?.data?.org?.id, (r.body?.data?.items?.leave ?? []).map((x: Json) => x.person), r.body?.data?.counts?.leave, r.body?.data?.office],
+    [200, H_BLR, H_BLR, ["Blr Person"], 1, "bangalore"]);
+  wrong.hrms = true;
+  r = await call("/pending/hrms", kept);
+  check("the HRMS answering for another organization: refused whole", r.status === 409 && !r.body?.data, `${r.status}`);
+  wrong.hrms = false; wrong.hrmsOld = true;
+  r = await call("/pending/hrms", kept);
+  check("an HRMS not yet updated (answers for everybody, names no organization): refused whole", r.status === 409 && !r.body?.data && /needs updating/.test(r.body?.message ?? ""), `${r.status} ${r.body?.message}`);
+  wrong.hrmsOld = false;
+  const deltaAsks = count("delta/enrolment-flow");
+  r = await call("/pending/enrolments", kept);
+  same("Enrolments: the Banglore CRM's only — the Dubai CRM is not even asked", [r.status, (r.body?.data?.portals ?? []).map((x: Json) => x.code), (r.body?.data?.open ?? []).map((x: Json) => x.name), r.body?.data?.all?.total, count("delta/enrolment-flow") - deltaAsks],
+    [200, ["banglore"], ["Blr Bhavna"], 3, 0]);
 
   step("Case 5 — Salespeople, calls and booked meetings; and everything that is not the office's");
   r = await call("/salespeople", kept);
@@ -396,6 +470,15 @@ async function main() {
   }
   check("a Dubai salesperson's page, leads, breakdown, calls and recordings: refused", leaked.length === 0, leaked.join(", "));
   check("a Banglore salesperson's calls and recordings are not refused", (await call(`/calls?person=banglore|u:${ravi}`, kept)).status !== 403 && (await call("/calls/banglore/c1/recording-link", kept)).status !== 403);
+  // CS Portal's recordings (step 3): only a call taken by the office's own staff.
+  r = await call(`/calls/commission/${CALL_BLR}/recording-link`, kept);
+  check("a CS Portal call taken in Bangalore plays, CS Portal asked for Bangalore", r.status === 200 && String(r.body?.data?.url ?? "").includes(CALL_BLR) && last(`commission/calls/${CALL_BLR}/recording-link`)?.location === "bangalore", `${r.status} ${JSON.stringify(r.body).slice(0, 200)}`);
+  r = await call(`/calls/commission/${CALL_DXB}/recording-link`, kept);
+  check("…one taken in Dubai does not, even by its id", r.status === 404 && !r.body?.data?.url, `${r.status}`);
+  wrong.csOld = true;
+  r = await call(`/calls/commission/${CALL_BLR}/recording-link`, kept);
+  check("…and a CS Portal not yet updated (does not check the office): nothing plays", r.status === 409 && !r.body?.data?.url, `${r.status}`);
+  wrong.csOld = false;
   const meetings = count("lms/meetings-booked");
   r = await call("/meetings-booked?email=ravi@blr-e2e.test", kept);
   check("the meetings a Banglore salesperson booked: shown (their address in any case)", r.status === 200 && count("lms/meetings-booked") === meetings + 1, `${r.status} ${r.body?.message ?? ""}`);
@@ -494,6 +577,17 @@ async function main() {
   check("Mentors, a Dubai salesperson, their booked meetings and Lead traffic still open for them",
     (await call("/portal-reports/mentors", open)).status !== 403 && (await call(`/salespeople/delta/${dina}`, open)).status !== 403
     && (await call("/meetings-booked?email=dina@delta-e2e.test", open)).status === 200 && (await call("/traffic/summary", open)).status !== 403);
+  // Step 3's tabs, for somebody kept to no office: everybody, and the portals are asked as before — no office named.
+  r = await call("/portal-reports/mentors?from=2026-12-01&to=2026-12-16&location=bangalore", open);
+  same("Mentors: every mentor, CS Portal asked for no office (one typed into the address is dropped)", [r.status, last("commission/mentor-report")?.location ?? null, (r.body?.data?.mentors ?? []).length, "office" in (r.body?.data ?? {})], [200, null, 2, false]);
+  r = await call("/portal-reports/mentors/meetings?from=2026-12-01&to=2026-12-16", open);
+  same("…the Meetings view: both offices' meetings", (r.body?.data?.meetings ?? []).map((m: Json) => m.id).sort(), ["mt-blr", "mt-dxb"]);
+  r = await call("/pending/hrms", open);
+  same("Pending → HRMS: every organization, the HRMS asked for none", [r.status, last("hrms/hrms-watch")?.org ?? null, r.body?.data?.counts?.leave, r.body?.data?.org], [200, null, 2, null]);
+  r = await call("/pending/enrolments", open);
+  same("Pending → Enrolments: every sales CRM", [(r.body?.data?.portals ?? []).map((x: Json) => x.code), (r.body?.data?.open ?? []).length], [["delta", "banglore"], 2]);
+  r = await call(`/calls/commission/${CALL_DXB}/recording-link`, open);
+  check("a CS Portal recording: plays as before, no office asked", r.status === 200 && (last(`commission/calls/${CALL_DXB}/recording-link`)?.location ?? null) === null, `${r.status}`);
   check("somebody given nothing still opens nothing", (await call("/portal-reports/finance", nobody)).status === 403 && (await call("/salespeople", nobody)).status === 403 && (await call("/pending/cs", nobody)).status === 403);
   r = await call("/portal-reports/sales", root);
   check("a root admin: every sales CRM, every organization, every location", (r.body?.data ?? []).length === 2 && ((await call("/portal-reports/finance", root)).body?.data?.organizations ?? []).length === 2
@@ -505,7 +599,8 @@ async function main() {
   check("a root admin viewing as them sees what they see: Bangalore, and no more", r.status === 200
     && ((await call("/portal-reports/sales", as)).body?.data ?? []).map((x: Json) => x.code).join() === "banglore"
     && (await call(`/portal-reports/finance?org=${F_HQ}`, as)).body?.data?.org?.id === F_BLR
-    && (await call("/portal-reports/mentors", as)).status === 403 && (await call("/access/people", as)).status === 403, `${r.status}`);
+    && ((await call("/portal-reports/mentors?from=2026-12-01&to=2026-12-16", as)).body?.data?.mentors ?? []).map((m: Json) => m.name).join() === "Blr Mentor"
+    && (await call("/pending/media", as)).status === 403 && (await call("/access/people", as)).status === 403, `${r.status}`);
 
   r = await office(blr._id, { office: "all" });
   same("let out: no office, no organizations — and the tabs that would have widened are unticked", [r.status, r.body?.data?.office, r.body?.data?.officeFinanceOrg, r.body?.data?.officeHrmsOrg, r.body?.data?.reportAccess, r.body?.data?.pendingAccess, r.body?.data?.salespeopleAccess],
@@ -538,7 +633,7 @@ async function main() {
 
   same("the rule, read directly: no office and \"all\" keep nobody; a root admin is kept to none", [officeRule(""), officeRule(undefined), officeRule("all"), lockOf({ role: "root_admin", office: "bangalore" })], [null, null, null, null]);
   same("…and a member's ticks cut to Bangalore", capGrants(officeRule("bangalore"), { trafficAccess: "manage", pendingAccess: ["cs", "hrms", "sales:delta", "sales:banglore"], reportAccess: ["mentors", "students", "sales:draw"], salespeopleAccess: true, reportOrgAccess: true }),
-    { trafficAccess: "none", pendingAccess: ["cs", "sales:banglore"], reportAccess: ["students"], salespeopleAccess: true, reportOrgAccess: true });
+    { trafficAccess: "none", pendingAccess: ["cs", "hrms", "sales:banglore"], reportAccess: ["mentors", "students"], salespeopleAccess: true, reportOrgAccess: true });
   same("…the Report Org tick read as off for anybody kept to no office, and for an office with no rule",
     [capGrants(null, { trafficAccess: "view", pendingAccess: [], reportAccess: ["finance"], salespeopleAccess: false, reportOrgAccess: true }).reportOrgAccess,
       capGrants(officeRule("atlantis"), { trafficAccess: "none", pendingAccess: [], reportAccess: [], salespeopleAccess: false, reportOrgAccess: true }).reportOrgAccess], [false, false]);

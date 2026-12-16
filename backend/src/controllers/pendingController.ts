@@ -1,8 +1,7 @@
 import type { Response, NextFunction } from "express";
 import { pendingOverview } from "../services/pendingService.js";
-import { enrolmentFlow } from "../services/enrolmentFlowService.js";
-import { salesPortals, salesPending, hrmsWatch, mediaWatch } from "../services/salesPendingService.js";
-import { officeCsPending, officeFinanceWatch } from "../services/officeScope.js";
+import { salesPortals, salesPending, mediaWatch } from "../services/salesPendingService.js";
+import { officeCsPending, officeEnrolments, officeFinanceWatch, officeHrmsWatch } from "../services/officeScope.js";
 import { lockFor } from "../lib/office.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
@@ -17,10 +16,12 @@ export const overview = async (_req: AuthenticatedRequest, res: Response, next: 
 };
 
 /** Every sales CRM's enrolment workflow: where each unfinished close stands, and whom it waits on. */
-export const enrolments = async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+export const enrolments = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Enrolment workflow", await enrolmentFlow());
+    sendSuccess(res, "Enrolment workflow", await officeEnrolments(lockFor(req.admin)));
   } catch (error) {
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status) return sendError(res, (error as Error).message, status);
     next(error);
   }
 };
@@ -61,7 +62,7 @@ export const sales = answer("Sales pending", (req) => salesPending(String(req.pa
 /** Finance: approvals waiting (30 minutes = delayed) and entries typed with an old date. */
 export const finance = answer("Finance pending", (req) => officeFinanceWatch(lockFor(req.admin)));
 /** HRMS: what waits, with departments, and who is on leave today. */
-export const hrms = answer("HRMS pending", () => hrmsWatch());
+export const hrms = answer("HRMS pending", (req) => officeHrmsWatch(lockFor(req.admin)));
 /** Media ERP: Media Schedule, tasks and the Leader Desk. */
 export const media = answer("Media ERP pending", () => mediaWatch());
 

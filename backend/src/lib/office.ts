@@ -13,8 +13,11 @@ import type { PendingTab, ReportTab, TrafficAccess } from "../types/index.js";
  * Finance's and the HRMS's organization are kept on the person (picked on Users → their page): an id and not a name,
  * so renaming an organization there opens nothing here.
  *
- * Not in an office's lists, so closed to somebody kept to it: the other sales CRMs, Mentors (no office in it),
- * Pending's HRMS, Media ERP and enrolments (none of them splits by office yet), Lead traffic.
+ * Since step 3 (2026-12-16) also: Pending's HRMS (the HRMS answers for one organization when asked), Pending's
+ * enrolments (the office's own sales CRM), and the Mentors report (CS Portal answers for one location's mentors).
+ *
+ * Not in an office's lists, so closed to somebody kept to it: the other sales CRMs, Pending's Media ERP (no office
+ * in it), Lead traffic.
  */
 export const OFFICES = ["all", "bangalore"] as const;
 export type Office = (typeof OFFICES)[number];
@@ -34,8 +37,8 @@ const RULES: Record<string, OfficeRule> = {
   bangalore: {
     label: "Bangalore",
     salesCodes: ["banglore"],
-    reports: ["sales:banglore", "finance", "hrms", "cs", "students"],
-    pending: ["sales:banglore", "finance", "cs"],
+    reports: ["sales:banglore", "finance", "hrms", "cs", "students", "mentors"],
+    pending: ["sales:banglore", "finance", "cs", "hrms", "enrolments"],
     csLocation: "bangalore",
     academy: "bangalore",
     reportOrg: true,
