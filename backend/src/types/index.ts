@@ -202,6 +202,8 @@ export type AuditAction =
   | "target_updated"
   | "account_provisioned"
   | "people_imported"
+  // Somebody added by hand, not from HRMS (2026-12-16).
+  | "person_created"
   | "role_map_changed"
   | "account_deactivated"
   | "account_deleted"

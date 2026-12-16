@@ -653,6 +653,39 @@ step("Letting a role in one system mean a role in another");
   check("two answers to one question are refused", dupe.length > 0, "a second rule was accepted");
 }
 
+{
+  step("Adding somebody by hand (2026-12-16)");
+  const { personService } = await import("../services/personService.js");
+  const tryCreate = async (input: Record<string, unknown>) => {
+    try { return { made: await personService.create(input), error: "", code: 0 }; }
+    catch (e) { return { made: null, error: (e as Error).message, code: (e as { statusCode?: number }).statusCode ?? 0 }; }
+  };
+
+  const ok = await tryCreate({ name: "  Hand Made  ", email: "  Hand.Made@E2E-test.com ", role: "member" });
+  check("a person is added", Boolean(ok.made), ok.error);
+  check("...with the email lowercased and trimmed", ok.made?.email === "hand.made@e2e-test.com", `${ok.made?.email}`);
+  check("...the name trimmed", ok.made?.name === "Hand Made", `${ok.made?.name}`);
+  check("...a long random password handed back", /^Dl-.{12}$/.test(ok.made?.password ?? ""), `${ok.made?.password}`);
+  const stored = await AdminUser.findOne({ email: "hand.made@e2e-test.com" }).select("+password");
+  check("...stored only as a hash", Boolean(stored?.password) && stored?.password !== ok.made?.password);
+  check("...and it signs them in", Boolean(await stored?.comparePassword(ok.made?.password ?? "")));
+  check("...as a member, active", stored?.role === "member" && stored?.status === "active", `${stored?.role}/${stored?.status}`);
+
+  const viewerMade = await tryCreate({ name: "Look Only", email: "look@e2e-test.com", role: "viewer", status: "inactive" });
+  check("a viewer can be added, switched off", viewerMade.made?.role === "viewer" && viewerMade.made?.status === "inactive", viewerMade.error);
+
+  const again = await tryCreate({ name: "Again", email: "HAND.MADE@e2e-test.com" });
+  check("the same email twice is refused", again.code === 409, `${again.code} ${again.error}`);
+  const admin = await tryCreate({ name: "Sneaky", email: "sneaky@e2e-test.com", role: "root_admin" });
+  check("a root admin cannot be made this way", admin.code === 400 && !(await AdminUser.exists({ email: "sneaky@e2e-test.com" })), admin.error);
+  const noName = await tryCreate({ name: "  ", email: "noname@e2e-test.com" });
+  check("a blank name is refused", noName.code === 400, noName.error);
+  const badEmail = await tryCreate({ name: "Bad", email: "not-an-email" });
+  check("a bad email is refused", badEmail.code === 400, badEmail.error);
+  const badStatus = await tryCreate({ name: "Bad", email: "bad@e2e-test.com", status: "deleted" });
+  check("an unknown status is refused", badStatus.code === 400, badStatus.error);
+}
+
 await new Promise<void>((ok) => standin.close(() => ok()));
 await mongoose.disconnect();
 console.log("");

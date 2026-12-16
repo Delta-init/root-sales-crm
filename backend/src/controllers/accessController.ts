@@ -6,6 +6,7 @@ import { Access } from "../models/Access.js";
 import { Organization } from "../models/Organization.js";
 import { accessService } from "../services/accessService.js";
 import { provisionService } from "../services/provisionService.js";
+import { personService } from "../services/personService.js";
 import { directoryService } from "../services/directoryService.js";
 import { record } from "../services/auditService.js";
 import { PENDING_TABS, REPORT_TABS, type PendingTab, type ReportTab } from "../types/index.js";
@@ -304,6 +305,26 @@ export const importFromHrms = async (req: AuthenticatedRequest, res: Response, n
 
     sendSuccess(res, "Imported", results);
   } catch (err) { next(err); }
+};
+
+/**
+ * Add somebody by hand (2026-12-16) — for people HRMS does not have. The password comes back once, as the import's does.
+ */
+export const createPerson = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const made = await personService.create(req.body ?? {});
+    await record(req, "person_created", {
+      adminId: req.admin!.adminId,
+      adminEmail: req.admin!.email,
+      org: null,
+      detail: `Added ${made.email} as ${made.role}`,
+    });
+    sendSuccess(res, "Added", made, 201);
+  } catch (err) {
+    const code = (err as { statusCode?: number }).statusCode;
+    if (code && code < 500) { sendError(res, (err as Error).message, code); return; }
+    next(err);
+  }
 };
 
 // ── The role map ──────────────────────────────────────────────────────────────

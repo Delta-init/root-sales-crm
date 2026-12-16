@@ -7,7 +7,7 @@ import {
   targetRoles, describePerson, setRoleInTarget, grantMany,
   setStatus, deletePerson, setStatusMany, deleteMany,
   peoplePresence, impersonate, setTrafficAccess, setPendingAccess, setReportAccess, setSalespeopleAccess,
-  setOffice, officeChoices, setReportOrgAccess,
+  setOffice, officeChoices, setReportOrgAccess, createPerson,
 } from "../controllers/accessController.js";
 
 const router = Router();
@@ -43,6 +43,8 @@ router.get("/hrms-directory", hrmsDirectory);
 // Finance's and the HRMS's organizations, to pick an office's from (2026-12-16).
 router.get("/office-choices", officeChoices);
 router.post("/import", importFromHrms);
+// Somebody HRMS does not have, added by hand (2026-12-16).
+router.post("/create", createPerson);
 router.get("/role-map", listRoleMap);
 router.post("/role-map", addRoleMap);
 router.delete("/role-map/:id", removeRoleMap);

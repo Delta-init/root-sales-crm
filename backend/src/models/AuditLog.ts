@@ -23,6 +23,7 @@ const auditLogSchema = new Schema<IAuditLog>(
         "target_updated",
         "account_provisioned",
         "people_imported",
+        "person_created",
         "role_map_changed",
         "account_deactivated",
         "account_deleted",

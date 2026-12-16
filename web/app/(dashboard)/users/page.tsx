@@ -6,10 +6,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
   BookOpen, Building2, Check, ChevronRight, Clapperboard, BadgePercent, Download, Eye, GraduationCap,
-  Loader2, Plus, Power, PowerOff, Search, ShieldCheck, Trash2, Users2, Wallet, X,
+  Loader2, Plus, Power, PowerOff, Search, ShieldCheck, Trash2, UserPlus, Users2, Wallet, X,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -83,6 +84,7 @@ export default function UsersPage() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [granting, setGranting] = useState<Person[] | null>(null);
   const [importing, setImporting] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState<Person | null>(null);
   const [confirmingBulk, setConfirmingBulk] = useState(false);
 
@@ -728,6 +730,9 @@ export default function UsersPage() {
         <Button variant="outline" className="gap-1.5" onClick={() => setImporting(true)}>
           <Download className="h-4 w-4" /> Import from HRMS
         </Button>
+        <Button className="gap-1.5" onClick={() => setAdding(true)}>
+          <UserPlus className="h-4 w-4" /> Add user
+        </Button>
       </div>
 
       {problem && !confirming && (
@@ -1116,7 +1121,147 @@ export default function UsersPage() {
         onClose={() => setImporting(false)}
         onDone={() => void qc.invalidateQueries({ queryKey: ["access", "people"] })}
       />
+
+      <AddUserDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        onDone={() => void qc.invalidateQueries({ queryKey: ["access", "people"] })}
+      />
     </div>
+  );
+}
+
+/**
+ * Somebody HRMS does not have, added by hand (2026-12-16). The password is made on the server and shown here once,
+ * as the import's are; systems are given afterwards from their row, like anybody's.
+ */
+function AddUserDialog({
+  open, onClose, onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"member" | "viewer">("member");
+  const [status, setStatus] = useState<"active" | "inactive">("active");
+  const [error, setError] = useState("");
+  const [made, setMade] = useState<{ email: string; password: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const close = () => {
+    setName(""); setEmail(""); setRole("member"); setStatus("active");
+    setError(""); setMade(null); setCopied(false);
+    onClose();
+  };
+
+  const run = useMutation({
+    mutationFn: async () =>
+      (await api.post<{ data: { email: string; password: string } }>("/access/create", {
+        name: name.trim(), email: email.trim(), role, status,
+      })).data.data,
+    onSuccess: (r) => { setMade({ email: r.email, password: r.password }); setError(""); onDone(); },
+    onError: (e: unknown) =>
+      setError(
+        (e as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+          "Could not add this person",
+      ),
+  });
+
+  const ready = name.trim().length > 0 && /^\S+@\S+\.\S+$/.test(email.trim());
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && close()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{made ? "User added" : "Add user"}</DialogTitle>
+          <DialogDescription>
+            {made
+              ? "Give them this password to sign in. Systems can be given from their row."
+              : "For somebody who is not in HRMS. A password is made for them and shown once."}
+          </DialogDescription>
+        </DialogHeader>
+
+        {made ? (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+            <p className="text-xs text-amber-400">
+              This password is shown once and stored nowhere. Copy it before closing.
+            </p>
+            <div className="mt-2 flex items-center justify-between gap-3 font-mono text-xs">
+              <span className="truncate">{made.email}</span>
+              <span className="shrink-0 font-semibold">{made.password}</span>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-3 gap-1.5"
+              onClick={() => {
+                void navigator.clipboard?.writeText(`${made.email}\n${made.password}`).then(() => setCopied(true));
+              }}
+            >
+              {copied ? <Check className="h-3.5 w-3.5" /> : null}
+              {copied ? "Copied" : "Copy email and password"}
+            </Button>
+          </div>
+        ) : (
+          <form
+            className="space-y-3"
+            onSubmit={(e) => { e.preventDefault(); if (ready && !run.isPending) run.mutate(); }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="add-user-name">Name</Label>
+              <Input id="add-user-name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} autoFocus />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="add-user-email">Email</Label>
+              <Input id="add-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="add-user-role">Role</Label>
+                <select
+                  id="add-user-role"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as "member" | "viewer")}
+                  className="h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm"
+                >
+                  <option value="member">Member</option>
+                  <option value="viewer">Viewer</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="add-user-status">Status</Label>
+                <select
+                  id="add-user-status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as "active" | "inactive")}
+                  className="h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm"
+                >
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
+            {error && <p className="text-sm text-red-400">{error}</p>}
+            <button type="submit" hidden />
+          </form>
+        )}
+
+        <DialogFooter>
+          {made ? (
+            <Button onClick={close}>Done</Button>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={close}>Cancel</Button>
+              <Button disabled={!ready || run.isPending} onClick={() => run.mutate()} className="gap-1.5">
+                {run.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Add user
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
