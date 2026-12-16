@@ -188,6 +188,7 @@ export type AuditAction =
   // launch is a separate thing done while wearing the face.
   | "impersonation_started"
   | "impersonation_launch"
+  | "password_changed"
   // An hour taken in somebody else's week, arranged from here.
   | "mentor_meeting_booked"
   | "mentor_meeting_changed"
