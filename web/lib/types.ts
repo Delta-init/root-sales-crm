@@ -50,8 +50,17 @@ export interface Admin {
   reportAccess?: ReportTab[];
   /** The Salespeople page, every CRM, view-only (2026-12-04). Root admins have it. */
   salespeopleAccess?: boolean;
+  /**
+   * The office they are kept to (2026-12-16) — "all" for a root admin and anybody not kept to one. Kept to one, the
+   * access above is already cut to it and every page answers for that office alone; the server decides, the screens
+   * only stop offering the switches that would do nothing.
+   */
+  office?: string;
   lastLoginAt: string | null;
 }
+
+/** Whether somebody signed in is kept to one office (so the Dubai / Bangalore switches are not theirs). */
+export const keptToOffice = (admin: { office?: string } | null | undefined): boolean => !!admin?.office && admin.office !== "all";
 
 // ─── Group report ─────────────────────────────────────────────────────────────
 export type Stage = "new" | "working" | "unreachable" | "won" | "lost";
@@ -265,6 +274,8 @@ export interface Person {
   email: string;
   role: PortalRole;
   status: "active" | "inactive";
+  /** The office they are kept to (2026-12-16) — "all" for none. */
+  office?: string;
   lastLoginAt: string | null;
   access: PersonAccess[];
 }
@@ -327,8 +338,19 @@ export interface PersonDetail {
     pendingAccess?: PendingTab[];
     reportAccess?: ReportTab[];
     salespeopleAccess?: boolean;
+    /** The office they are kept to ("all" for none), its finance and HRMS organizations, and the tabs it allows. */
+    office?: string;
+    officeFinanceOrg?: string;
+    officeHrmsOrg?: string;
+    officeTabs?: { reports: string[]; pending: string[] } | null;
   };
   targets: TargetView[];
+}
+
+/** Finance's and the HRMS's organizations, to pick an office's from (Users → a person's page). */
+export interface OfficeChoices {
+  finance: { organizations: { id: string; name: string; currency: string }[]; error: string };
+  hrms: { organizations: { id: string; name: string; currency: string }[]; error: string };
 }
 
 /**

@@ -223,10 +223,17 @@ export function FinanceWatchView() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Organization">
-          <Button size="sm" variant={org === "all" ? "default" : "outline"} onClick={() => setOrg("all")}>Every organization</Button>
-          {data.organizations.map((o) => (
-            <Button key={o.id} size="sm" variant={org === o.id ? "default" : "outline"} onClick={() => setOrg(o.id)}>{o.name}</Button>
-          ))}
+          {/* One organization — all there is for somebody kept to an office (2026-12-16) — needs no switch, only its name. */}
+          {data.organizations.length === 1
+            ? <span className="rounded-md border border-border px-2.5 py-1.5 text-sm font-medium">{data.organizations[0]!.name}</span>
+            : (
+              <>
+                <Button size="sm" variant={org === "all" ? "default" : "outline"} onClick={() => setOrg("all")}>Every organization</Button>
+                {data.organizations.map((o) => (
+                  <Button key={o.id} size="sm" variant={org === o.id ? "default" : "outline"} onClick={() => setOrg(o.id)}>{o.name}</Button>
+                ))}
+              </>
+            )}
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground">Updated {time(data.generatedAt)} · every minute</span>

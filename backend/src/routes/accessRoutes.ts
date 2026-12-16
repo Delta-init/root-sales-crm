@@ -7,6 +7,7 @@ import {
   targetRoles, describePerson, setRoleInTarget, grantMany,
   setStatus, deletePerson, setStatusMany, deleteMany,
   peoplePresence, impersonate, setTrafficAccess, setPendingAccess, setReportAccess, setSalespeopleAccess,
+  setOffice, officeChoices,
 } from "../controllers/accessController.js";
 
 const router = Router();
@@ -39,6 +40,8 @@ router.post("/presence", peoplePresence);
  */
 router.post("/person/:userId/impersonate", impersonate);
 router.get("/hrms-directory", hrmsDirectory);
+// Finance's and the HRMS's organizations, to pick an office's from (2026-12-16).
+router.get("/office-choices", officeChoices);
 router.post("/import", importFromHrms);
 router.get("/role-map", listRoleMap);
 router.post("/role-map", addRoleMap);
@@ -64,6 +67,8 @@ router.patch("/:userId/traffic", setTrafficAccess);
 router.patch("/:userId/pending", setPendingAccess);
 router.patch("/:userId/reports", setReportAccess);
 router.patch("/:userId/salespeople", setSalespeopleAccess);
+// Kept to one office, or let out of it (2026-12-16).
+router.patch("/:userId/office", setOffice);
 router.patch("/:userId/:target/role", setRoleInTarget);
 
 export default router;

@@ -11,6 +11,8 @@ import { record } from "../services/auditService.js";
 import { PENDING_TABS, REPORT_TABS, type PendingTab, type ReportTab } from "../types/index.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 import type { AuthenticatedRequest, TargetCode } from "../types/index.js";
+import { OFFICES, ORG_ID, lockOf, officeRule } from "../lib/office.js";
+import { officeOrganizationChoices } from "../services/officeScope.js";
 
 /**
  * Who may open what, as a screen can show it.
@@ -47,6 +49,8 @@ export const listPeople = async (req: AuthenticatedRequest, res: Response, next:
         email: p.email,
         role: p.role,
         status: p.status,
+        // The office they are kept to — "all" for a root admin, whatever their record says.
+        office: lockOf(p) ? String(p.office) : "all",
         lastLoginAt: p.lastLoginAt ?? null,
         access: (byUser.get(String(p._id)) ?? []).sort((a, b) => a.target.localeCompare(b.target)),
       }))
@@ -415,10 +419,15 @@ export const setTrafficAccess = async (req: AuthenticatedRequest, res: Response,
       sendError(res, "access must be none, view or manage", 400);
       return;
     }
-    const person = await AdminUser.findById(userId).select("email role trafficAccess");
+    const person = await AdminUser.findById(userId).select("email role trafficAccess office");
     if (!person) { sendError(res, "No such person", 404); return; }
     if (person.role === "root_admin") {
       sendError(res, "Root admins already have full access to lead traffic", 409);
+      return;
+    }
+    const lock = lockOf(person);
+    if (lock && access !== "none") {
+      sendError(res, `Kept to ${lock.label || "an office"}: Lead traffic is every office's, so it cannot be given`, 409);
       return;
     }
 
@@ -449,10 +458,17 @@ export const setPendingAccess = async (req: AuthenticatedRequest, res: Response,
       sendError(res, `tabs must be a list of: ${PENDING_TABS.join(", ")}`, 400);
       return;
     }
-    const person = await AdminUser.findById(userId).select("email role pendingAccess");
+    const person = await AdminUser.findById(userId).select("email role pendingAccess office");
     if (!person) { sendError(res, "No such person", 404); return; }
     if (person.role === "root_admin") {
       sendError(res, "Root admins already see every Pending tab", 409);
+      return;
+    }
+    // Kept to an office (2026-12-16): only the tabs that can be cut to it — refused here, and cut again at sign-in.
+    const lock = lockOf(person);
+    const outside = lock ? (tabs as PendingTab[]).filter((t) => !lock.pending.includes(t)) : [];
+    if (lock && outside.length) {
+      sendError(res, `Kept to ${lock.label || "an office"}: ${outside.join(", ")} cannot be shown for one office`, 409);
       return;
     }
 
@@ -483,10 +499,17 @@ export const setReportAccess = async (req: AuthenticatedRequest, res: Response, 
       sendError(res, `tabs must be a list of: ${REPORT_TABS.join(", ")}`, 400);
       return;
     }
-    const person = await AdminUser.findById(userId).select("email role reportAccess");
+    const person = await AdminUser.findById(userId).select("email role reportAccess office");
     if (!person) { sendError(res, "No such person", 404); return; }
     if (person.role === "root_admin") {
       sendError(res, "Root admins already see every report", 409);
+      return;
+    }
+    // Kept to an office (2026-12-16): only the tabs that can be cut to it — refused here, and cut again at sign-in.
+    const lock = lockOf(person);
+    const outside = lock ? (tabs as ReportTab[]).filter((t) => !lock.reports.includes(t)) : [];
+    if (lock && outside.length) {
+      sendError(res, `Kept to ${lock.label || "an office"}: ${outside.join(", ")} cannot be shown for one office`, 409);
       return;
     }
 
@@ -519,6 +542,19 @@ export const setRole = async (req: AuthenticatedRequest, res: Response, next: Ne
     if (userId === req.admin!.adminId && role !== "root_admin") {
       sendError(res, "You cannot take away your own administrator rights", 409);
       return;
+    }
+
+    /*
+     * A root admin sees every office, so making somebody one while they are kept to an office would open everything
+     * with the lock still showing on their page. Asked for in two steps instead: let them out of the office first.
+     */
+    if (role === "root_admin") {
+      const now = await AdminUser.findById(userId).select("office");
+      const lock = officeRule(now?.office);
+      if (lock) {
+        sendError(res, `They are kept to ${lock.label || "an office"} — set their office to All offices first`, 409);
+        return;
+      }
     }
 
     const person = await AdminUser.findByIdAndUpdate(userId, { $set: { role } }, { new: true });
@@ -1045,5 +1081,92 @@ export const setSalespeopleAccess = async (req: AuthenticatedRequest, res: Respo
     });
 
     sendSuccess(res, "Salespeople access updated", { id: String(person._id), salespeopleAccess: person.salespeopleAccess });
+  } catch (err) { next(err); }
+};
+
+/**
+ * Finance's and the HRMS's organizations, for picking which is an office's (Users → a person's page, 2026-12-16).
+ * One that cannot be read says why; the other is still offered.
+ */
+export const officeChoices = async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, "Organizations", await officeOrganizationChoices());
+  } catch (err) { next(err); }
+};
+
+/**
+ * Keeps somebody to one office, or lets them out of it (2026-12-16; lib/office.ts).
+ *
+ * Going in, they are given every page the office has — its Reports and Pending tabs and its Salespeople — because that
+ * is what was asked for ("all reports of the banglore"), and what they held across every office is dropped with Lead
+ * traffic; a root admin unticks what they should not have. Their office's organization in finance and in the HRMS
+ * comes with it, by id; without one that page refuses, rather than showing another organization's.
+ *
+ * Coming out, the tabs that would widen go: Finance, HRMS, the CS portal and Students would turn from one office's
+ * into everybody's by the same tick, and so would Salespeople. Only the office's own sales CRMs stay, which mean the
+ * same thing either way. Whoever lets them out ticks again what they should see across every office.
+ *
+ * Not for a root admin, who sees every office: make them a Member first.
+ */
+export const setOffice = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const userId = String(req.params["userId"] ?? "");
+    const body = (req.body ?? {}) as { office?: unknown; financeOrg?: unknown; hrmsOrg?: unknown };
+    const office = String(body.office ?? "");
+    if (!(OFFICES as readonly string[]).includes(office)) {
+      sendError(res, `office must be one of: ${OFFICES.join(", ")}`, 400);
+      return;
+    }
+    const orgId = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+    const financeOrg = orgId(body.financeOrg), hrmsOrg = orgId(body.hrmsOrg);
+    for (const [label, id] of [["financeOrg", financeOrg], ["hrmsOrg", hrmsOrg]] as const) {
+      if (id && !ORG_ID.test(id)) { sendError(res, `${label} is not an organization`, 400); return; }
+    }
+
+    const person = await AdminUser.findById(userId).select("email role office officeFinanceOrg officeHrmsOrg trafficAccess pendingAccess reportAccess salespeopleAccess");
+    if (!person) { sendError(res, "No such person", 404); return; }
+    if (person.role === "root_admin") {
+      sendError(res, "Root admins see every office — make them a Member first", 409);
+      return;
+    }
+
+    const was = officeRule(person.office), rule = officeRule(office);
+    const before = `${person.office || "all"}${was ? ` (finance ${person.officeFinanceOrg || "none"}, HRMS ${person.officeHrmsOrg || "none"})` : ""}`;
+    if (rule) {
+      // Into the office (or into another one): its pages, and nothing held from outside it.
+      if (person.office !== office) {
+        // In the order the tick boxes keep them, so a list reads the same however it was saved.
+        person.reportAccess = REPORT_TABS.filter((t) => rule.reports.includes(t));
+        person.pendingAccess = PENDING_TABS.filter((t) => rule.pending.includes(t));
+        person.salespeopleAccess = rule.salesCodes.length > 0;
+        person.trafficAccess = "none";
+      }
+      person.office = office;
+      person.officeFinanceOrg = financeOrg;
+      person.officeHrmsOrg = hrmsOrg;
+    } else {
+      if (was) {
+        const own = was.salesCodes.map((c) => `sales:${c}`);
+        person.reportAccess = (person.reportAccess ?? []).filter((t) => own.includes(t));
+        person.pendingAccess = (person.pendingAccess ?? []).filter((t) => own.includes(t));
+        person.salespeopleAccess = false;
+      }
+      person.office = "all";
+      person.officeFinanceOrg = "";
+      person.officeHrmsOrg = "";
+    }
+    await person.save();
+
+    await record(req, "office_changed", {
+      adminId: req.admin!.adminId,
+      adminEmail: req.admin!.email,
+      org: null,
+      detail: `Office for ${person.email}: ${before} → ${person.office}${rule ? ` (finance ${financeOrg || "none"}, HRMS ${hrmsOrg || "none"})` : ""}`,
+    });
+
+    sendSuccess(res, "Office updated", {
+      id: String(person._id), office: person.office, officeFinanceOrg: person.officeFinanceOrg, officeHrmsOrg: person.officeHrmsOrg,
+      trafficAccess: person.trafficAccess, pendingAccess: person.pendingAccess, reportAccess: person.reportAccess, salespeopleAccess: person.salespeopleAccess,
+    });
   } catch (err) { next(err); }
 };

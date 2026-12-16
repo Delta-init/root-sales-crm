@@ -3,10 +3,32 @@ import { AdminUser } from "../models/AdminUser.js";
 import { LoginCode } from "../models/LoginCode.js";
 import { mailer } from "../lib/mailer.js";
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from "../utils/jwt.js";
-import type { JwtPayload } from "../types/index.js";
+import type { IAdminUser, JwtPayload } from "../types/index.js";
+import { capGrants, lockOf } from "../lib/office.js";
 
 const httpError = (message: string, statusCode: number) =>
   Object.assign(new Error(message), { statusCode });
+
+/**
+ * Somebody as their own screens are told about them. Kept to an office (2026-12-16), what they were given is already
+ * cut to it — the same cut every request gets (middleware/auth.ts) — so the menu never offers a page that would be
+ * refused; a root admin reads as kept to none, whatever their record says.
+ */
+function asSeen(admin: IAdminUser) {
+  const lock = lockOf(admin);
+  return {
+    ...(admin.toJSON() as unknown as Record<string, unknown> & { _id: unknown; name: string; email: string; role: string; status: string }),
+    ...capGrants(lock, {
+      trafficAccess: admin.trafficAccess ?? "none",
+      pendingAccess: [...(admin.pendingAccess ?? [])],
+      reportAccess: [...(admin.reportAccess ?? [])],
+      salespeopleAccess: admin.salespeopleAccess === true,
+    }),
+    office: lock ? String(admin.office) : "all",
+    officeFinanceOrg: lock ? admin.officeFinanceOrg ?? "" : "",
+    officeHrmsOrg: lock ? admin.officeHrmsOrg ?? "" : "",
+  };
+}
 
 /**
  * Ten minutes: long enough for mail to arrive and be read, short enough that a
@@ -57,7 +79,7 @@ export const authService = {
     return {
       accessToken: signAccessToken(payload),
       refreshToken: signRefreshToken(payload),
-      admin: admin.toJSON(),
+      admin: asSeen(admin),
     };
   },
 
@@ -166,7 +188,7 @@ export const authService = {
     return {
       accessToken: signAccessToken(payload),
       refreshToken: signRefreshToken(payload),
-      admin: admin.toJSON(),
+      admin: asSeen(admin),
     };
   },
 
@@ -195,6 +217,6 @@ export const authService = {
   async me(adminId: string) {
     const admin = await AdminUser.findById(adminId);
     if (!admin) throw httpError("Admin not found", 404);
-    return admin.toJSON();
+    return asSeen(admin);
   },
 };

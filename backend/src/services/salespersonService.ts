@@ -82,8 +82,11 @@ function lineByCurrency(sale: SaleCollections, line: { amount?: unknown; amountI
  * Everyone in every sales CRM, with the period's leads, closings and revenue
  * beside them. A CRM that cannot be read says why and leaves the rest.
  */
-export async function listSalespeople(period: Period) {
-  const { sources, failures } = await getSources();
+export async function listSalespeople(period: Period, only?: readonly string[]) {
+  const all = await getSources();
+  // Somebody kept to an office (2026-12-16) gets its own sales CRMs and nothing is asked of the others.
+  const sources = only ? all.sources.filter((s) => only.includes(s.org.code)) : all.sources;
+  const failures = only ? all.failures.filter((f) => only.includes(f.code)) : all.failures;
   const crms = await Promise.all(sources.map(async (src) => {
     const leads = src.conn.collection("leads");
     const [users, leadRows, closingRows, revenueRows, commissionRows] = await Promise.all([

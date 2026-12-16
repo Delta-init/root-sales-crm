@@ -8,6 +8,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/axios";
+import { useAuth } from "@/providers/AuthProvider";
+import { keptToOffice } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**
@@ -122,6 +124,9 @@ function Table({ head, empty, children, count }: { head: (string | [string, "rig
 }
 
 export function StudentsReportView() {
+  // Kept to an office (2026-12-16): the report is that academy's already, so its switch is not offered.
+  const { admin } = useAuth();
+  const kept = keptToOffice(admin);
   const [preset, setPreset] = useState("today");
   const [range, setRange] = useState<[string, string]>(() => PRESETS[0]![2]());
   const [academy, setAcademy] = useState("");
@@ -190,12 +195,16 @@ export function StudentsReportView() {
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Academy">
-          {[{ slug: "", name: "Both academies" }, ...(data?.academies ?? [{ slug: "dubai", name: "Dubai" }, { slug: "bangalore", name: "Bangalore" }])].map((a) => (
-            <Button key={a.slug || "all"} size="sm" variant={academy === a.slug ? "secondary" : "ghost"} onClick={() => { setAcademy(a.slug); setCs(null); }}>{a.name}</Button>
-          ))}
-        </div>
-        <div className="mx-1 hidden h-6 w-px bg-border sm:block" />
+        {!kept && (
+          <>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Academy">
+              {[{ slug: "", name: "Both academies" }, ...(data?.academies ?? [{ slug: "dubai", name: "Dubai" }, { slug: "bangalore", name: "Bangalore" }])].map((a) => (
+                <Button key={a.slug || "all"} size="sm" variant={academy === a.slug ? "secondary" : "ghost"} onClick={() => { setAcademy(a.slug); setCs(null); }}>{a.name}</Button>
+              ))}
+            </div>
+            <div className="mx-1 hidden h-6 w-px bg-border sm:block" />
+          </>
+        )}
         <div className="flex flex-wrap gap-1" role="group" aria-label="Programme">
           {([["", "All programmes"], ...PROGRAMMES.map(([k, l]) => [k, l])] as [Programme | "", string][])
             .filter(([k]) => !k || k === "forex" || k === "digital" || k === program || (data?.programmes?.[k] ?? 0) > 0)

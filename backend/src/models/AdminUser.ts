@@ -1,6 +1,7 @@
 import mongoose, { Schema } from "mongoose";
 import bcrypt from "bcryptjs";
 import { PENDING_TABS, REPORT_TABS, type IAdminUser } from "../types/index.js";
+import { OFFICES } from "../lib/office.js";
 
 const adminUserSchema = new Schema<IAdminUser>(
   {
@@ -74,6 +75,15 @@ const adminUserSchema = new Schema<IAdminUser>(
      * a Sales Manager may look across all the CRMs. Off by default, like every other door here.
      */
     salespeopleAccess: { type: Boolean, default: false },
+    /*
+     * The office they are kept to (2026-12-16) — "all" for nobody's. Kept to Bangalore, every page they were given
+     * answers for Bangalore alone and the ones that cannot be cut to it stay closed (lib/office.ts). Their office's
+     * organization in finance and in the HRMS is kept beside it by id; none picked, that page refuses rather than
+     * showing another organization's. Not for a root admin, who sees every office.
+     */
+    office: { type: String, enum: OFFICES, default: "all" },
+    officeFinanceOrg: { type: String, default: "", trim: true },
+    officeHrmsOrg: { type: String, default: "", trim: true },
     lastLoginAt: { type: Date, default: null },
   },
   { timestamps: true, versionKey: false }

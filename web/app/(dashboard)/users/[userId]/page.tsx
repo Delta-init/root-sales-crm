@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/axios";
 import { useAuth } from "@/providers/AuthProvider";
-import type { PendingTab, ReportTab, PersonDetail, PortalRole, TargetRole, TargetView, TrafficAccess } from "@/lib/types";
+import type { OfficeChoices, PendingTab, ReportTab, PersonDetail, PortalRole, TargetRole, TargetView, TrafficAccess } from "@/lib/types";
 import { PENDING_TAB_OPTIONS } from "@/components/pending/access";
 import { REPORT_TAB_OPTIONS } from "@/components/portal-reports/access";
 
@@ -121,6 +121,28 @@ export default function PersonAccessPage() {
   });
 
   /*
+   * The office they are kept to (2026-12-16): all of them, or Bangalore only. Kept to Bangalore, every page they
+   * were given answers for Bangalore alone — the server decides; this only sets it — and they are given every page
+   * Bangalore has, to untick from. Which organization is Bangalore's in finance and in the HRMS is picked beside it.
+   */
+  const setOffice = useMutation({
+    mutationFn: async (v: { office: "all" | "bangalore"; financeOrg?: string; hrmsOrg?: string }) => api.patch(`/access/${userId}/office`, v),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["person-access", userId] });
+      void qc.invalidateQueries({ queryKey: ["access", "people"] });
+    },
+  });
+  /* Finance's and the HRMS's organizations, asked only once somebody is (or is being) kept to an office. */
+  const keptHere = !!data && !!data.person.office && data.person.office !== "all";
+  const choices = useQuery({
+    queryKey: ["office-choices"],
+    queryFn: async () => (await api.get<{ data: OfficeChoices }>("/access/office-choices")).data.data,
+    enabled: keptHere,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+
+  /*
    * Borrow this person's session.
    *
    * One click, the same as from their row on the list. What makes that
@@ -153,6 +175,14 @@ export default function PersonAccessPage() {
 
   const { person, targets } = data;
   const isSelf = admin?._id === person.id;
+  // Kept to an office: only the tabs it allows are offered, and the organization pickers show.
+  const kept = !!person.office && person.office !== "all";
+  const orgPick = (portal: "finance" | "hrms", id: string) =>
+    setOffice.mutate({
+      office: "bangalore",
+      financeOrg: portal === "finance" ? id : person.officeFinanceOrg ?? "",
+      hrmsOrg: portal === "hrms" ? id : person.officeHrmsOrg ?? "",
+    });
   /*
    * Offered only where it would actually show something.
    *
@@ -220,12 +250,12 @@ export default function PersonAccessPage() {
                 className="h-8 rounded-md border border-border bg-background px-2 text-xs disabled:opacity-50"
               >
                 {(Object.keys(PORTAL_ROLE_LABEL) as PortalRole[]).map((r) => (
-                  <option key={r} value={r}>{PORTAL_ROLE_LABEL[r]}</option>
+                  <option key={r} value={r} disabled={kept && r === "root_admin"}>{PORTAL_ROLE_LABEL[r]}{kept && r === "root_admin" ? " — set All offices first" : ""}</option>
                 ))}
               </select>
             </label>
           )}
-          {person.role !== "root_admin" && (
+          {person.role !== "root_admin" && !kept && (
             <label className="flex items-center gap-1.5">
               <span className="text-xs text-muted-foreground">Lead traffic</span>
               <select
@@ -249,10 +279,10 @@ export default function PersonAccessPage() {
                 disabled={setSalespeopleAccess.isPending}
                 onChange={(e) => setSalespeopleAccess.mutate(e.target.value === "on")}
                 className="h-8 rounded-md border border-border bg-background px-2 text-xs disabled:opacity-50"
-                title="Whether they may open Sales → Salespeople (every CRM, view-only)"
+                title={kept ? "Whether they may open Sales → Salespeople (the Banglore CRM only, view-only)" : "Whether they may open Sales → Salespeople (every CRM, view-only)"}
               >
                 <option value="off">No access</option>
-                <option value="on">View all CRMs</option>
+                <option value="on">{kept ? "View Banglore CRM" : "View all CRMs"}</option>
               </select>
             </label>
           )}
@@ -260,16 +290,84 @@ export default function PersonAccessPage() {
       </div>
 
       {person.role !== "root_admin" && (
+        <Card data-testid="office-card">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">Office</p>
+                <p className="text-xs text-muted-foreground">
+                  {kept
+                    ? "Sees Bangalore only, on every page they are given. Pages that cannot be cut to Bangalore stay closed."
+                    : "Sees every office on the pages they are given."}
+                </p>
+              </div>
+              <div className="flex gap-1.5" role="group" aria-label="Office">
+                <Button
+                  size="sm" variant={kept ? "outline" : "default"} disabled={setOffice.isPending}
+                  onClick={() => {
+                    if (kept && confirm(`Let ${person.name} see every office?\n\nTheir Finance, HRMS, CS portal, Students and Salespeople ticks are taken off, so nothing opens wider by itself. Tick again what they should see.`)) setOffice.mutate({ office: "all" });
+                  }}
+                >
+                  All offices
+                </Button>
+                <Button
+                  size="sm" variant={kept ? "default" : "outline"} disabled={setOffice.isPending}
+                  onClick={() => {
+                    if (!kept && confirm(`Keep ${person.name} to Bangalore only?\n\nThey are given every Bangalore page (untick any they should not have). What they hold for other offices, and Lead traffic, is taken away.`)) setOffice.mutate({ office: "bangalore" });
+                  }}
+                >
+                  Bangalore only
+                </Button>
+              </div>
+            </div>
+            {kept && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {([
+                  ["finance", "Bangalore in finance", person.officeFinanceOrg ?? "", "Finance"],
+                  ["hrms", "Bangalore in HRMS", person.officeHrmsOrg ?? "", "HRMS"],
+                ] as const).map(([portal, label, value, name]) => {
+                  const list = choices.data?.[portal].organizations ?? [];
+                  const trouble = choices.data?.[portal].error ?? "";
+                  return (
+                    <label key={portal} className="block space-y-1">
+                      <span className="text-xs text-muted-foreground">{label}</span>
+                      <select
+                        value={value}
+                        disabled={setOffice.isPending || choices.isLoading}
+                        onChange={(e) => orgPick(portal, e.target.value)}
+                        className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm disabled:opacity-50"
+                        aria-label={label}
+                      >
+                        <option value="">{choices.isLoading ? "Loading…" : `Not chosen — ${name} stays closed`}</option>
+                        {value && !list.some((o) => o.id === value) && <option value={value}>Chosen — its name could not be read</option>}
+                        {list.map((o) => <option key={o.id} value={o.id}>{o.name}{o.currency ? ` (${o.currency})` : ""}</option>)}
+                      </select>
+                      {!value && !choices.isLoading && !trouble && <p className="text-xs text-amber-500">Pick Bangalore&apos;s organization — until then {name} stays closed for them.</p>}
+                      {trouble && <p className="text-xs text-destructive">{name}&apos;s organizations could not be read: {trouble}</p>}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            {choices.isError && kept && <p className="text-xs text-destructive">The organizations could not be read — try again.</p>}
+            {setOffice.isError && <p className="text-xs text-destructive">Could not save — try again.</p>}
+          </CardContent>
+        </Card>
+      )}
+
+      {person.role !== "root_admin" && (
         <Card>
           <CardContent className="space-y-2 p-4">
             <div>
               <p className="text-sm font-medium">Pending access</p>
               <p className="text-xs text-muted-foreground">
-                The Pending tabs they may open. Nothing ticked: no Pending at all. All portals stays with root admins.
+                {kept
+                  ? "The Pending tabs they may open, each for Bangalore only. The other tabs cannot be cut to one office, so they are not offered."
+                  : "The Pending tabs they may open. Nothing ticked: no Pending at all. All portals stays with root admins."}
               </p>
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
-              {PENDING_TAB_OPTIONS.map((o) => {
+              {PENDING_TAB_OPTIONS.filter((o) => !kept || (person.officeTabs?.pending ?? []).includes(o.tab)).map((o) => {
                 const mine = person.pendingAccess ?? [];
                 const on = mine.includes(o.tab);
                 return (
@@ -297,11 +395,13 @@ export default function PersonAccessPage() {
             <div>
               <p className="text-sm font-medium">Reports access</p>
               <p className="text-xs text-muted-foreground">
-                The Reports tabs they may open. Nothing ticked: no Reports at all. Given apart from Pending.
+                {kept
+                  ? "The Reports tabs they may open, each for Bangalore only. The other tabs cannot be cut to one office, so they are not offered."
+                  : "The Reports tabs they may open. Nothing ticked: no Reports at all. Given apart from Pending."}
               </p>
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
-              {REPORT_TAB_OPTIONS.map((o) => {
+              {REPORT_TAB_OPTIONS.filter((o) => !kept || (person.officeTabs?.reports ?? []).includes(o.tab)).map((o) => {
                 const mine = person.reportAccess ?? [];
                 const on = mine.includes(o.tab);
                 return (

@@ -1,8 +1,9 @@
 import type { Response, NextFunction } from "express";
 import { pendingOverview } from "../services/pendingService.js";
 import { enrolmentFlow } from "../services/enrolmentFlowService.js";
-import { csPending } from "../services/cseService.js";
-import { salesPortals, salesPending, financeWatch, hrmsWatch, mediaWatch } from "../services/salesPendingService.js";
+import { salesPortals, salesPending, hrmsWatch, mediaWatch } from "../services/salesPendingService.js";
+import { officeCsPending, officeFinanceWatch } from "../services/officeScope.js";
+import { lockFor } from "../lib/office.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 
@@ -24,10 +25,10 @@ export const enrolments = async (_req: AuthenticatedRequest, res: Response, next
   }
 };
 
-/** What waits on each CS Portal CS, and which students (Pending → CS portal). */
-export const cs = async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+/** What waits on each CS Portal CS, and which students (Pending → CS portal) — one location's for somebody kept to an office. */
+export const cs = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "CS pending", await csPending());
+    sendSuccess(res, "CS pending", await officeCsPending(lockFor(req.admin)));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -58,7 +59,7 @@ export const salesList = answer("Sales CRMs", async (req) => {
 /** One sales CRM: inactive leads, overdue reminders, not connected, lost (with reasons) and calls, per salesperson. */
 export const sales = answer("Sales pending", (req) => salesPending(String(req.params.code), req.query));
 /** Finance: approvals waiting (30 minutes = delayed) and entries typed with an old date. */
-export const finance = answer("Finance pending", () => financeWatch());
+export const finance = answer("Finance pending", (req) => officeFinanceWatch(lockFor(req.admin)));
 /** HRMS: what waits, with departments, and who is on leave today. */
 export const hrms = answer("HRMS pending", () => hrmsWatch());
 /** Media ERP: Media Schedule, tasks and the Leader Desk. */

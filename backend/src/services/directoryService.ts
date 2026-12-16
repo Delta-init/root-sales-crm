@@ -3,6 +3,7 @@ import { Organization } from "../models/Organization.js";
 import { Access } from "../models/Access.js";
 import { callTarget, resolveTarget, httpError } from "../lib/targetClient.js";
 import type { TargetCode } from "../types/index.js";
+import { lockOf } from "../lib/office.js";
 
 /**
  * One person, as every system actually sees them.
@@ -111,10 +112,14 @@ export const directoryService = {
    * through a door this portal does not know about.
    */
   async describe(userId: string): Promise<{
-    person: { id: string; name: string; email: string; role: string; status: string; trafficAccess: string; pendingAccess: string[]; reportAccess: string[]; salespeopleAccess: boolean };
+    person: {
+      id: string; name: string; email: string; role: string; status: string; trafficAccess: string; pendingAccess: string[]; reportAccess: string[]; salespeopleAccess: boolean;
+      /** The office they are kept to ("all" for none) with its finance and HRMS organizations, and the tabs it allows. */
+      office: string; officeFinanceOrg: string; officeHrmsOrg: string; officeTabs: { reports: string[]; pending: string[] } | null;
+    };
     targets: TargetView[];
   }> {
-    const person = await AdminUser.findById(userId).select("name email role status trafficAccess pendingAccess reportAccess salespeopleAccess");
+    const person = await AdminUser.findById(userId).select("name email role status trafficAccess pendingAccess reportAccess salespeopleAccess office officeFinanceOrg officeHrmsOrg");
     if (!person) throw httpError("No such person", 404);
 
     const orgs = await Organization.find({ isActive: true })
@@ -185,6 +190,7 @@ export const directoryService = {
       }),
     );
 
+    const lock = lockOf(person);
     return {
       person: {
         id: String(person._id),
@@ -196,6 +202,10 @@ export const directoryService = {
         pendingAccess: person.pendingAccess ?? [],
         reportAccess: person.reportAccess ?? [],
         salespeopleAccess: person.salespeopleAccess === true,
+        office: lock ? String(person.office) : "all",
+        officeFinanceOrg: lock ? person.officeFinanceOrg ?? "" : "",
+        officeHrmsOrg: lock ? person.officeHrmsOrg ?? "" : "",
+        officeTabs: lock ? { reports: [...lock.reports], pending: [...lock.pending] } : null,
       },
       targets: views,
     };

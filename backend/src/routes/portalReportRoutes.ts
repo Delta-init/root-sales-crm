@@ -1,12 +1,11 @@
 import { Router, type Response, type NextFunction } from "express";
 import { authenticate, requireReportTab } from "../middleware/auth.js";
 import { salesPortals } from "../services/salesPendingService.js";
-import { csReport, csStudentWorkflow, csStudentWorkflowStudents, mentorReport, mentorReportDetails, mentorReviews } from "../services/cseService.js";
+import { mentorReport, mentorReportDetails, mentorReviews } from "../services/cseService.js";
 import { salesLeadWorkflow, salesLeadWorkflowLeads, salesReport } from "../services/salesReportService.js";
-import { financeReport } from "../services/financeReportService.js";
 import { meetingsReport } from "../services/meetingsReportService.js";
-import { hrmsReport } from "../services/hrmsReportService.js";
-import { courseProgress, studentReport } from "../services/studentReportService.js";
+import { officeCourseProgress, officeCsReport, officeCsWorkflow, officeCsWorkflowStudents, officeFinanceReport, officeHrmsReport, officeStudentReport } from "../services/officeScope.js";
+import { lockFor } from "../lib/office.js";
 import { sendSuccess, sendError } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 
@@ -14,6 +13,10 @@ import type { AuthenticatedRequest } from "../types/index.js";
  * Reports, a tab per portal (the user, 2026-10-17: "same as the pending page,
  * each portal its own tab") — what got done in a period, where Pending is what
  * waits now. Root admins, and since 2026-10-27 anybody given a tab (Users → their page → Reports access) — as Pending.
+ *
+ * Somebody kept to an office (2026-12-16) has only the tabs that can be cut to it — the gate reads access already cut
+ * (middleware/auth.ts) — and each of those answers for the office alone (services/officeScope.ts). Mentors has no
+ * office in it, so it is not theirs.
  */
 const router = Router();
 router.use(authenticate);
@@ -32,7 +35,7 @@ router.get("/sales", async (req: AuthenticatedRequest, res: Response, next: Next
 
 router.get("/cs", requireReportTab("cs"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "CS report", await csReport(req.query as Record<string, unknown>));
+    sendSuccess(res, "CS report", await officeCsReport(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -43,7 +46,7 @@ router.get("/cs", requireReportTab("cs"), async (req: AuthenticatedRequest, res:
 /* The CS portal's student workflow: where the period's students went, as CS Portal counts them (2026-10-20). */
 router.get("/cs/workflow", requireReportTab("cs"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Student workflow", await csStudentWorkflow(req.query as Record<string, unknown>));
+    sendSuccess(res, "Student workflow", await officeCsWorkflow(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -54,7 +57,7 @@ router.get("/cs/workflow", requireReportTab("cs"), async (req: AuthenticatedRequ
 /* The students behind one box or stage of that workflow (2026-10-20). */
 router.get("/cs/workflow/students", requireReportTab("cs"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Workflow students", await csStudentWorkflowStudents(req.query as Record<string, unknown>));
+    sendSuccess(res, "Workflow students", await officeCsWorkflowStudents(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -140,7 +143,7 @@ router.get("/mentors/meetings", requireReportTab("mentors"), async (req: Authent
 /* Finance: one organization's expenses, approvals decided, invoices and budget (2026-10-17). */
 router.get("/finance", requireReportTab("finance"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Finance report", await financeReport(req.query as Record<string, unknown>));
+    sendSuccess(res, "Finance report", await officeFinanceReport(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -151,7 +154,7 @@ router.get("/finance", requireReportTab("finance"), async (req: AuthenticatedReq
 /* HRMS: one organization's attendance, leave, regularization, hiring, joiners and leavers, payroll, requests, claims (2026-10-18). */
 router.get("/hrms", requireReportTab("hrms"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "HRMS report", await hrmsReport(req.query as Record<string, unknown>));
+    sendSuccess(res, "HRMS report", await officeHrmsReport(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -163,7 +166,7 @@ router.get("/hrms", requireReportTab("hrms"), async (req: AuthenticatedRequest, 
    from the LMS for 14 days by CS — as the LMS counts them (2026-10-29). */
 router.get("/students", requireReportTab("students"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Students report", await studentReport(req.query as Record<string, unknown>));
+    sendSuccess(res, "Students report", await officeStudentReport(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);
@@ -174,7 +177,7 @@ router.get("/students", requireReportTab("students"), async (req: AuthenticatedR
 /* Students → Course progress: a course's students, completed or not, and where each stopped (2026-10-29). */
 router.get("/students/courses", requireReportTab("students"), async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
-    sendSuccess(res, "Course progress", await courseProgress(req.query as Record<string, unknown>));
+    sendSuccess(res, "Course progress", await officeCourseProgress(lockFor(req.admin), req.query as Record<string, unknown>));
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status) return sendError(res, (error as Error).message, status);

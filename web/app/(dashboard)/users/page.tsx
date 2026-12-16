@@ -410,6 +410,7 @@ export default function UsersPage() {
                 <ShieldCheck className="h-3 w-3" /> Root admin
               </Badge>
             )}
+            {p.office === "bangalore" && <Badge variant="outline" className="border-amber-500/30 text-amber-500">Bangalore only</Badge>}
             {p.status === "inactive" && <Badge variant="outline">Deactivated</Badge>}
           </div>
           <p className="text-xs text-muted-foreground">{p.email}</p>

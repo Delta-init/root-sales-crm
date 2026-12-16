@@ -10,6 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { RangePicker, resolveRange, REPORT_TZ_LABEL, type Range, type RangeKey } from "@/components/reports/RangePicker";
 import { Recording } from "@/components/calls/Recording";
 import { api } from "@/lib/axios";
+import { useAuth } from "@/providers/AuthProvider";
+import { keptToOffice } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { talkTime } from "@/lib/calls";
 import { ReportBody, n0, usd, aed, pct, when, type Group, type Row, type Section } from "@/components/portal-reports/ReportBody";
@@ -160,6 +162,9 @@ const SECTIONS: Section<SectionKey>[] = [
 const LOCS = [{ key: "", label: "Everyone" }, { key: "dubai", label: "Dubai" }, { key: "bangalore", label: "Bangalore" }];
 
 export function CsReportView() {
+  // Kept to an office (2026-12-16): the report is that location's already, so its switch is not offered.
+  const { admin } = useAuth();
+  const kept = keptToOffice(admin);
   const [range, setRange] = useState<RangeKey>("month");
   const [custom, setCustom] = useState<Range>({});
   const [location, setLocation] = useState("");
@@ -186,9 +191,11 @@ export function CsReportView() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
         <RangePicker value={range} custom={custom} onChange={(k, c) => { setRange(k); if (c) setCustom(c); }} />
-        <div className="flex gap-1" role="group" aria-label="Location">
-          {LOCS.map((l) => <Button key={l.key} size="sm" variant={location === l.key ? "default" : "outline"} onClick={() => { setLocation(l.key); setTeam(""); setCs(""); }}>{l.label}</Button>)}
-        </div>
+        {!kept && (
+          <div className="flex gap-1" role="group" aria-label="Location">
+            {LOCS.map((l) => <Button key={l.key} size="sm" variant={location === l.key ? "default" : "outline"} onClick={() => { setLocation(l.key); setTeam(""); setCs(""); }}>{l.label}</Button>)}
+          </div>
+        )}
         <select value={team} onChange={(e) => { setTeam(e.target.value); setCs(""); }} aria-label="Team" className="h-9 rounded-md border border-input bg-background px-2 text-sm">
           <option value="">Every team</option>
           {teamsShown.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}

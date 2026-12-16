@@ -3,6 +3,7 @@ import type { AuthenticatedRequest, AdminRole } from "../types/index.js";
 import { verifyAccessToken } from "../utils/jwt.js";
 import { sendError } from "../utils/response.js";
 import { AdminUser } from "../models/AdminUser.js";
+import { capGrants, lockOf } from "../lib/office.js";
 
 export const authenticate = async (
   req: AuthenticatedRequest,
@@ -32,7 +33,7 @@ export const authenticate = async (
     // Hit the DB on every request rather than trusting the token alone. This
     // endpoint set can open three production CRMs, so revoking an admin has to
     // take effect immediately, not whenever their token happens to expire.
-    const admin = await AdminUser.findById(decoded.adminId).select("status role email trafficAccess pendingAccess reportAccess salespeopleAccess");
+    const admin = await AdminUser.findById(decoded.adminId).select("status role email trafficAccess pendingAccess reportAccess salespeopleAccess office officeFinanceOrg officeHrmsOrg");
     if (!admin) {
       sendError(res, "Admin no longer exists", 401);
       return;
@@ -54,14 +55,26 @@ export const authenticate = async (
      * every impersonated action would be recorded as the impersonated person
      * doing it themselves — which is the one thing this must never do.
      */
+    /*
+     * Kept to an office (2026-12-16), what they were given is cut to it here, once, so every gate below reads access
+     * that is already the office's: a tab the office does not have is not theirs however their record reads, and
+     * Lead traffic is nobody's who is kept to one. What each page then shows is cut where it is asked (lib/office.ts).
+     */
+    const lock = lockOf(admin);
+    const grants = capGrants(lock, {
+      trafficAccess: admin.trafficAccess ?? "none",
+      pendingAccess: [...(admin.pendingAccess ?? [])],
+      reportAccess: [...(admin.reportAccess ?? [])],
+      salespeopleAccess: admin.salespeopleAccess === true,
+    });
     req.admin = {
       adminId: admin._id.toString(),
       email: admin.email,
       role: admin.role,
-      trafficAccess: admin.trafficAccess ?? "none",
-      pendingAccess: admin.pendingAccess ?? [],
-      reportAccess: admin.reportAccess ?? [],
-      salespeopleAccess: admin.salespeopleAccess === true,
+      ...grants,
+      office: lock ? String(admin.office) : "all",
+      officeFinanceOrg: lock ? admin.officeFinanceOrg ?? "" : "",
+      officeHrmsOrg: lock ? admin.officeHrmsOrg ?? "" : "",
       ...(decoded.impersonatedBy ? { impersonatedBy: decoded.impersonatedBy } : {}),
     };
 

@@ -4,6 +4,7 @@ import { authenticate, requirePendingTab } from "../middleware/auth.js";
 import { CALL_PORTALS } from "../services/callsService.js";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendError } from "../utils/response.js";
+import { lockFor } from "../lib/office.js";
 
 const router = Router();
 
@@ -16,6 +17,11 @@ router.use(authenticate);
 
 /** A sales CRM's portal code (never CS Portal's), as the calls route knows them. */
 const isSalesPortal = (code: string): boolean => code !== "commission" && Boolean(CALL_PORTALS[code]);
+/** Whether a sales CRM is somebody's to ask about: anybody's, unless they are kept to an office (2026-12-16) — then its own. */
+const inOffice = (req: AuthenticatedRequest, code: string): boolean => {
+  const lock = lockFor(req.admin);
+  return !lock || lock.rule.salesCodes.includes(code);
+};
 
 /**
  * The calls list: root admins — and, since 2026-12-04, whoever has Salespeople access, for ONE salesperson of a sales
@@ -27,7 +33,7 @@ export const mayListCalls = (req: AuthenticatedRequest, res: Response, next: Nex
   if (a?.role === "root_admin") return next();
   const person = typeof req.query.person === "string" ? req.query.person : "";
   const [code = "", ...rest] = person.split("|");
-  if (a?.salespeopleAccess === true && isSalesPortal(code) && rest.join("|").startsWith("u:")) return next();
+  if (a?.salespeopleAccess === true && isSalesPortal(code) && inOffice(req, code) && rest.join("|").startsWith("u:")) return next();
   sendError(res, "You do not have permission to perform this action", 403);
 };
 router.get("/", mayListCalls, overview);
@@ -36,6 +42,9 @@ router.get("/", mayListCalls, overview);
 // calls, which the salesperson page lists (2026-12-04).
 export const mayPlay = (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
   const portal = String(req.params.portal);
+  // Kept to an office, a sales CRM's recording plays only for the office's own. (CS Portal's plays by the call's id,
+  // which only the office's own CS report hands out.)
+  if (portal !== "commission" && !inOffice(req, portal)) { sendError(res, "This sales CRM is not part of your office", 403); return; }
   const report = req.admin?.reportAccess ?? [];
   if (report.includes(`sales:${portal}` as never) || (portal === "commission" && report.includes("cs"))) return next();
   if (req.admin?.salespeopleAccess === true && isSalesPortal(portal)) return next();

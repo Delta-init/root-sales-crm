@@ -53,6 +53,11 @@ export interface IAdminUser extends Document {
   pendingAccess: PendingTab[];
   reportAccess: ReportTab[];
   salespeopleAccess: boolean;
+  /** The office they are kept to (2026-12-16) — "all" for nobody's; see lib/office.ts. */
+  office: string;
+  /** Their office's organization in finance and in the HRMS, by id — "" until picked. */
+  officeFinanceOrg: string;
+  officeHrmsOrg: string;
   lastLoginAt: Date | null;
   comparePassword(candidate: string): Promise<boolean>;
 }
@@ -219,6 +224,8 @@ export type AuditAction =
   | "pending_access_changed"
   | "report_access_changed"
   | "salespeople_access_changed"
+  // Somebody kept to one office, or let out of it (2026-12-16).
+  | "office_changed"
   | "tv_hide_changed"
   // A backup started by hand, and an archive taken home — each is a whole portal's data.
   | "backup_run"
@@ -420,6 +427,13 @@ export interface JwtPayload {
   reportAccess?: ReportTab[];
   /** The Salespeople page, every CRM, view-only (2026-12-04); read from the record like the rest. */
   salespeopleAccess?: boolean;
+  /**
+   * The office they are kept to (2026-12-16), read from the record like the rest: "all" for a root admin and for
+   * anybody not kept to one. The access above is already cut to it (lib/office.ts).
+   */
+  office?: string;
+  officeFinanceOrg?: string;
+  officeHrmsOrg?: string;
 }
 
 /** A sales rep's session. Distinct from an admin's — `kind` is what stops an

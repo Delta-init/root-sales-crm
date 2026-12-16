@@ -13,6 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CseStatCard } from "@/components/cses/CseStatCard";
 import { BreakdownDialog, Bars, type BarRow, type BreakdownTab } from "@/components/common/Breakdown";
 import { api } from "@/lib/axios";
+import { useAuth } from "@/providers/AuthProvider";
+import { keptToOffice } from "@/lib/types";
 import { PersonLink } from "@/components/pending/access";
 import { cn } from "@/lib/utils";
 import type { BonusStage, CsLocation, CsPending, CsPendingCounts, CsPendingWho } from "@/lib/types";
@@ -88,6 +90,9 @@ const countOf = (c: CsPendingCounts, kind: Kind) =>
       : c[kind];
 
 export function CsPendingView() {
+  // Kept to an office (2026-12-16): the list is that location's already, so its switch is not offered.
+  const { admin } = useAuth();
+  const kept = keptToOffice(admin);
   const [loc, setLoc] = useState<Loc>("all");
   const [search, setSearch] = useState("");
   const [pick, setPick] = useState<Pick>(null);
@@ -138,7 +143,7 @@ export function CsPendingView() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Location">
-          {LOCS.map((l) => (
+          {!kept && LOCS.map((l) => (
             <Button key={l.key} size="sm" variant={loc === l.key ? "default" : "outline"} onClick={() => setLoc(l.key)}>{l.label}</Button>
           ))}
         </div>

@@ -2,7 +2,9 @@ import type { Response, NextFunction } from "express";
 import { z } from "zod";
 import type { AuthenticatedRequest } from "../types/index.js";
 import { sendSuccess, sendError } from "../utils/response.js";
-import { listSalespeople, getSalesperson, salespersonBreakdown, salespersonLeads, type Period } from "../services/salespersonService.js";
+import { getSalesperson, salespersonBreakdown, salespersonLeads, type Period } from "../services/salespersonService.js";
+import { officeSalesCode, officeSalespeople } from "../services/officeScope.js";
+import { lockFor } from "../lib/office.js";
 
 /*
  * Salespeople, root admins only. The period is cut in Gulf time (UTC+4): a
@@ -39,15 +41,18 @@ const run = (fn: (req: AuthenticatedRequest, period: Period) => Promise<unknown>
     }
   };
 
-export const list = run((_req, period) => listSalespeople(period), "Salespeople");
-export const detail = run((req, period) => getSalesperson(String(req.params.code), String(req.params.userId), period), "Salesperson");
+/* Somebody kept to an office (2026-12-16) has its own sales CRMs' people, and is refused anybody else's page. */
+const codeOf = (req: AuthenticatedRequest) => officeSalesCode(lockFor(req.admin), String(req.params.code));
+
+export const list = run((req, period) => officeSalespeople(lockFor(req.admin), period), "Salespeople");
+export const detail = run(async (req, period) => getSalesperson(codeOf(req), String(req.params.userId), period), "Salesperson");
 export const leads = run(
-  (req, period) => salespersonLeads(String(req.params.code), String(req.params.userId), String(req.query.status ?? ""), period),
+  async (req, period) => salespersonLeads(codeOf(req), String(req.params.userId), String(req.query.status ?? ""), period),
   "Salesperson's leads",
 );
 
 /** GET /salespeople/:code/:userId/breakdown/:kind — what one stat card is made of (leads, followups, pending). */
 export const breakdown = run(
-  (req, period) => salespersonBreakdown(String(req.params.code), String(req.params.userId), String(req.params.kind), period),
+  async (req, period) => salespersonBreakdown(codeOf(req), String(req.params.userId), String(req.params.kind), period),
   "Breakdown",
 );
