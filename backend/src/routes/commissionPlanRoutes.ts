@@ -1,6 +1,6 @@
 import { Router } from "express";
 import {
-  applyFrom, compare, csPortal, deleteTeamCourse, deleteTeamSlabs, plans, previewApplyFrom, previewTeamApplyFrom, putCourse, putSettings, putSlabs,
+  applyFrom, compare, postStart, csPortal, deleteTeamCourse, deleteTeamSlabs, plans, previewApplyFrom, previewTeamApplyFrom, putCourse, putSettings, putSlabs,
   putTeamCourse, putTeamSlabs, teamApplyFrom,
 } from "../controllers/commissionPlanController.js";
 import { authenticate, requireRole } from "../middleware/auth.js";
@@ -18,6 +18,8 @@ router.get("/", plans);
 router.get("/cs-portal", csPortal);
 // Root's figures beside the CRM's for a month (stage 2) — before a CRM is switched to Root's.
 router.get("/:code/compare", compare);
+// The Banglore CRM's plan, started here in rupees (2026-12-16) — there is nothing in the CRM to copy.
+router.post("/:code/start", postStart);
 router.put("/:code/courses/:courseId", putCourse);
 router.put("/:code/slabs/:role", putSlabs);
 // Today's slabs applied to an earlier month: a preview of whose pay moves, then the change (2026-11-01).

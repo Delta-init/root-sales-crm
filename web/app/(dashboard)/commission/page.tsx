@@ -17,6 +17,7 @@ import { api, apiErrorMessage } from "@/lib/axios";
 import { inrText, showsInr } from "@/lib/utils";
 import type { CommissionCompare, CommissionCompareLine, CommissionSlabRow, CommissionTeamPlan, CrmCommissionPlan, RootCommissionPlan } from "@/lib/types";
 import CsPortalPlans from "@/components/commission/CsPortalPlans";
+import RupeePlan from "@/components/commission/RupeePlan";
 
 /**
  * Commission plans. Each sales CRM's own plan, read only (the user, 2026-10-09), and — since 2026-11-01 ("one plan,
@@ -89,7 +90,9 @@ export default function CommissionPlansPage() {
   const isCs = tab === CS_TAB;
   const plan = isCs ? undefined : list.find((p) => p.code === tab) ?? list[0];
   const tlPaid = plan?.tlRule !== "never";
-  const root = plan?.root ?? null;
+  // A plan kept in rupees (the Banglore CRM, 2026-12-16) has a page of its own; the others' are as they were.
+  const rupee = plan?.currency === "INR";
+  const root = rupee ? null : plan?.root ?? null;
 
   return (
     <div className="space-y-8">
@@ -126,7 +129,9 @@ export default function CommissionPlansPage() {
         </Card>
       )}
 
-      {plan && !plan.available && (
+      {plan && rupee && <RupeePlan plan={plan} />}
+
+      {plan && !rupee && !plan.available && (
         <Card className="border-amber-500/40 bg-amber-500/5">
           <CardContent className="flex gap-3 pt-6 text-sm">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
@@ -140,7 +145,7 @@ export default function CommissionPlansPage() {
 
       {plan && root && <RootPlanSection code={plan.code} name={plan.name} tlPaid={tlPaid} crm={plan} root={root} />}
 
-      {plan && !root && plan.available && (
+      {plan && !rupee && !root && plan.available && (
         <Card className="border-amber-500/40 bg-amber-500/5">
           <CardContent className="flex gap-3 pt-6 text-sm">
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
@@ -151,7 +156,7 @@ export default function CommissionPlansPage() {
         </Card>
       )}
 
-      {plan?.available && !root && (
+      {plan?.available && !rupee && !root && (
         <>
           <div className="grid gap-4 md:grid-cols-3">
             <Card>

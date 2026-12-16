@@ -100,7 +100,8 @@ const teamPlanSchema = new Schema(
 
 const commissionPlanSchema = new Schema<ICommissionPlan>(
   {
-    portal: { type: String, enum: ["delta", "draw", "remote"], required: true, unique: true },
+    /* The Banglore CRM (2026-12-16): its plan is started in Root, in rupees — it had none of its own to copy. */
+    portal: { type: String, enum: ["delta", "draw", "remote", "banglore"], required: true, unique: true },
     tlRule: { type: String, enum: ["zero_if_sm", "never", "always"], required: true },
     /** Whether team leaders have a slab of their own (the Sales CRM); elsewhere they are on the Sales Staff slab. */
     tlSlab: { type: Boolean, default: false },

@@ -2,7 +2,7 @@ import type { Response, NextFunction } from "express";
 import { z } from "zod";
 import {
   applySlabsFrom, applyTeamSlabsFrom, clearTeamCourse, commissionPlans, compareMonth, previewSlabsFrom, previewTeamSlabsFrom, saveCourse, saveSettings,
-  saveSlabs, saveTeamCourse, saveTeamSlabs,
+  saveSlabs, saveTeamCourse, saveTeamSlabs, startPlan,
 } from "../services/commissionPlanService.js";
 import { validMonth } from "../services/crmCommissionService.js";
 import { csPortalPlans } from "../services/csPortalPlanService.js";
@@ -130,6 +130,11 @@ export const putTeamSlabs = save(
 export const deleteTeamSlabs = save(
   (b) => nothing.safeParse(b ?? {}),
   (req, _data: unknown, by) => saveTeamSlabs(req.params.code, req.params.teamId, req.params.role, null, by),
+);
+/* POST /commission-plans/:code/start — a plan started in Root, where the CRM had none to copy (the Banglore CRM, 2026-12-16). */
+export const postStart = save(
+  (b) => nothing.safeParse(b ?? {}),
+  (req, _data: unknown, by) => startPlan(req.params.code, by),
 );
 export const putSettings = save(
   (b) => settingsSchema.safeParse(b),

@@ -64,8 +64,8 @@ export HRMS_API_URL="" HRMS_CLIENT_ID="" HRMS_INTEGRATION_SECRET="" HRMS_ORG_ID=
 export DELTA_API_URL="" DRAW_API_URL="" BANGLORE_API_URL="" REMOTE_API_URL=""
 export DELTA_SSO_SECRET="" DRAW_SSO_SECRET="" BANGLORE_SSO_SECRET="" REMOTE_SSO_SECRET=""
 export DELTA_MONGODB_URI="$MONGO/delta-crm-commission-plan-e2e" DRAW_MONGODB_URI="$MONGO/draw-crm-commission-plan-e2e"
-# Nothing listens on port 1: Banglore cannot be reached. Remote has no database set.
-export BANGLORE_MONGODB_URI="mongodb://127.0.0.1:1/banglore-crm-commission-plan-e2e" REMOTE_MONGODB_URI=""
+# Banglore's plan is started in Root, in rupees (2026-12-16): a scratch database of its own. Remote has none set.
+export BANGLORE_MONGODB_URI="$MONGO/banglore-crm-commission-plan-e2e" REMOTE_MONGODB_URI=""
 export LEAD_TRAFFIC_SHEET_KEY="" TRAFFIC_WORKER=false
 export LMS_API_URL="" LMS_SSO_SECRET=""
 export COMMISSION_API_URL="" COMMISSION_SSO_SECRET="" FINANCE_HQ_API_URL="" FINANCE_HQ_SSO_SECRET=""

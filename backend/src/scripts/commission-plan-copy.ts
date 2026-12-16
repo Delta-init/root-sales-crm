@@ -15,7 +15,7 @@ import mongoose from "mongoose";
 import { env } from "../config/env.js";
 import { getSources, closeAll } from "../services/crmConnections.js";
 import { CommissionPlan } from "../models/CommissionPlan.js";
-import { isPortal, planFromCrm, slabsInForce, uaeMonth } from "../services/commissionPlanService.js";
+import { STARTED_IN_ROOT, isPortal, planFromCrm, slabsInForce, uaeMonth } from "../services/commissionPlanService.js";
 
 const write = process.argv.includes("--write");
 const replaceAt = process.argv.indexOf("--replace");
@@ -29,6 +29,8 @@ const run = async () => {
   for (const src of sources) {
     const code = src.org.code;
     if (!isPortal(code)) continue;
+    // The Banglore CRM's plan is started in Root, in rupees (2026-12-16): nothing in the CRM to copy.
+    if (STARTED_IN_ROOT.includes(code)) { console.log(`\n${src.org.name} (${code}): its plan is started in Root — not copied`); continue; }
     const plan = await planFromCrm(src);
     const existing = await CommissionPlan.findOne({ portal: code }).lean();
     const month = uaeMonth();

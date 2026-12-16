@@ -468,7 +468,7 @@ export interface AuthenticatedRequest extends Request {
 
 // ── Commission plans, kept in Root (2026-11-01) ───────────────────────────────
 
-export type PlanPortal = "delta" | "draw" | "remote";
+export type PlanPortal = "delta" | "draw" | "remote" | "banglore";
 export type PlanTlRule = "zero_if_sm" | "never" | "always";
 export type PlanSlabRole = "sales" | "tl" | "sm";
 export interface IPlanSlabRow { name: string; target: number; salary: number; percent: number }

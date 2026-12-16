@@ -643,6 +643,10 @@ export interface CommissionSlabRow {
 export interface CrmCommissionPlan {
   code: string;
   name: string;
+  /** What the plan's figures are in (2026-12-16): INR for the Banglore CRM. Absent from a server before: AED. */
+  currency?: "AED" | "INR";
+  /** No plan in Root yet, and one can be started here (the Banglore CRM). */
+  startable?: boolean;
   available: boolean;
   error?: string;
   tlRule: "zero_if_sm" | "never" | "always";

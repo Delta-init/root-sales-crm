@@ -20,7 +20,21 @@ const TL_RULES: Record<string, { rule: PlanTlRule; label: string }> = {
   delta: { rule: "zero_if_sm", label: "TL paid, except on a team the Sales Manager leads" },
   draw: { rule: "never", label: "No TL commission — Sales Staff and the Sales Manager only" },
   remote: { rule: "always", label: "TL always paid, the Sales Manager too when they lead" },
+  banglore: { rule: "never", label: "Salespeople only — no team leader or manager commission yet" },
 };
+
+/*
+ * The Banglore CRM (the user, 2026-12-16: "Bangalore commission and salary slab same as the Sales CRM"). Its plan is
+ * started here, not copied — the CRM never had one — and every figure in it is in rupees: course amounts, slab
+ * targets and salaries. Stage 1 is the plan only: the CRM doesn't count its sales on it yet, and its slab salaries are
+ * kept out of finance's payroll until a later stage says so.
+ */
+/** The currency a portal's plan is kept in: its amounts, targets and salaries. */
+export const PLAN_CURRENCY: Record<PlanPortal, "AED" | "INR"> = { delta: "AED", draw: "AED", remote: "AED", banglore: "INR" };
+/** Portals whose plan is started in Root (there is nothing in the CRM to copy). */
+export const STARTED_IN_ROOT: PlanPortal[] = ["banglore"];
+/** Portals whose slab salaries finance's payroll does not take yet. */
+export const NOT_ON_PAYROLL: PlanPortal[] = ["banglore"];
 
 const QUERY_MS = 15_000;
 
@@ -77,6 +91,10 @@ export interface RootPlanView {
 export interface CrmPlan {
   code: string;
   name: string;
+  /** What the plan's figures are in (2026-12-16): AED, or INR for the Banglore CRM. */
+  currency: "AED" | "INR";
+  /** No plan in Root yet, and one can be started here (the Banglore CRM: nothing in the CRM to copy). */
+  startable: boolean;
   available: boolean;
   error?: string;
   tlRule: string;
@@ -107,6 +125,16 @@ const DRAW_REMOTE_SM: IPlanSlabRow[] = [
   { name: "Level 1", target: 120_000, salary: 5000, percent: 50 },
   { name: "Level 2", target: 154_000, salary: 10_000, percent: 100 },
 ];
+/** The user's Bangalore table (2026-12-16), in rupees: the month's revenue → salary and the share of commission paid. */
+const BANGLORE_SALES: IPlanSlabRow[] = [
+  { name: "Base", target: 0, salary: 20_000, percent: 0 },
+  { name: "Level 1", target: 75_000, salary: 35_000, percent: 50 },
+  { name: "Level 2", target: 125_000, salary: 40_000, percent: 50 },
+  { name: "Level 3", target: 175_000, salary: 45_000, percent: 100 },
+  { name: "Level 4", target: 225_000, salary: 50_000, percent: 100 },
+  { name: "Level 5", target: 300_000, salary: 60_000, percent: 100 },
+];
+const NOTHING: IPlanSlabRow[] = [{ name: "Base", target: 0, salary: 0, percent: 0 }];
 export const BUILT_IN: Record<PlanPortal, { tlSlab: boolean; tlPaidOnOwnClose: boolean; slabs: Record<PlanSlabRole, IPlanSlabRow[]> }> = {
   delta: {
     tlSlab: true,
@@ -132,6 +160,8 @@ export const BUILT_IN: Record<PlanPortal, { tlSlab: boolean; tlPaidOnOwnClose: b
   draw: { tlSlab: false, tlPaidOnOwnClose: false, slabs: { sales: SALES_STAFF, tl: [{ name: "Base", target: 0, salary: 2000, percent: 0 }], sm: DRAW_REMOTE_SM } },
   // Remote pays a team leader the TL line on their own close too.
   remote: { tlSlab: false, tlPaidOnOwnClose: true, slabs: { sales: SALES_STAFF, tl: [{ name: "Base", target: 0, salary: 2000, percent: 0 }], sm: DRAW_REMOTE_SM } },
+  // Team leaders on the salespeople's slab with their own sales; no manager slab until the user gives one.
+  banglore: { tlSlab: false, tlPaidOnOwnClose: false, slabs: { sales: BANGLORE_SALES, tl: NOTHING, sm: NOTHING } },
 };
 /** The month the built-in slabs are dated from in Root: before any saved version. */
 export const BUILT_IN_FROM = "2000-01";
@@ -202,6 +232,8 @@ async function planOf(src: CrmSource): Promise<CrmPlan> {
   return {
     code: src.org.code,
     name: src.org.name,
+    currency: PLAN_CURRENCY[src.org.code as PlanPortal] ?? "AED",
+    startable: false,
     available: true,
     tlRule: tl.rule,
     tlRuleLabel: tl.label,
@@ -343,13 +375,14 @@ async function rootView(src: CrmSource | null, doc: ICommissionPlan): Promise<Ro
 export async function commissionPlans(): Promise<CrmPlan[]> {
   const { sources, failures } = await getSources();
   const empty = (code: string, name: string, error: string): CrmPlan => ({
-    code, name, available: false, error, tlRule: TL_RULES[code].rule, tlRuleLabel: TL_RULES[code].label,
+    code, name, currency: PLAN_CURRENCY[code as PlanPortal] ?? "AED", startable: false, available: false, error, tlRule: TL_RULES[code].rule, tlRuleLabel: TL_RULES[code].label,
     courses: [], salesManager: null, excluded: [], slabs: null, root: null,
   });
   const kept = new Map((await CommissionPlan.find({}).lean<ICommissionPlan[]>()).map((d) => [d.portal, d]));
   const withRoot = async (plan: CrmPlan, src: CrmSource | null) => {
     const doc = kept.get(plan.code as PlanPortal);
     if (doc) plan.root = await rootView(src, doc).catch(() => rootView(null, doc));
+    plan.startable = !doc && STARTED_IN_ROOT.includes(plan.code as PlanPortal);
     return plan;
   };
   const plans = await Promise.all(
@@ -369,6 +402,8 @@ export async function commissionPlans(): Promise<CrmPlan[]> {
 type Fail = Error & { statusCode: number };
 const fail = (statusCode: number, message: string): Fail => Object.assign(new Error(message), { statusCode });
 const aedOf = (n: number) => `AED ${n.toLocaleString("en-US")}`;
+/** An amount as the portal's plan keeps it — rupees for the Banglore CRM. */
+const amountOf = (portal: PlanPortal, n: number) => `${PLAN_CURRENCY[portal]} ${n.toLocaleString("en-US")}`;
 
 /* The rupee amounts of a course's row (2026-11-13): what the part of a sale paid in rupees pays each position. */
 type InrAmounts = { salesInr?: number; tlInr?: number; smInr?: number };
@@ -401,13 +436,32 @@ async function sourceOf(code: PlanPortal): Promise<CrmSource | null> {
 async function planDoc(code: string) {
   if (!isPortal(code)) throw fail(404, `No commission plan for "${code}"`);
   const doc = await CommissionPlan.findOne({ portal: code });
-  if (!doc) throw fail(409, "This CRM's plan has not been copied to Root yet");
+  if (!doc) throw fail(409, STARTED_IN_ROOT.includes(code) ? `${nameOf(code)} has no plan yet — start it on the Commission page` : "This CRM's plan has not been copied to Root yet");
   return doc;
 }
 /** How a change of the mentor's meeting amounts reads in the log; nothing when they are as they were. */
 const meetingChange = (before: IPlanMeeting | null, after: IPlanMeeting | null) =>
   meetingFig(before) === meetingFig(after) ? "" : " · mentor's meeting: " + meetingFig(before) + " -> " + meetingFig(after);
-const nameOf = (code: PlanPortal) => ({ delta: "Sales CRM", draw: "Draw", remote: "Remote" })[code];
+const nameOf = (code: PlanPortal) => ({ delta: "Sales CRM", draw: "Draw", remote: "Remote", banglore: "Banglore CRM" })[code];
+
+/**
+ * A plan started in Root (2026-12-16, the Banglore CRM — it has none of its own to copy): no course amounts yet (each
+ * typed on the page), its built-in slabs, no Sales Manager. Refused for a portal whose plan is copied from its CRM, and
+ * when the plan is there already.
+ */
+export async function startPlan(code: string, by: string): Promise<string> {
+  if (!isPortal(code) || !STARTED_IN_ROOT.includes(code)) throw fail(400, "This CRM's plan is copied from the CRM, not started here");
+  if (await CommissionPlan.exists({ portal: code })) throw fail(409, `${nameOf(code)}'s plan is started already`);
+  const built = BUILT_IN[code];
+  await CommissionPlan.create({
+    portal: code, tlRule: TL_RULES[code]!.rule, tlSlab: built.tlSlab, tlPaidOnOwnClose: built.tlPaidOnOwnClose,
+    salesManager: null, excluded: [], noSlab: [], courses: [], teams: [],
+    slabs: [{ from: BUILT_IN_FROM, sales: rowsOf(built.slabs.sales), tl: rowsOf(built.slabs.tl), sm: rowsOf(built.slabs.sm), updatedAt: new Date(), updatedByEmail: by }],
+    copiedAt: null, updatedByEmail: by,
+  });
+  const rows = rowsOf(built.slabs.sales).map((x) => `${x.target.toLocaleString("en-US")} → ${x.salary.toLocaleString("en-US")} + ${x.percent}%`).join(", ");
+  return `${nameOf(code)} · plan started in ${PLAN_CURRENCY[code]}: salespeople's slab ${rows}`;
+}
 
 /** One course's row: what a sale of it pays each position, and the MT5 credit. Only for sales counted from now on. */
 export async function saveCourse(
@@ -441,7 +495,8 @@ export async function saveCourse(
     if (!course) throw fail(404, "Course not found in the CRM");
     name = String(course.name ?? "");
   }
-  const before = row ? `${aedOf(row.sales)} / ${aedOf(row.tl)} / ${aedOf(row.sm)} / $${row.creditUsd}` : "not set";
+  const fig = (n: number) => amountOf(portal, n);
+  const before = row ? `${fig(row.sales)} / ${fig(row.tl)} / ${fig(row.sm)} / $${row.creditUsd}` : "not set";
   const inrBefore = row ? inrOf({}, row) : null;
   const inr = inrOf(input, row);
   const meetingBefore = meetingOf(row);
@@ -454,7 +509,7 @@ export async function saveCourse(
   else doc.courses.push(next);
   doc.updatedByEmail = by;
   await doc.save();
-  return `${nameOf(portal)} · ${name}: ${before} → ${aedOf(input.sales)} / ${aedOf(input.tl)} / ${aedOf(input.sm)} / $${input.creditUsd} (sales / TL / SM / credit)${inrChange(inrBefore, inr)}${meetingChange(meetingBefore, meeting)}${partChange}`;
+  return `${nameOf(portal)} · ${name}: ${before} → ${fig(input.sales)} / ${fig(input.tl)} / ${fig(input.sm)} / $${input.creditUsd} (sales / TL / SM / credit)${inrChange(inrBefore, inr)}${meetingChange(meetingBefore, meeting)}${partChange}`;
 }
 
 /** A position's slab rows, in force from this month (UAE) on; the other positions carried as they stand. */
@@ -806,6 +861,7 @@ export async function planForCrm(code: string, month: string) {
   const { from, slabs } = slabsOfMonth(plan, month);
   return {
     portal: plan.portal,
+    currency: PLAN_CURRENCY[plan.portal],
     tlRule: plan.tlRule,
     tlSlab: plan.tlSlab,
     tlPaidOnOwnClose: BUILT_IN[plan.portal].tlPaidOnOwnClose,
@@ -840,11 +896,12 @@ export interface SlabPayPerson {
 
 /**
  * Everyone on a CRM's slabs in a month, with their email, from Root's plan and figures — every CRM whose plan is
- * kept here (no Bangalore). A CRM that can't be read says why; the others still answer.
+ * kept here. A CRM that can't be read says why; the others still answer. The Banglore CRM's plan (2026-12-16) is
+ * left out: finance's payroll takes its slab salaries only once a later stage says so.
  */
 export async function payrollSlabs(month: string): Promise<{ month: string; people: SlabPayPerson[]; failures: Array<{ crm: string; error: string }> }> {
   const { sources, failures } = await getSources();
-  const plans = await CommissionPlan.find({}).lean<ICommissionPlan[]>();
+  const plans = (await CommissionPlan.find({}).lean<ICommissionPlan[]>()).filter((x) => !NOT_ON_PAYROLL.includes(x.portal));
   const people: SlabPayPerson[] = [];
   const failed = failures.filter((f) => isPortal(f.code)).map((f) => ({ crm: f.code, error: f.error }));
   for (const plan of plans) {
