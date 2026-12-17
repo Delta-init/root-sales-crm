@@ -240,3 +240,105 @@ export async function walletByEmail(email: string, month?: string): Promise<unkn
   if (!res.ok) throw httpError(typeof body.message === "string" && body.message ? body.message : `HRMS refused this (${res.status})`, res.status);
   return body.data;
 }
+
+/* ── DPMS (2026-12-17): the whole HRMS organization structure, across organizations ── */
+
+export interface HrmsOrganization {
+  id: string;
+  name: string;
+  code: string;
+  currency: string;
+  timeZone: string;
+  status: string;
+}
+
+export interface HrmsDepartment {
+  id: string;
+  organizationId: string | null;
+  name: string;
+  code: string;
+  status: string;
+}
+
+export interface HrmsEmployee {
+  id: string;
+  organizationId: string | null;
+  employeeCode: string;
+  name: string;
+  email: string;
+  departmentId: string | null;
+  designation: string;
+  status: string;
+  joiningDate: string | null;
+  /** Added to the HRMS feed with DPMS; an older HRMS leaves it out. */
+  reportingToId?: string | null;
+  updatedAt: string;
+}
+
+export interface HrmsHistoryRow {
+  id: string;
+  employeeId: string;
+  kind: "company" | "department" | "designation" | "team" | "manager";
+  value: string;
+  departmentId: string | null;
+  managerId: string | null;
+  from: string;
+  to: string | null;
+  updatedAt: string;
+}
+
+function requireHrms(): void {
+  if (!hrmsSigningConfigured()) {
+    throw httpError("HRMS is not configured. Set HRMS_API_URL, HRMS_CLIENT_ID and HRMS_INTEGRATION_SECRET.", 503);
+  }
+}
+
+/** Every page of a paged directory call. Stops on an empty page as well as the total, so a moving total can't loop it. */
+async function allPages<T>(path: string, params: Record<string, string>): Promise<{ rows: T[]; total: number }> {
+  const rows: T[] = [];
+  let total = 0;
+  for (let page = 1; page <= 10_000; page++) {
+    const qs = new URLSearchParams({ ...params, page: String(page), limit: "500" }).toString();
+    const body = await signedGet<T[]>(`${path}?${qs}`);
+    const batch = body.data ?? [];
+    rows.push(...batch);
+    total = body.pagination?.total ?? rows.length;
+    if (!batch.length || rows.length >= total) break;
+  }
+  return { rows, total };
+}
+
+export const dpmsHrms = {
+  async organizations(): Promise<HrmsOrganization[]> {
+    requireHrms();
+    return (await signedGet<HrmsOrganization[]>("/api/v1/integrations/directory/organizations")).data ?? [];
+  },
+  async departments(organizationId: string): Promise<HrmsDepartment[]> {
+    requireHrms();
+    const qs = new URLSearchParams({ organizationId }).toString();
+    return (await signedGet<HrmsDepartment[]>(`/api/v1/integrations/directory/departments?${qs}`)).data ?? [];
+  },
+  /** Leavers included. `updatedSince` reads only what changed since then. */
+  async employees(organizationId: string, updatedSince?: Date): Promise<{ rows: HrmsEmployee[]; total: number }> {
+    requireHrms();
+    return allPages<HrmsEmployee>("/api/v1/integrations/directory/employees", {
+      organizationId,
+      includeInactive: "true",
+      ...(updatedSince ? { updatedSince: updatedSince.toISOString() } : {}),
+    });
+  },
+  /** The size of an organization's roster, leavers included, without reading it. */
+  async employeeTotal(organizationId: string): Promise<number> {
+    requireHrms();
+    const qs = new URLSearchParams({ organizationId, includeInactive: "true", page: "1", limit: "1" }).toString();
+    const body = await signedGet<HrmsEmployee[]>(`/api/v1/integrations/directory/employees?${qs}`);
+    return body.pagination?.total ?? (body.data ?? []).length;
+  },
+  async employmentHistory(organizationId: string, updatedSince?: Date): Promise<{ rows: HrmsHistoryRow[]; total: number }> {
+    requireHrms();
+    return allPages<HrmsHistoryRow>("/api/v1/integrations/directory/employment-history", {
+      organizationId,
+      ...(updatedSince ? { updatedSince: updatedSince.toISOString() } : {}),
+    });
+  },
+};

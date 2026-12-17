@@ -14,6 +14,7 @@ import { startBackupWorker } from "./services/backupService.js";
 import { startMentorKpiWorker } from "./services/mentorKpiService.js";
 import pocketWebhookRoutes from "./routes/pocketWebhookRoutes.js";
 import { startPocketWorker } from "./services/pocketService.js";
+import { startDpmsWorker } from "./services/dpms/syncService.js";
 
 const app = express();
 
@@ -61,6 +62,8 @@ const start = async () => {
   startMentorKpiWorker();
   // Pocket recordings asked of Pocket every few minutes, while a key is set. POCKET_WORKER=false for a second process.
   startPocketWorker();
+  // DPMS: the organization read from HRMS once a day. DPMS_WORKER=false for a second process.
+  startDpmsWorker();
 };
 
 start();

@@ -11,6 +11,8 @@
     "check:traffic": "./scripts/traffic-check.sh",
     "check:backups": "./scripts/backups-check.sh",
     "check:pocket": "./scripts/pocket-check.sh",
+    "check:dpms": "./scripts/dpms-check.sh",
+    "dpms:migrate": "bun src/scripts/dpms-migrate.ts",
     "seed:local": "bun src/scripts/seed-local.ts",
     "build": "bun build src/index.ts --outdir dist --target bun"
   },

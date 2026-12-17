@@ -76,6 +76,19 @@ const envSchema = z.object({
   HRMS_ORG_ID:              z.string().default(""),
 
   /**
+   * DPMS, the performance system (Task 001, 2026-12-17). Its organization is
+   * read from HRMS: every HRMS organization, or only DPMS_HRMS_ORG_IDS (comma
+   * separated) when set. The Group has no HRMS record, so it is named here.
+   * The sync runs daily at DPMS_SYNC_TIME, Dubai time; DPMS_WORKER=false keeps
+   * a second process from running it too.
+   */
+  DPMS_TENANT:              z.string().default("delta"),
+  DPMS_GROUP_NAME:          z.string().default("Delta Group"),
+  DPMS_HRMS_ORG_IDS:        z.string().default(""),
+  DPMS_SYNC_TIME:           z.string().default("02:00"),
+  DPMS_WORKER:              z.string().default("true"),
+
+  /**
    * Lead traffic: the Meta lead sheet posts here, and the portal splits its
    * leads between the Delta and Draw CRMs.
    *

@@ -32,6 +32,7 @@ import rewardRoutes from "./rewardRoutes.js";
 import mentorKpiRoutes from "./mentorKpiRoutes.js";
 import reportOrgRoutes from "./reportOrgRoutes.js";
 import pocketRoutes from "./pocketRoutes.js";
+import dpmsRoutes from "./dpmsRoutes.js";
 
 const router = Router();
 
@@ -88,5 +89,8 @@ router.use("/pocket", pocketRoutes);
 router.get("/health", (_req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
+
+// DPMS, the performance system (Task 001, 2026-12-17): its HRMS sync. Root admins until DPMS grants exist.
+router.use("/dpms", dpmsRoutes);
 
 export default router;

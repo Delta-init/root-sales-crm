@@ -1,0 +1,149 @@
+import type { Response, NextFunction } from "express";
+import mongoose from "mongoose";
+import { env } from "../config/env.js";
+import { DpmsSyncRun, DpmsSyncItem } from "../models/dpms/syncModels.js";
+import { startSync } from "../services/dpms/syncService.js";
+import { hrmsSigningConfigured } from "../lib/hrmsClient.js";
+import { sendError, sendSuccess } from "../utils/response.js";
+import type { AuthenticatedRequest } from "../types/index.js";
+
+/**
+ * DPMS synchronization API (Task 001, phase 3, 2026-12-17). Root admins only
+ * until DPMS's own scoped grants arrive (phase 4); see dpmsRoutes.ts.
+ */
+
+const STALE_AFTER_MS = 26 * 60 * 60 * 1000;
+const tenant = () => env.DPMS_TENANT;
+
+const pageSize = (raw: unknown, max = 100) => Math.min(max, Math.max(1, Number(raw) || 20));
+
+/** GET /dpms/sync-status — the health line for the Overview and Sync screens. */
+export const syncStatus = async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const [lastSuccess, running, latest, openQuarantine, openReview] = await Promise.all([
+      DpmsSyncRun.findOne({ tenant: tenant(), source: "hrms", status: { $in: ["succeeded", "partial"] } }).sort({ finishedAt: -1 }).lean(),
+      DpmsSyncRun.findOne({ tenant: tenant(), source: "hrms", status: "running" }).lean(),
+      DpmsSyncRun.findOne({ tenant: tenant(), source: "hrms" }).sort({ startedAt: -1 }).lean(),
+      DpmsSyncItem.countDocuments({ tenant: tenant(), status: "open", kind: "quarantine" }),
+      DpmsSyncItem.countDocuments({ tenant: tenant(), status: "open", kind: "review" }),
+    ]);
+    const asOf = new Date();
+    sendSuccess(res, "DPMS sync status", {
+      as_of: asOf.toISOString(),
+      configured: hrmsSigningConfigured(),
+      source: "hrms",
+      lastSuccessAt: lastSuccess?.finishedAt ?? null,
+      stale: !lastSuccess?.finishedAt || asOf.getTime() - lastSuccess.finishedAt.getTime() > STALE_AFTER_MS,
+      running: running ? { id: running._id, startedAt: running.startedAt, mode: running.mode } : null,
+      latest,
+      open: { quarantined: openQuarantine, review: openReview },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** GET /dpms/sync-runs?status=&cursor=&limit= — newest first; cursor is the last row's id. */
+export const listRuns = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const filter: Record<string, unknown> = { tenant: tenant(), source: "hrms" };
+    const status = String(req.query.status ?? "");
+    if (status) {
+      if (!["running", "succeeded", "partial", "failed"].includes(status)) return sendError(res, "Unknown status", 400);
+      filter.status = status;
+    }
+    const cursor = String(req.query.cursor ?? "");
+    if (cursor) {
+      if (!mongoose.isValidObjectId(cursor)) return sendError(res, "Invalid cursor", 400);
+      filter._id = { $lt: new mongoose.Types.ObjectId(cursor) };
+    }
+    const limit = pageSize(req.query.limit);
+    const items = await DpmsSyncRun.find(filter).sort({ _id: -1 }).limit(limit + 1).lean();
+    const more = items.length > limit;
+    const page = items.slice(0, limit);
+    sendSuccess(res, "DPMS sync runs", {
+      items: page,
+      cursor: more ? String(page[page.length - 1]._id) : null,
+      as_of: new Date().toISOString(),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /dpms/sync-runs { mode?: "incremental" | "full", idempotency_key?: string }
+ * 202 with the run's id; it carries on in the background. The same key twice
+ * answers the first run (200) instead of starting another.
+ */
+export const triggerRun = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = (req.body ?? {}) as { mode?: unknown; idempotency_key?: unknown };
+    const mode = body.mode === undefined ? "incremental" : body.mode;
+    if (mode !== "incremental" && mode !== "full") return sendError(res, "mode is incremental or full", 422);
+    let key: string | null = null;
+    if (body.idempotency_key !== undefined) {
+      if (typeof body.idempotency_key !== "string" || !/^[\w.:-]{8,100}$/.test(body.idempotency_key)) {
+        return sendError(res, "idempotency_key is 8–100 letters, digits or . _ : -", 422);
+      }
+      key = body.idempotency_key;
+    }
+    // The person really at the keyboard, when a root admin is looking as somebody else.
+    const who = req.admin!.impersonatedBy ?? { id: req.admin!.adminId, email: req.admin!.email };
+    const { run, reused } = await startSync({
+      mode,
+      trigger: "manual",
+      requestedBy: new mongoose.Types.ObjectId(who.id),
+      requestedByEmail: who.email,
+      idempotencyKey: key,
+    });
+    sendSuccess(res, reused ? "That sync was already started" : "Sync started", { id: run._id, status: run.status, mode: run.mode }, reused ? 200 : 202);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** GET /dpms/sync-runs/:id — counts, reconciliation and the rows this run set aside. */
+export const getRun = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return sendError(res, "Sync run not found", 404);
+    const run = await DpmsSyncRun.findOne({ _id: req.params.id, tenant: tenant() }).lean();
+    if (!run) return sendError(res, "Sync run not found", 404);
+    const items = await DpmsSyncItem.find({ tenant: tenant(), lastRun: run._id }).sort({ lastSeenAt: -1 }).limit(500).lean();
+    sendSuccess(res, "DPMS sync run", { run, items });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** GET /dpms/sync-items?status=open&kind=quarantine|review&entity=&cursor=&limit= */
+export const listItems = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const filter: Record<string, unknown> = { tenant: tenant() };
+    const status = String(req.query.status ?? "open");
+    if (!["open", "resolved"].includes(status)) return sendError(res, "status is open or resolved", 400);
+    filter.status = status;
+    const kind = String(req.query.kind ?? "");
+    if (kind) {
+      if (!["quarantine", "review"].includes(kind)) return sendError(res, "kind is quarantine or review", 400);
+      filter.kind = kind;
+    }
+    const entity = String(req.query.entity ?? "");
+    if (entity) {
+      if (!["organization", "department", "employee", "history"].includes(entity)) return sendError(res, "Unknown entity", 400);
+      filter.entity = entity;
+    }
+    const cursor = String(req.query.cursor ?? "");
+    if (cursor) {
+      if (!mongoose.isValidObjectId(cursor)) return sendError(res, "Invalid cursor", 400);
+      filter._id = { $lt: new mongoose.Types.ObjectId(cursor) };
+    }
+    const limit = pageSize(req.query.limit, 200);
+    const items = await DpmsSyncItem.find(filter).sort({ _id: -1 }).limit(limit + 1).lean();
+    const more = items.length > limit;
+    const page = items.slice(0, limit);
+    sendSuccess(res, "DPMS sync items", { items: page, cursor: more ? String(page[page.length - 1]._id) : null, as_of: new Date().toISOString() });
+  } catch (error) {
+    next(error);
+  }
+};
