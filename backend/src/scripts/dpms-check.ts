@@ -491,6 +491,41 @@ eq("01:00 in Dubai waits for 02:00 the same night", nextDailySlot("02:00", new D
 eq("02:30 waits for tomorrow", nextDailySlot("02:00", new Date("2026-12-17T22:30:00Z"))?.toISOString(), "2026-12-18T22:00:00.000Z");
 eq("a time that isn't one is refused", nextDailySlot("25:00"), null);
 
+step("13. What the screens read");
+const R = await import("../services/dpms/readService.js");
+const ov = await R.overview(new Date());
+eq("the overview counts two companies", ov.totals.companies, 2);
+eq("and every person once", ov.totals.employees, await M.DpmsEmployee.countDocuments({}));
+eq("current staff leaves out who has left", ov.totals.active, ov.totals.employees - (await M.DpmsEmployee.countDocuments({ employmentStatus: { $in: ["resigned", "terminated"] } })));
+const alphaNode = ov.companies.find((c) => c.name === "Alpha Academy");
+const alphaPeople = (await R.employees(new Date(), { company: alphaNode!.id, status: "all", limit: 200 })).total;
+eq("a company's count matches its list of people", alphaNode?.counts.employees, alphaPeople);
+const tree = await R.organizations(new Date(), { company: alphaNode!.id });
+check("the tree for one company holds only it, the Group and what is under it", tree.items.every((n) => n.type === "GROUP" || n.id === alphaNode!.id || n.parentId !== null) && !tree.items.some((n) => n.name === "Beta Bangalore"));
+const salesNode = tree.items.find((n) => n.name === "Sales");
+eq("a department counts its people", salesNode?.counts.employees, (await R.employees(new Date(), { department: salesNode!.id, status: "all", limit: 200 })).total);
+const past = await R.employees(new Date("2024-12-01T23:59:59Z"), { q: "asha", status: "all" });
+eq("as of 1 December 2024, Asha is in Sales", past.items[0]?.department?.name, "Sales");
+eq("as an Executive", past.items[0]?.designation, "Executive");
+eq("today she is Team Lead in Marketing", (await R.employees(new Date(), { q: "asha" })).items.map((e) => `${e.designation} / ${e.department?.name}`)[0], "Team Lead / Marketing");
+const early = await R.organizations(new Date("2024-12-01T23:59:59Z"), {});
+check("a day before DPMS recorded the structure says so", !!early.assumedBefore && early.items.some((n) => n.assumed));
+const leftOnly = await R.employees(new Date(), { status: "left" });
+check("the status filter keeps to people who left", leftOnly.items.length > 0 && leftOnly.items.every((e) => e.left));
+const paged = await R.employees(new Date(), { status: "all", limit: 3 });
+check("the list pages", paged.items.length === 3 && paged.cursor === "3" && paged.total > 3);
+const detail = await R.employee(String((await person("e1"))!._id));
+eq("a person's page lists every period", detail.assignments.filter((x) => !x.superseded).length, (await active("e1")).length);
+let badDay: { statusCode?: number } | null = null;
+try { R.parseAsOf("17/12/2026"); } catch (e) { badDay = e as { statusCode?: number }; }
+eq("a date that isn't YYYY-MM-DD is refused", badDay?.statusCode, 400);
+const future = R.parseAsOf("2999-01-01");
+check("a future day is read as now", future.getTime() <= Date.now());
+const aud = await R.auditEvents({ action: "sync" });
+check("the audit filters by kind of action", aud.items.length > 0 && aud.items.every((x) => x.action.startsWith("sync.")));
+const audEmp = await R.auditEvents({ entity_type: "employee" });
+check("and names the person an entry is about", audEmp.items.length > 0 && audEmp.items.every((x) => !!x.entityName));
+
 const cols = (await mongoose.connection.db!.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name);
 check("every collection made is named dpms_*", cols.length > 0 && cols.every((c) => c.startsWith("dpms_")), cols.join(", "));
 

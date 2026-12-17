@@ -1,0 +1,132 @@
+"use client";
+
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, CheckCircle2, LayoutDashboard, Loader2, XCircle } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { useAsOf } from "@/components/dpms/DpmsShell";
+import { AsOfPicker, EmptyState, FreshnessBanner, PageHeader, QueryState, Stat, StatGridSkeleton, useSyncStatus } from "@/components/dpms/parts";
+import { ago, get, when, type Overview } from "@/components/dpms/api";
+
+const LEVELS = [
+  ["GROUP", "Group"], ["COMPANY", "Company"], ["DEPARTMENT", "Department"], ["TEAM", "Team"], ["EMPLOYEE", "Employee"],
+] as const;
+
+export default function DpmsOverviewPage() {
+  const { param, asOf } = useAsOf();
+  const q = useQuery({ queryKey: ["dpms", "overview", param], queryFn: () => get<Overview>("/overview", { as_of: param }) });
+  const sync = useSyncStatus();
+  const o = q.data;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader icon={LayoutDashboard} title="Overview" description="The whole group as HRMS has it: companies, departments, teams and people, on the day you pick.">
+        <AsOfPicker />
+      </PageHeader>
+      <FreshnessBanner assumedBefore={o?.assumedBefore} />
+      {q.isLoading ? <StatGridSkeleton /> : <QueryState query={q} what="the overview" retry={() => q.refetch()} />}
+
+      {o && (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <Stat label="Companies" value={o.totals.companies} />
+            <Stat label="Departments" value={o.totals.departments} />
+            <Stat label="Teams" value={o.totals.teams} />
+            <Stat label="People" value={o.totals.employees} hint="Counted once each" />
+            <Stat label="Current staff" value={o.totals.active} hint={o.totals.employees - o.totals.active ? `${o.totals.employees - o.totals.active} ${o.totals.employees - o.totals.active === 1 ? "has" : "have"} left` : undefined} />
+          </div>
+          {(o.totals.unassigned > 0 || o.totals.missing > 0) && (
+            <div className="flex flex-wrap gap-2 text-sm">
+              {o.totals.unassigned > 0 && <Badge variant="warning">{o.totals.unassigned} with no department or role on this day</Badge>}
+              {o.totals.missing > 0 && <Badge variant="warning">{o.totals.missing} no longer returned by HRMS</Badge>}
+            </div>
+          )}
+
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <Card>
+              <CardHeader className="pb-2"><CardTitle className="text-base">Companies</CardTitle></CardHeader>
+              <CardContent>
+                {o.companies.length === 0 ? (
+                  <EmptyState title="No companies yet">They appear after the first sync from HRMS.</EmptyState>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b text-left text-xs text-muted-foreground">
+                          <th className="py-2 pr-3 font-normal">Company</th>
+                          <th className="py-2 pr-3 text-right font-normal">Departments</th>
+                          <th className="py-2 pr-3 text-right font-normal">Teams</th>
+                          <th className="py-2 pr-3 text-right font-normal">People</th>
+                          <th className="py-2 pr-3 text-right font-normal">Current</th>
+                          <th className="py-2" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {o.companies.map((c) => (
+                          <tr key={c.id} className="border-b last:border-0">
+                            <td className="py-2.5 pr-3">
+                              <span className="font-medium">{c.name}</span>
+                              {c.status === "inactive" && <Badge variant="secondary" className="ml-2">Inactive</Badge>}
+                              {c.missing && <Badge variant="warning" className="ml-2">Not in HRMS</Badge>}
+                            </td>
+                            <td className="py-2.5 pr-3 text-right tabular-nums">{c.counts.departments}</td>
+                            <td className="py-2.5 pr-3 text-right tabular-nums">{c.counts.teams}</td>
+                            <td className="py-2.5 pr-3 text-right tabular-nums">{c.counts.employees}</td>
+                            <td className="py-2.5 pr-3 text-right tabular-nums">{c.counts.active}</td>
+                            <td className="py-2.5 text-right">
+                              <Link href={`/dpms/organization?company=${c.id}`} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                                Open <ArrowRight className="h-3 w-3" />
+                              </Link>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            <div className="space-y-6">
+              <Card>
+                <CardHeader className="pb-2"><CardTitle className="text-base">HRMS sync</CardTitle></CardHeader>
+                <CardContent className="space-y-2 text-sm">
+                  {sync.data?.running ? (
+                    <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Syncing now…</p>
+                  ) : sync.data?.latest ? (
+                    <p className="flex items-center gap-2">
+                      {sync.data.latest.status === "succeeded" ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <XCircle className="h-4 w-4 text-amber-500" />}
+                      Last run {sync.data.latest.status === "succeeded" ? "succeeded" : sync.data.latest.status}, {ago(sync.data.latest.startedAt)}
+                    </p>
+                  ) : (
+                    <p className="text-muted-foreground">No sync has run yet.</p>
+                  )}
+                  {sync.data?.lastSuccessAt && <p className="text-muted-foreground">Last success {when(sync.data.lastSuccessAt)}</p>}
+                  {sync.data && (sync.data.open.quarantined > 0 || sync.data.open.review > 0) && (
+                    <p className="text-muted-foreground">{sync.data.open.quarantined} rows set aside · {sync.data.open.review} to review</p>
+                  )}
+                  <Link href="/dpms/sync" className="inline-flex items-center gap-1 pt-1 text-xs text-primary hover:underline">Open HRMS sync <ArrowRight className="h-3 w-3" /></Link>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2"><CardTitle className="text-base">Assessment levels</CardTitle></CardHeader>
+                <CardContent>
+                  <ul className="space-y-1.5 text-sm">
+                    {LEVELS.map(([key, label]) => (
+                      <li key={key} className="flex justify-between">
+                        <span className="text-muted-foreground">{label}</span>
+                        <span className="tabular-nums">{o.subjects[key] ?? 0}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-3 text-xs text-muted-foreground">Everything that can later be given a scorecard. Made from HRMS, so no company or department is hardcoded. Counted today, not as of {asOf}.</p>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

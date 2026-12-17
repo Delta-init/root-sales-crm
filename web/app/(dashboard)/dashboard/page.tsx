@@ -24,6 +24,7 @@ import { cn, timeIn } from "@/lib/utils";
 import { useAuth } from "@/providers/AuthProvider";
 import { WalletCard } from "@/components/wallet/WalletCard";
 import { ReportOrgCard } from "@/components/report-org/ReportOrgCard";
+import { DpmsCard } from "@/components/dpms/DpmsCard";
 import { keptToOffice, mayOpenReportOrg, type Organization, type TargetKind } from "@/lib/types";
 
 const containerVariants = {
@@ -209,6 +210,12 @@ export default function DashboardPage() {
           {mayOpenReportOrg(admin) && (
             <motion.div variants={itemVariants}>
               <ReportOrgCard officeOnly={keptToOffice(admin)} />
+            </motion.div>
+          )}
+          {/* The Performance Org (DPMS): also an org inside Root (2026-12-17). Root admins until its permissions exist. */}
+          {admin?.role === "root_admin" && (
+            <motion.div variants={itemVariants}>
+              <DpmsCard />
             </motion.div>
           )}
           {orgs.map((org) => {

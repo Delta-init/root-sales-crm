@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { env } from "../config/env.js";
 import { DpmsSyncRun, DpmsSyncItem } from "../models/dpms/syncModels.js";
 import { startSync } from "../services/dpms/syncService.js";
+import * as read from "../services/dpms/readService.js";
 import { hrmsSigningConfigured } from "../lib/hrmsClient.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
@@ -147,3 +148,28 @@ export const listItems = async (req: AuthenticatedRequest, res: Response, next: 
     next(error);
   }
 };
+
+/* ── The Performance Org's read screens (2026-12-17) ───────────────────────── */
+
+
+type Handler = (req: AuthenticatedRequest) => Promise<unknown>;
+const answer = (message: string, fn: Handler) => async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    sendSuccess(res, message, await fn(req));
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** GET /dpms/overview?as_of= */
+export const getOverview = answer("DPMS overview", (req) => read.overview(read.parseAsOf(req.query.as_of)));
+/** GET /dpms/organizations?as_of=&company=&status= */
+export const getOrganizations = answer("DPMS organization", (req) => read.organizations(read.parseAsOf(req.query.as_of), req.query));
+/** GET /dpms/facets?as_of= — the values the Employees filters offer. */
+export const getFacets = answer("DPMS filters", (req) => read.facets(read.parseAsOf(req.query.as_of)));
+/** GET /dpms/employees?as_of=&company=&department=&team=&designation=&status=&q=&cursor=&limit= */
+export const getEmployees = answer("DPMS employees", (req) => read.employees(read.parseAsOf(req.query.as_of), req.query as Record<string, unknown>));
+/** GET /dpms/employees/:id */
+export const getEmployee = answer("DPMS employee", (req) => read.employee(req.params.id));
+/** GET /dpms/audit-events?action=&entity_type=&actor=&from=&to=&cursor= */
+export const getAuditEvents = answer("DPMS audit", (req) => read.auditEvents(req.query as Record<string, unknown>));
