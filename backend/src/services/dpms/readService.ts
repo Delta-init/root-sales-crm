@@ -48,6 +48,10 @@ const inForce = (t: Date) => ({
 
 export interface StructureNode {
   id: string;
+  /** The record's id in HRMS: the organization or department id. Teams have none in HRMS (see hrmsIdKind). */
+  hrmsId: string;
+  /** "hrms": HRMS's own id. "derived": a team, which HRMS keeps only as a name, identified by its department's HRMS id and that name. "dpms": the Group. */
+  hrmsIdKind: "hrms" | "derived" | "dpms";
   type: UnitType;
   name: string;
   code: string;
@@ -105,10 +109,15 @@ async function structureAt(t: Date): Promise<Structure> {
     return out;
   };
 
+  /** A team's id is "<parent's DPMS id>:<name>"; shown with the parent's HRMS id instead, which people can look up. */
+  const teamDept = (u: IDpmsOrgUnit) => unitMap.get(u.sourceId.split(":")[0])?.sourceId ?? "?";
+
   // A unit is in the structure on the day if it is the Group or has a parent then.
   const present = units.filter((u) => u.type === "GROUP" || parentOf.has(String(u._id)));
   const nodes: StructureNode[] = present.map((u) => ({
     id: String(u._id),
+    hrmsId: u.sourceSystem === "hrms-team" ? `${teamDept(u)}:${u.sourceId.split(":").slice(1).join(":")}` : u.sourceId,
+    hrmsIdKind: u.sourceSystem === "hrms" ? "hrms" : u.sourceSystem === "hrms-team" ? "derived" : "dpms",
     type: u.type,
     name: u.name,
     code: u.code,
@@ -169,6 +178,8 @@ export async function overview(t: Date) {
   ]);
   return {
     as_of: t.toISOString(),
+    /** True when the day asked is before today: the counts are that day's, the assessment subjects today's. */
+    historical: t.getTime() < Date.now() - 60_000,
     assumedBefore: s.firstRecorded && t < s.firstRecorded ? s.firstRecorded.toISOString() : null,
     group,
     totals: {
@@ -210,10 +221,16 @@ export async function organizations(t: Date, q: { company?: unknown; status?: un
 export async function facets(t: Date) {
   const s = await structureAt(t);
   const pick = (type: UnitType[]) =>
-    s.nodes.filter((n) => type.includes(n.type)).map((n) => ({
-      id: n.id, name: n.name, companyId: s.ancestors(n.id).find((a) => s.byId.get(a)?.type === "COMPANY") ?? null,
-      departmentId: n.type === "TEAM" ? s.ancestors(n.id).find((a) => s.byId.get(a)?.type === "DEPARTMENT") ?? null : null,
-    })).sort((a, b) => a.name.localeCompare(b.name));
+    s.nodes.filter((n) => type.includes(n.type)).map((n) => {
+      const companyId = s.ancestors(n.id).find((a) => s.byId.get(a)?.type === "COMPANY") ?? null;
+      const departmentId = n.type === "TEAM" ? s.ancestors(n.id).find((a) => s.byId.get(a)?.type === "DEPARTMENT") ?? null : null;
+      return {
+        id: n.id, hrmsId: n.hrmsId, name: n.name, companyId, departmentId,
+        // Names repeat (a Sales department in each company, a Team North in two departments); the label says which.
+        companyName: companyId ? s.byId.get(companyId)?.name ?? null : null,
+        departmentName: departmentId ? s.byId.get(departmentId)?.name ?? null : null,
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name));
   const designations = await DpmsDesignation.find({ tenant: tenant() }).sort({ name: 1 }).select("name").lean();
   return {
     companies: pick(["COMPANY"]),
@@ -225,6 +242,8 @@ export async function facets(t: Date) {
 
 export interface EmployeeRow {
   id: string;
+  /** The employee's id in HRMS: what DPMS matches them on. */
+  hrmsId: string;
   employeeCode: string;
   name: string;
   status: string;
@@ -279,6 +298,7 @@ export async function employees(t: Date, q: Record<string, unknown>) {
     const mgr = a?.manager ? s.employees.get(String(a.manager)) : null;
     const row: EmployeeRow = {
       id: String(p._id),
+      hrmsId: p.sourceId,
       employeeCode: p.employeeCode,
       name: p.name,
       status: p.employmentStatus,
@@ -320,10 +340,11 @@ export async function employee(id: string) {
     (await DpmsEmployee.find({ _id: { $in: all.map((a) => a.manager).filter(Boolean) } }).select("name").lean()).map((m) => [String(m._id), m.name]),
   );
   const name = (m: Map<string, string>, v: unknown) => (v ? m.get(String(v)) ?? null : null);
-  const audit = await DpmsAudit.find({ tenant: tenant(), entityType: "employee", entityId: String(p._id) }).sort({ at: -1 }).limit(50).lean();
+  const audit = await humanise(await DpmsAudit.find({ tenant: tenant(), entityType: "employee", entityId: String(p._id) }).sort({ at: -1 }).limit(50).lean());
   return {
     employee: {
       id: String(p._id),
+      hrmsId: p.sourceId,
       employeeCode: p.employeeCode,
       name: p.name,
       status: p.employmentStatus,
@@ -349,6 +370,57 @@ export async function employee(id: string) {
     })),
     audit,
   };
+}
+
+/** One field of an audit entry, with ids turned into the names people know. */
+export interface AuditChange { field: string; before: unknown; after: unknown }
+
+const ID_FIELDS: Record<string, "unitById" | "deptByHrms" | "empByHrms"> = {
+  company: "unitById", parent: "unitById", department: "unitById", departmentSourceId: "deptByHrms", managerSourceId: "empByHrms",
+};
+
+/** Before and after as a list of changes, with DPMS and HRMS ids replaced by names wherever the record is known. */
+async function humanise<T extends { before: Record<string, unknown> | null; after: Record<string, unknown> | null }>(items: T[]): Promise<(T & { changes: AuditChange[] })[]> {
+  const want = { unitById: new Set<string>(), deptByHrms: new Set<string>(), empByHrms: new Set<string>() };
+  for (const a of items) {
+    for (const side of [a.before, a.after]) {
+      for (const [k, raw] of Object.entries(side ?? {})) {
+        const kind = ID_FIELDS[k];
+        const v = raw instanceof mongoose.Types.ObjectId ? String(raw) : raw;
+        if (kind && typeof v === "string" && v) want[kind].add(v);
+      }
+    }
+  }
+  const units = await DpmsOrgUnit.find({ _id: { $in: [...want.unitById].filter((i) => mongoose.isValidObjectId(i)) } }).select("name").lean();
+  const depts = await DpmsOrgUnit.find({ tenant: tenant(), sourceSystem: "hrms", type: { $in: ["DEPARTMENT", "SUBDEPARTMENT"] }, sourceId: { $in: [...want.deptByHrms] } }).select("name sourceId").lean();
+  const emps = await DpmsEmployee.find({ tenant: tenant(), sourceId: { $in: [...want.empByHrms] } }).select("name sourceId").lean();
+  // Department names repeat across companies (each has its Sales), so a department is named with its company.
+  const deptLinks = await DpmsOrgLink.find({ tenant: tenant(), child: { $in: depts.map((d) => d._id) }, primary: true }).sort({ validFrom: -1 }).lean();
+  const parentOf = new Map<string, string>();
+  for (const l of deptLinks) if (!parentOf.has(String(l.child))) parentOf.set(String(l.child), String(l.parent));
+  const parents = new Map((await DpmsOrgUnit.find({ _id: { $in: [...new Set(parentOf.values())] } }).select("name").lean()).map((u) => [String(u._id), u.name]));
+  const names = {
+    unitById: new Map(units.map((u) => [String(u._id), u.name])),
+    deptByHrms: new Map(depts.map((d) => {
+      const company = parents.get(parentOf.get(String(d._id)) ?? "");
+      return [d.sourceId, company ? `${d.name} (${company})` : d.name];
+    })),
+    empByHrms: new Map(emps.map((e) => [e.sourceId, e.name])),
+  };
+  const show = (k: string, raw: unknown) => {
+    // Entries written before ids were stored as text hold database ids; they read the same.
+    const v = raw instanceof mongoose.Types.ObjectId ? String(raw) : raw;
+    const kind = ID_FIELDS[k];
+    if (!kind || typeof v !== "string" || !v) return v;
+    return names[kind].get(v) ?? `Unknown (${v})`;
+  };
+  return items.map((a) => {
+    const fields = [...new Set([...Object.keys(a.before ?? {}), ...Object.keys(a.after ?? {})])];
+    return {
+      ...a,
+      changes: fields.map((f) => ({ field: f, before: show(f, a.before?.[f] ?? null), after: show(f, a.after?.[f] ?? null) })),
+    };
+  });
 }
 
 /** GET /dpms/audit-events */
@@ -387,7 +459,7 @@ export async function auditEvents(q: Record<string, unknown>) {
     ...(await DpmsEmployee.find({ _id: { $in: empIds.filter((i) => mongoose.isValidObjectId(i)) } }).select("name").lean()).map((e) => [String(e._id), e.name] as [string, string]),
   ]);
   return {
-    items: page.map((a) => ({ ...a, entityName: names.get(a.entityId) ?? null })),
+    items: await humanise(page.map((a) => ({ ...a, entityName: names.get(a.entityId) ?? null }))),
     cursor: more ? String(page[page.length - 1]._id) : null,
     as_of: new Date().toISOString(),
   };

@@ -1,7 +1,7 @@
 import type { Response, NextFunction } from "express";
 import mongoose from "mongoose";
 import { env } from "../config/env.js";
-import { DpmsSyncRun, DpmsSyncItem } from "../models/dpms/syncModels.js";
+import { DpmsSyncRun, DpmsSyncItem, outcomeOf, warningsOf, type IDpmsSyncRun } from "../models/dpms/syncModels.js";
 import { startSync } from "../services/dpms/syncService.js";
 import * as read from "../services/dpms/readService.js";
 import { hrmsSigningConfigured } from "../lib/hrmsClient.js";
@@ -18,11 +18,19 @@ const tenant = () => env.DPMS_TENANT;
 
 const pageSize = (raw: unknown, max = 100) => Math.min(max, Math.max(1, Number(raw) || 20));
 
+/** Every run with its outcome and warnings, worked out for runs saved before those were stored. */
+const withOutcome = <T extends Pick<IDpmsSyncRun, "status"> & Partial<IDpmsSyncRun>>(r: T) => ({
+  ...r,
+  outcome: outcomeOf(r),
+  warnings: r.warnings?.length ? r.warnings : warningsOf(r),
+});
+
 /** GET /dpms/sync-status — the health line for the Overview and Sync screens. */
 export const syncStatus = async (_req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   try {
     const [lastSuccess, running, latest, openQuarantine, openReview] = await Promise.all([
-      DpmsSyncRun.findOne({ tenant: tenant(), source: "hrms", status: { $in: ["succeeded", "partial"] } }).sort({ finishedAt: -1 }).lean(),
+      // Successful, with or without warnings. A run where a company failed isn't a success for the screens.
+      DpmsSyncRun.findOne({ tenant: tenant(), source: "hrms", status: "succeeded" }).sort({ finishedAt: -1 }).lean(),
       DpmsSyncRun.findOne({ tenant: tenant(), source: "hrms", status: "running" }).lean(),
       DpmsSyncRun.findOne({ tenant: tenant(), source: "hrms" }).sort({ startedAt: -1 }).lean(),
       DpmsSyncItem.countDocuments({ tenant: tenant(), status: "open", kind: "quarantine" }),
@@ -36,7 +44,7 @@ export const syncStatus = async (_req: AuthenticatedRequest, res: Response, next
       lastSuccessAt: lastSuccess?.finishedAt ?? null,
       stale: !lastSuccess?.finishedAt || asOf.getTime() - lastSuccess.finishedAt.getTime() > STALE_AFTER_MS,
       running: running ? { id: running._id, startedAt: running.startedAt, mode: running.mode } : null,
-      latest,
+      latest: latest ? withOutcome(latest) : null,
       open: { quarantined: openQuarantine, review: openReview },
     });
   } catch (error) {
@@ -63,7 +71,7 @@ export const listRuns = async (req: AuthenticatedRequest, res: Response, next: N
     const more = items.length > limit;
     const page = items.slice(0, limit);
     sendSuccess(res, "DPMS sync runs", {
-      items: page,
+      items: page.map(withOutcome),
       cursor: more ? String(page[page.length - 1]._id) : null,
       as_of: new Date().toISOString(),
     });
@@ -111,7 +119,7 @@ export const getRun = async (req: AuthenticatedRequest, res: Response, next: Nex
     const run = await DpmsSyncRun.findOne({ _id: req.params.id, tenant: tenant() }).lean();
     if (!run) return sendError(res, "Sync run not found", 404);
     const items = await DpmsSyncItem.find({ tenant: tenant(), lastRun: run._id }).sort({ lastSeenAt: -1 }).limit(500).lean();
-    sendSuccess(res, "DPMS sync run", { run, items });
+    sendSuccess(res, "DPMS sync run", { run: withOutcome(run), items });
   } catch (error) {
     next(error);
   }

@@ -3,9 +3,14 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ACTION_LABEL, when, type AuditEvent } from "./api";
+import { ACTION_LABEL, FIELD_LABEL, showValue, when, type AuditChange, type AuditEvent } from "./api";
 
-const show = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
+/** The changes as the API words them, or worked out here from an API from before it did. */
+const changesOf = (a: AuditEvent): AuditChange[] =>
+  a.changes ??
+  Array.from(new Set(Object.keys(a.before ?? {}).concat(Object.keys(a.after ?? {})))).map((f) => ({
+    field: f, before: a.before?.[f] ?? null, after: a.after?.[f] ?? null,
+  }));
 
 /** Each entry, with its before and after opened on a click. */
 export function AuditList({ items, compact = false }: { items: AuditEvent[]; compact?: boolean }) {
@@ -13,8 +18,10 @@ export function AuditList({ items, compact = false }: { items: AuditEvent[]; com
   return (
     <ul className="divide-y">
       {items.map((a) => {
-        const fields = Array.from(new Set(Object.keys(a.before ?? {}).concat(Object.keys(a.after ?? {}))));
-        const expandable = fields.length > 0 || !!a.reason;
+        const changes = changesOf(a);
+        // A record made or a run finished has no "before": its values are shown alone.
+        const onlyAfter = changes.every((c) => c.before === null || c.before === undefined);
+        const expandable = changes.length > 0 || !!a.reason;
         const isOpen = open === a._id;
         return (
           <li key={a._id} className="py-2.5 text-sm">
@@ -37,29 +44,29 @@ export function AuditList({ items, compact = false }: { items: AuditEvent[]; com
             {isOpen && (
               <div className="ml-6 mt-2 space-y-2">
                 {a.reason && <p className="text-xs text-muted-foreground">Reason: {a.reason}</p>}
-                {fields.length > 0 && (
+                {changes.length > 0 && (
                   <div className="overflow-x-auto rounded-md border">
                     <table className="w-full text-xs">
                       <thead>
                         <tr className="border-b text-left text-muted-foreground">
                           <th className="px-3 py-1.5 font-normal">Field</th>
-                          <th className="px-3 py-1.5 font-normal">Before</th>
-                          <th className="px-3 py-1.5 font-normal">After</th>
+                          {!onlyAfter && <th className="px-3 py-1.5 font-normal">Before</th>}
+                          <th className="px-3 py-1.5 font-normal">{onlyAfter ? "Value" : "After"}</th>
                         </tr>
                       </thead>
-                      <tbody className="font-mono">
-                        {fields.map((f) => (
-                          <tr key={f} className="border-b last:border-0">
-                            <td className="px-3 py-1.5 font-sans text-muted-foreground">{f}</td>
-                            <td className="px-3 py-1.5 text-destructive">{show(a.before?.[f])}</td>
-                            <td className="px-3 py-1.5 text-emerald-600 dark:text-emerald-400">{show(a.after?.[f])}</td>
+                      <tbody>
+                        {changes.map((c) => (
+                          <tr key={c.field} className="border-b last:border-0">
+                            <td className="px-3 py-1.5 text-muted-foreground">{FIELD_LABEL[c.field] ?? c.field}</td>
+                            {!onlyAfter && <td className="px-3 py-1.5 text-destructive">{showValue(c.field, c.before)}</td>}
+                            <td className={cn("px-3 py-1.5", !onlyAfter && "text-emerald-600 dark:text-emerald-400")}>{showValue(c.field, c.after)}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 )}
-                <p className="text-[11px] text-muted-foreground/70">Run {a.correlationId || "—"}</p>
+                <p className="text-[11px] text-muted-foreground/70">Sync run reference {a.correlationId || "—"}</p>
               </div>
             )}
           </li>

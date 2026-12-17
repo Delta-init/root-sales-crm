@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CalendarDays, Info, Loader2, Lock, RotateCcw, ServerCrash } from "lucide-react";
+import { AlertTriangle, CalendarDays, History, Info, Loader2, Lock, RotateCcw, ServerCrash } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -88,7 +88,7 @@ export function QueryState({ query, what, retry }: { query: { isLoading: boolean
   if (isForbidden(query.error)) {
     return (
       <Notice icon={Lock} title="Not yours to open">
-        The Performance Org is for root admins while its permissions are being built.
+        DPMS is for root admins while its permissions are being built.
       </Notice>
     );
   }
@@ -140,6 +140,25 @@ export const useSyncStatus = () =>
     queryFn: () => get<SyncStatus>("/sync-status"),
     refetchInterval: (q) => ((q.state.data as SyncStatus | undefined)?.running ? 2000 : 60_000),
   });
+
+/**
+ * Said on Overview, Organization and Employees alike whenever the day picked isn't today, so nobody mistakes a
+ * past day's figures for today's.
+ */
+export function HistoricalBanner() {
+  const { asOf, today, setAsOf } = useAsOf();
+  if (asOf === today) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
+      <History className="h-4 w-4 shrink-0 text-primary" />
+      <span>
+        <span className="font-medium">Historical view: {day(`${asOf}T12:00:00Z`)}.</span>{" "}
+        <span className="text-muted-foreground">Units and people are shown as they were on that day. Employment status is today&apos;s; HRMS doesn&apos;t date it.</span>
+      </span>
+      <Button variant="outline" size="sm" className="ml-auto h-7" onClick={() => setAsOf(today)}>Back to today</Button>
+    </div>
+  );
+}
 
 /** A line above the figures when they may be out of date, or when the day asked is before DPMS's records. */
 export function FreshnessBanner({ assumedBefore }: { assumedBefore?: string | null }) {

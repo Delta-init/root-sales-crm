@@ -9,7 +9,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAsOf } from "@/components/dpms/DpmsShell";
-import { AsOfPicker, EmptyState, FreshnessBanner, PageHeader, QueryState, selectClass } from "@/components/dpms/parts";
+import { AsOfPicker, EmptyState, FreshnessBanner, HistoricalBanner, PageHeader, QueryState, selectClass } from "@/components/dpms/parts";
 import { get, TYPE_LABEL, type StructureNode } from "@/components/dpms/api";
 import { cn } from "@/lib/utils";
 
@@ -71,6 +71,7 @@ function Organization() {
       <PageHeader icon={Building2} title="Organization" description="Group, companies, departments and teams, as HRMS had them on the day you pick. People are counted once each, under every unit above them.">
         <AsOfPicker />
       </PageHeader>
+      <HistoricalBanner />
       <FreshnessBanner assumedBefore={q.data?.assumedBefore} />
 
       <div className="flex flex-wrap items-center gap-2">
@@ -103,10 +104,11 @@ function Organization() {
                   <tr className="border-b text-left text-xs text-muted-foreground">
                     <th className="px-4 py-2.5 font-normal">Unit</th>
                     <th className="px-3 py-2.5 font-normal">Type</th>
+                    <th className="px-3 py-2.5 font-normal">HRMS ID</th>
                     <th className="px-3 py-2.5 text-right font-normal">Departments</th>
                     <th className="px-3 py-2.5 text-right font-normal">Teams</th>
                     <th className="px-3 py-2.5 text-right font-normal">People</th>
-                    <th className="px-3 py-2.5 text-right font-normal">Current</th>
+                    <th className="px-3 py-2.5 text-right font-normal" title="Status today">Still employed</th>
                     <th className="px-4 py-2.5" />
                   </tr>
                 </thead>
@@ -140,6 +142,18 @@ function Organization() {
                           </div>
                         </td>
                         <td className="px-3 py-2 text-muted-foreground">{TYPE_LABEL[n.type]}</td>
+                        <td className="max-w-[11rem] px-3 py-2">
+                          {n.hrmsIdKind === "dpms" ? (
+                            <span className="text-xs text-muted-foreground">DPMS only</span>
+                          ) : (
+                            <span
+                              className="block truncate font-mono text-[11px] text-muted-foreground"
+                              title={n.hrmsIdKind === "derived" ? `HRMS has no team records. Identified by its department's HRMS ID and the team name: ${n.hrmsId}` : n.hrmsId}
+                            >
+                              {n.hrmsIdKind === "derived" ? "derived · " : ""}{n.hrmsId}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-right tabular-nums">{n.type === "GROUP" || n.type === "COMPANY" ? n.counts.departments : ""}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{n.type === "TEAM" ? "" : n.counts.teams}</td>
                         <td className="px-3 py-2 text-right tabular-nums">{n.counts.employees}</td>

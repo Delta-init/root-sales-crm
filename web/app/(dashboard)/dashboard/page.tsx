@@ -212,7 +212,7 @@ export default function DashboardPage() {
               <ReportOrgCard officeOnly={keptToOffice(admin)} />
             </motion.div>
           )}
-          {/* The Performance Org (DPMS): also an org inside Root (2026-12-17). Root admins until its permissions exist. */}
+          {/* DPMS — Delta Performance Management System: also an org inside Root (2026-12-17). Root admins until its permissions exist. */}
           {admin?.role === "root_admin" && (
             <motion.div variants={itemVariants}>
               <DpmsCard />

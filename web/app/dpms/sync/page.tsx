@@ -10,14 +10,7 @@ import { Button } from "@/components/ui/button";
 import { api, apiErrorMessage } from "@/lib/axios";
 import { cn } from "@/lib/utils";
 import { EmptyState, Notice, PageHeader, QueryState, Stat, StatGridSkeleton, selectClass, useSyncStatus } from "@/components/dpms/parts";
-import { ago, ERROR_LABEL, get, when, type Page, type SyncItem, type SyncRun } from "@/components/dpms/api";
-
-const RUN_STATUS: Record<SyncRun["status"], { label: string; variant: "success" | "warning" | "destructive" | "secondary" }> = {
-  succeeded: { label: "Succeeded", variant: "success" },
-  partial: { label: "Partly done", variant: "warning" },
-  failed: { label: "Failed", variant: "destructive" },
-  running: { label: "Running", variant: "secondary" },
-};
+import { ago, ERROR_LABEL, get, OUTCOME, when, type Page, type SyncItem, type SyncRun } from "@/components/dpms/api";
 
 const ENTITY: Record<SyncItem["entity"], string> = { organization: "Company", department: "Department", employee: "Employee", history: "History" };
 
@@ -59,7 +52,7 @@ export default function SyncPage() {
     <div className="space-y-6">
       <PageHeader icon={RefreshCw} title="HRMS sync" description="DPMS reads companies, departments, people and their history from HRMS every night at 02:00 Dubai time. Bad rows are set aside with a reason; nothing is deleted.">
         {running ? (
-          <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Syncing…</span>
+          <span className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> In progress…</span>
         ) : (
           <>
             <Button variant="outline" size="sm" disabled={start.isPending || !s?.configured} onClick={() => start.mutate("incremental")}>
@@ -82,7 +75,7 @@ export default function SyncPage() {
       {s && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            <Stat label="Last success" value={s.lastSuccessAt ? ago(s.lastSuccessAt) : "Never"} hint={s.lastSuccessAt ? when(s.lastSuccessAt) : undefined} tone={s.stale ? "warn" : undefined} />
+            <Stat label="Last successful sync" value={s.lastSuccessAt ? ago(s.lastSuccessAt) : "Never"} hint={s.lastSuccessAt ? when(s.lastSuccessAt) : undefined} tone={s.stale ? "warn" : undefined} />
             <Stat label="New in last run" value={latest?.counts.created ?? 0} />
             <Stat label="Changed in last run" value={latest?.counts.updated ?? 0} />
             <Stat label="Set aside" value={s.open.quarantined} hint="Waiting to be fixed in HRMS" tone={s.open.quarantined ? "warn" : undefined} />
@@ -93,13 +86,20 @@ export default function SyncPage() {
             <Card>
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
                 <CardTitle className="text-base">Last run, checked against HRMS</CardTitle>
-                <Badge variant={RUN_STATUS[latest.status].variant}>{RUN_STATUS[latest.status].label}</Badge>
+                <Badge variant={OUTCOME[latest.outcome].variant}>{OUTCOME[latest.outcome].label}</Badge>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
-                {latest.message && <p className="text-muted-foreground">{latest.message}</p>}
-                {latest.failedScopes.map((f) => (
-                  <p key={f.company} className="flex items-start gap-2 text-destructive"><XCircle className="mt-0.5 h-4 w-4 shrink-0" /> {f.company}: {f.message}</p>
-                ))}
+                {latest.outcome === "failed" && latest.message && <p className="text-destructive">{latest.message}</p>}
+                {latest.warnings.length > 0 && (
+                  <ul className="space-y-1">
+                    {latest.warnings.map((w) => (
+                      <li key={w} className={cn("flex items-start gap-2", latest.outcome === "failed" && w.includes("didn't finish") ? "text-destructive" : "text-amber-600 dark:text-amber-400")}>
+                        {latest.outcome === "failed" && w.includes("didn't finish") ? <XCircle className="mt-0.5 h-4 w-4 shrink-0" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
+                        {w}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {latest.reconciliation.length > 0 && (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
@@ -191,11 +191,11 @@ export default function SyncPage() {
             <ul className="divide-y text-sm">
               {runs.data.items.map((r) => (
                 <li key={r._id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
-                  <Badge variant={RUN_STATUS[r.status].variant} className="w-24 justify-center">{RUN_STATUS[r.status].label}</Badge>
+                  <Badge variant={OUTCOME[r.outcome].variant} className="w-44 justify-center">{OUTCOME[r.outcome].label}</Badge>
                   <span className="flex items-center gap-1.5 text-muted-foreground"><Clock className="h-3.5 w-3.5" /> {when(r.startedAt)}</span>
                   <span className="text-muted-foreground">{r.mode === "full" ? "Full" : "Changes only"} · {r.trigger === "manual" ? r.requestedByEmail || "by hand" : r.trigger === "schedule" ? "nightly" : "on start-up"}</span>
                   <span className={cn("ml-auto tabular-nums text-muted-foreground")}>
-                    {r.status === "running" ? "…" : `${r.counts.created} new · ${r.counts.updated} changed · ${r.counts.quarantined} set aside`}
+                    {r.outcome === "in_progress" ? "…" : `${r.counts.created} new · ${r.counts.updated} changed · ${r.counts.quarantined} set aside${r.counts.review ? ` · ${r.counts.review} to review` : ""}`}
                   </span>
                 </li>
               ))}

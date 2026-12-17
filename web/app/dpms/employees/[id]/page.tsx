@@ -26,7 +26,7 @@ export default function EmployeePage() {
       <QueryState query={q} what="this person" retry={() => q.refetch()} />
       {d && (
         <>
-          <PageHeader icon={UserRound} title={d.employee.name} description={`${d.employee.employeeCode} · ${d.employee.company ?? "No company"}`}>
+          <PageHeader icon={UserRound} title={d.employee.name} description={`${d.employee.employeeCode} · ${d.employee.company ?? "No company"} · HRMS ID ${d.employee.hrmsId}`}>
             <Badge variant={d.employee.left ? "secondary" : d.employee.status === "active" ? "success" : "outline"}>{STATUS_LABEL[d.employee.status] ?? d.employee.status}</Badge>
             {d.employee.missingSince && <Badge variant="warning">Not in HRMS since {day(d.employee.missingSince)}</Badge>}
           </PageHeader>
@@ -67,7 +67,8 @@ export default function EmployeePage() {
                         <p className="text-muted-foreground">
                           {day(a.validFrom)} – {a.validTo ? day(a.validTo) : "now"}
                           {a.manager && ` · reports to ${a.manager}`}
-                          {a.company && d.employee.company !== a.company && ` · ${a.company}`}
+                          {a.company && ` · ${a.company}`}
+                          {!a.team && " · no team"}
                         </p>
                       </div>
                     </li>

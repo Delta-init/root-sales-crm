@@ -2,19 +2,21 @@
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, CheckCircle2, LayoutDashboard, Loader2, XCircle } from "lucide-react";
+import { ArrowRight, LayoutDashboard, Loader2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useAsOf } from "@/components/dpms/DpmsShell";
-import { AsOfPicker, EmptyState, FreshnessBanner, PageHeader, QueryState, Stat, StatGridSkeleton, useSyncStatus } from "@/components/dpms/parts";
-import { ago, get, when, type Overview } from "@/components/dpms/api";
+import { AsOfPicker, EmptyState, FreshnessBanner, HistoricalBanner, PageHeader, QueryState, Stat, StatGridSkeleton, useSyncStatus } from "@/components/dpms/parts";
+import { ago, day, get, OUTCOME, when, type Overview } from "@/components/dpms/api";
 
 const LEVELS = [
   ["GROUP", "Group"], ["COMPANY", "Company"], ["DEPARTMENT", "Department"], ["TEAM", "Team"], ["EMPLOYEE", "Employee"],
 ] as const;
 
 export default function DpmsOverviewPage() {
-  const { param, asOf } = useAsOf();
+  const { param, asOf, today } = useAsOf();
+  const past = asOf !== today;
+  const onDay = past ? `on ${day(`${asOf}T12:00:00Z`)}` : "today";
   const q = useQuery({ queryKey: ["dpms", "overview", param], queryFn: () => get<Overview>("/overview", { as_of: param }) });
   const sync = useSyncStatus();
   const o = q.data;
@@ -24,17 +26,18 @@ export default function DpmsOverviewPage() {
       <PageHeader icon={LayoutDashboard} title="Overview" description="The whole group as HRMS has it: companies, departments, teams and people, on the day you pick.">
         <AsOfPicker />
       </PageHeader>
+      <HistoricalBanner />
       <FreshnessBanner assumedBefore={o?.assumedBefore} />
       {q.isLoading ? <StatGridSkeleton /> : <QueryState query={q} what="the overview" retry={() => q.refetch()} />}
 
       {o && (
         <>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            <Stat label="Companies" value={o.totals.companies} />
-            <Stat label="Departments" value={o.totals.departments} />
-            <Stat label="Teams" value={o.totals.teams} />
-            <Stat label="People" value={o.totals.employees} hint="Counted once each" />
-            <Stat label="Current staff" value={o.totals.active} hint={o.totals.employees - o.totals.active ? `${o.totals.employees - o.totals.active} ${o.totals.employees - o.totals.active === 1 ? "has" : "have"} left` : undefined} />
+            <Stat label={`Companies ${onDay}`} value={o.totals.companies} />
+            <Stat label={`Departments ${onDay}`} value={o.totals.departments} />
+            <Stat label={`Teams ${onDay}`} value={o.totals.teams} />
+            <Stat label={`People ${onDay}`} value={o.totals.employees} hint="With a role on that day, counted once each" />
+            <Stat label="Of them, still employed" value={o.totals.active} hint={o.totals.employees - o.totals.active ? `${o.totals.employees - o.totals.active} ${o.totals.employees - o.totals.active === 1 ? "has" : "have"} left since (status today)` : "Status today"} />
           </div>
           {(o.totals.unassigned > 0 || o.totals.missing > 0) && (
             <div className="flex flex-wrap gap-2 text-sm">
@@ -58,7 +61,7 @@ export default function DpmsOverviewPage() {
                           <th className="py-2 pr-3 text-right font-normal">Departments</th>
                           <th className="py-2 pr-3 text-right font-normal">Teams</th>
                           <th className="py-2 pr-3 text-right font-normal">People</th>
-                          <th className="py-2 pr-3 text-right font-normal">Current</th>
+                          <th className="py-2 pr-3 text-right font-normal" title="Status today">Still employed</th>
                           <th className="py-2" />
                         </tr>
                       </thead>
@@ -93,11 +96,11 @@ export default function DpmsOverviewPage() {
                 <CardHeader className="pb-2"><CardTitle className="text-base">HRMS sync</CardTitle></CardHeader>
                 <CardContent className="space-y-2 text-sm">
                   {sync.data?.running ? (
-                    <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Syncing now…</p>
+                    <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> In progress…</p>
                   ) : sync.data?.latest ? (
-                    <p className="flex items-center gap-2">
-                      {sync.data.latest.status === "succeeded" ? <CheckCircle2 className="h-4 w-4 text-emerald-500" /> : <XCircle className="h-4 w-4 text-amber-500" />}
-                      Last run {sync.data.latest.status === "succeeded" ? "succeeded" : sync.data.latest.status}, {ago(sync.data.latest.startedAt)}
+                    <p className="flex flex-wrap items-center gap-2">
+                      <Badge variant={OUTCOME[sync.data.latest.outcome].variant}>{OUTCOME[sync.data.latest.outcome].label}</Badge>
+                      <span className="text-muted-foreground">{ago(sync.data.latest.startedAt)}</span>
                     </p>
                   ) : (
                     <p className="text-muted-foreground">No sync has run yet.</p>
@@ -110,7 +113,10 @@ export default function DpmsOverviewPage() {
                 </CardContent>
               </Card>
               <Card>
-                <CardHeader className="pb-2"><CardTitle className="text-base">Assessment levels</CardTitle></CardHeader>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                  <CardTitle className="text-base">Assessment eligibility</CardTitle>
+                  <Badge variant="outline">Today</Badge>
+                </CardHeader>
                 <CardContent>
                   <ul className="space-y-1.5 text-sm">
                     {LEVELS.map(([key, label]) => (
@@ -120,7 +126,10 @@ export default function DpmsOverviewPage() {
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-3 text-xs text-muted-foreground">Everything that can later be given a scorecard. Made from HRMS, so no company or department is hardcoded. Counted today, not as of {asOf}.</p>
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    Who and what can be given a scorecard <b>now</b>: active units and people still employed, from HRMS, with nothing hardcoded.
+                    {past && " This doesn't change with the day picked above; the counts on the left do."}
+                  </p>
                 </CardContent>
               </Card>
             </div>

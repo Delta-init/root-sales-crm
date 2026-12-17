@@ -3,7 +3,7 @@ import { ArrowRight, Award, Building2, Users } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 
 /**
- * The Performance Org's card on the Organisations page (2026-12-17). Like the
+ * DPMS's card on the Organisations page (2026-12-17). Like the
  * Report Org's: an org inside Root, so it opens Root's own pages rather than
  * sending anybody to another system.
  */
@@ -16,8 +16,8 @@ export function DpmsCard() {
             <Award className="h-4 w-4 text-violet-500" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-lg font-semibold leading-tight text-foreground">Performance Org</p>
-            <p className="text-xs text-muted-foreground">DPMS · built in Root</p>
+            <p className="truncate text-lg font-semibold leading-tight text-foreground">DPMS</p>
+            <p className="truncate text-xs text-muted-foreground">Delta Performance Management System</p>
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">

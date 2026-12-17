@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAsOf } from "@/components/dpms/DpmsShell";
-import { AsOfPicker, EmptyState, FreshnessBanner, PageHeader, QueryState, selectClass } from "@/components/dpms/parts";
+import { AsOfPicker, EmptyState, FreshnessBanner, HistoricalBanner, PageHeader, QueryState, selectClass } from "@/components/dpms/parts";
 import { get, STATUS_LABEL, type EmployeeRow, type Facets, type Page } from "@/components/dpms/api";
 
 export default function EmployeesPage() {
@@ -26,12 +26,14 @@ const KEYS = ["company", "department", "team", "designation", "status", "q"] as 
 type Key = (typeof KEYS)[number];
 
 function Employees() {
-  const { param } = useAsOf();
+  const { param, asOf, today } = useAsOf();
+  const past = asOf !== today;
   const router = useRouter();
   const params = useSearchParams();
   // The filters live in the address, so a drill-down from Organization lands filtered and a link can be shared.
   const f = Object.fromEntries(KEYS.map((k) => [k, params.get(k) ?? ""])) as Record<Key, string>;
-  const status = f.status || "current";
+  // On a past day, everybody who had a role then is shown by default: who has left *since* is today's status.
+  const status = f.status || (past ? "all" : "current");
   const [text, setText] = useState(f.q);
   const [offset, setOffset] = useState(0);
   useEffect(() => setText(f.q), [f.q]);
@@ -63,7 +65,7 @@ function Employees() {
   const departments = (fx?.departments ?? []).filter((d) => !f.company || d.companyId === f.company);
   const teams = (fx?.teams ?? []).filter((t) => (!f.company || t.companyId === f.company) && (!f.department || t.departmentId === f.department));
   const companyName = (id: string | null) => fx?.companies.find((c) => c.id === id)?.name;
-  const filtered = KEYS.some((k) => k !== "status" && f[k]) || status !== "current";
+  const filtered = KEYS.some((k) => k !== "status" && f[k]) || status !== (past ? "all" : "current");
   const total = q.data?.total ?? 0;
 
   return (
@@ -71,6 +73,7 @@ function Employees() {
       <PageHeader icon={Users} title="Employees" description="Everyone HRMS has, with where each person sat on the day you pick. Open somebody to see every move they made.">
         <AsOfPicker />
       </PageHeader>
+      <HistoricalBanner />
       <FreshnessBanner />
 
       <div className="flex flex-wrap items-center gap-2">
@@ -84,20 +87,20 @@ function Employees() {
         </select>
         <select aria-label="Department" className={selectClass} value={f.department} onChange={(e) => set({ department: e.target.value })}>
           <option value="">All departments</option>
-          {departments.map((d) => <option key={d.id} value={d.id}>{d.name}{!f.company && fx && fx.companies.length > 1 ? ` · ${companyName(d.companyId) ?? ""}` : ""}</option>)}
+          {departments.map((d) => <option key={d.id} value={d.id}>{d.name}{!f.company && fx && fx.companies.length > 1 ? ` · ${d.companyName ?? companyName(d.companyId) ?? ""}` : ""}</option>)}
         </select>
         <select aria-label="Team" className={selectClass} value={f.team} onChange={(e) => set({ team: e.target.value })} disabled={!teams.length}>
           <option value="">{teams.length ? "All teams" : "No teams"}</option>
-          {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          {teams.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.departmentName ?? t.companyName ?? ""}</option>)}
         </select>
         <select aria-label="Designation" className={selectClass} value={f.designation} onChange={(e) => set({ designation: e.target.value })}>
           <option value="">All designations</option>
           {fx?.designations.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
-        <select aria-label="Status" className={selectClass} value={status} onChange={(e) => set({ status: e.target.value === "current" ? "" : e.target.value })}>
-          <option value="current">Current staff</option>
-          <option value="left">Have left</option>
-          <option value="all">Everyone</option>
+        <select aria-label="Status" className={selectClass} value={status} onChange={(e) => set({ status: e.target.value === (past ? "all" : "current") ? "" : e.target.value })}>
+          <option value="current">Employed today</option>
+          <option value="left">Left (status today)</option>
+          <option value="all">{past ? "Everyone with a role that day" : "Everyone"}</option>
         </select>
         {filtered && (
           <Button variant="ghost" size="sm" onClick={() => router.replace("/dpms/employees")}>

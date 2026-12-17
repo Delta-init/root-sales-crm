@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import mongoose from "mongoose";
 import type { Types } from "mongoose";
 import { env } from "../../config/env.js";
 import { dpmsHrms, hrmsSigningConfigured, type HrmsEmployee, type HrmsHistoryRow } from "../../lib/hrmsClient.js";
@@ -10,7 +11,7 @@ import {
 } from "../../models/dpms/peopleModels.js";
 import { DpmsSubject, type SubjectLevel } from "../../models/dpms/configModels.js";
 import {
-  DpmsSyncRun, DpmsSyncItem, DpmsSyncCheckpoint, DpmsAudit, type IDpmsSyncRun, type IDpmsSyncItem, type ReconciliationRow,
+  DpmsSyncRun, DpmsSyncItem, DpmsSyncCheckpoint, DpmsAudit, outcomeOf, warningsOf, type IDpmsSyncRun, type IDpmsSyncItem, type ReconciliationRow,
 } from "../../models/dpms/syncModels.js";
 import { buildTimeline, overlapping, type TimelineKind, type TimelineRow, type TimelineSlot } from "./timeline.js";
 
@@ -45,7 +46,7 @@ interface Ctx {
   run: IDpmsSyncRun;
   now: Date;
   full: boolean;
-  counts: { created: number; updated: number; unchanged: number; quarantined: number };
+  counts: { created: number; updated: number; unchanged: number; quarantined: number; review: number };
   reconciliation: ReconciliationRow[];
   failedScopes: { company: string; message: string }[];
   /* What every company returned, so "gone" is decided once all have been read (a move between companies isn't a loss). */
@@ -142,6 +143,7 @@ async function setAside(
     });
   }
   if (kind === "quarantine") ctx.counts.quarantined += 1;
+  else ctx.counts.review += 1;
 }
 
 /** A row taken this time clears what was open against it. `codes` narrows which. */
@@ -285,8 +287,10 @@ async function upsertEmployee(ctx: Ctx, company: IDpmsOrgUnit, e: HrmsEmployee):
   const before: Record<string, unknown> = {};
   const after: Record<string, unknown> = {};
   const compare = (field: string, prev: unknown, next: unknown) => {
-    const a = prev instanceof Date ? prev.toISOString() : prev ?? null;
-    const b = next instanceof Date ? next.toISOString() : next ?? null;
+    // Plain values only in the audit: dates as ISO text, database ids as their text.
+    const plain = (v: unknown) => (v instanceof Date ? v.toISOString() : v instanceof mongoose.Types.ObjectId ? String(v) : v ?? null);
+    const a = plain(prev);
+    const b = plain(next);
     if (String(a) !== String(b)) { before[field] = a; after[field] = b; }
   };
   compare("company", existing.company, wanted.company);
@@ -369,7 +373,6 @@ async function stageHistory(ctx: Ctx, companySourceId: string, h: HrmsHistoryRow
 
 interface Lookups {
   deptBySourceId: Map<string, IDpmsOrgUnit>;
-  deptByName: Map<string, Map<string, IDpmsOrgUnit>>; // company id → lowercase name → unit
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
@@ -379,12 +382,16 @@ const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
  * writing a history row, the change would vanish at the next change. So the
  * sync writes its own row, starting the day it saw the new value: no earlier.
  */
-async function observe(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
+async function observe(ctx: Ctx, emp: IDpmsEmployee, look: Lookups, company: IDpmsOrgUnit) {
   const rows = await DpmsHistoryRaw.find({ tenant: tenant(), employeeSourceId: emp.sourceId }).lean();
   const t = ctx.now.getTime();
   const inForce = (kind: string) =>
     rows
       .filter((r) => r.kind === kind && r.from.getTime() <= t && (r.to === null || r.to.getTime() > t))
+      .sort((a, b) => b.from.getTime() - a.from.getTime())[0] ?? null;
+  const inForceObserved = (kind: string) =>
+    rows
+      .filter((r) => r.kind === kind && r.sourceSystem === OBSERVED && r.from.getTime() <= t && (r.to === null || r.to.getTime() > t))
       .sort((a, b) => b.from.getTime() - a.from.getTime())[0] ?? null;
 
   const dept = emp.current.departmentSourceId ? look.deptBySourceId.get(emp.current.departmentSourceId) : undefined;
@@ -392,19 +399,23 @@ async function observe(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
     ? (await DpmsEmployee.findOne({ tenant: tenant(), sourceSystem: SOURCE, sourceId: emp.current.managerSourceId }).select("name").lean())?.name ?? ""
     : "";
 
-  const snapshot: Record<"department" | "designation" | "manager", { value: string; ref: string | null } | null> = {
+  const snapshot: Record<"company" | "department" | "designation" | "manager", { value: string; ref: string | null } | null> = {
+    company: { value: company.name, ref: company.sourceId },
     department: emp.current.departmentSourceId ? { value: dept?.name ?? "", ref: emp.current.departmentSourceId } : null,
     designation: emp.current.designation ? { value: emp.current.designation, ref: null } : null,
     manager: emp.current.managerSourceId ? { value: managerName, ref: emp.current.managerSourceId } : null,
   };
 
-  for (const kind of ["department", "designation", "manager"] as const) {
+  for (const kind of ["company", "department", "designation", "manager"] as const) {
     const want = snapshot[kind];
-    const row = inForce(kind);
+    // Company rows from HRMS carry only the company's name, so only DPMS's own (which carry the HRMS id) count.
+    const row = kind === "company" ? inForceObserved("company") : inForce(kind);
+    // Compared by HRMS id, never by name: a department row without an id doesn't match, and gets a dated row of ours.
     let same: boolean;
     if (!want) same = row === null;
     else if (!row) same = false;
-    else if (kind === "department") same = row.departmentSourceId ? row.departmentSourceId === want.ref : norm(row.value) === norm(want.value);
+    else if (kind === "company") same = row.companySourceId === want.ref;
+    else if (kind === "department") same = !!row.departmentSourceId && row.departmentSourceId === want.ref;
     else if (kind === "manager") same = row.managerSourceId === want.ref;
     else same = norm(row.value) === norm(want.value);
     if (same) continue;
@@ -418,7 +429,7 @@ async function observe(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
         tenant: tenant(),
         sourceSystem: OBSERVED,
         sourceId: `${emp.sourceId}:${kind}:${ctx.now.toISOString()}`,
-        companySourceId: "",
+        companySourceId: kind === "company" ? want.ref ?? "" : "",
         employeeSourceId: emp.sourceId,
         kind,
         value: want.value || want.ref || "",
@@ -451,17 +462,20 @@ async function designationRef(name: string): Promise<Types.ObjectId | null> {
 }
 
 type AssignmentFields = {
+  company: string;
   department: string | null; team: string | null; designation: string | null; manager: string | null;
 };
 
 /** Rebuilds one person's dated assignments from every staged row, writing only what changed. */
 async function rebuildAssignments(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
-  const raw: IDpmsHistoryRaw[] = await DpmsHistoryRaw.find({ tenant: tenant(), employeeSourceId: emp.sourceId, kind: { $ne: "company" } }).lean();
+  // HRMS's own company rows name the company but carry no id, so the company comes from DPMS's dated rows alone.
+  const raw: IDpmsHistoryRaw[] = (await DpmsHistoryRaw.find({ tenant: tenant(), employeeSourceId: emp.sourceId }).lean())
+    .filter((r) => r.kind !== "company" || r.sourceSystem === OBSERVED);
   const rows: TimelineRow[] = raw.map((r) => ({
     id: r.sourceId,
     kind: r.kind as TimelineKind,
     value: r.value,
-    refId: r.kind === "department" ? r.departmentSourceId : r.kind === "manager" ? r.managerSourceId : null,
+    refId: r.kind === "company" ? r.companySourceId || null : r.kind === "department" ? r.departmentSourceId : r.kind === "manager" ? r.managerSourceId : null,
     from: r.from,
     to: r.to,
   }));
@@ -473,25 +487,38 @@ async function rebuildAssignments(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
 
   const company = await DpmsOrgUnit.findById(emp.company).lean();
   if (!company) throw new Error(`Company of ${emp.sourceId} is missing`);
+  /*
+   * The company of each period, by HRMS organization id. Before DPMS first recorded somebody's company, the
+   * earliest one it recorded is taken: HRMS has no dated company history to say otherwise, and taking today's
+   * company instead would rewrite the past the day somebody moved.
+   */
+  const companies = new Map(
+    (await DpmsOrgUnit.find({ tenant: tenant(), sourceSystem: SOURCE, type: "COMPANY" }).lean()).map((u) => [u.sourceId, u]),
+  );
+  const earliestCompanyRow = raw.filter((r) => r.kind === "company").sort((a, b) => a.from.getTime() - b.from.getTime())[0];
+  const fallbackCompany = (earliestCompanyRow && companies.get(earliestCompanyRow.companySourceId)) || company;
+  const companyOf = (slot: TimelineSlot | null) => (slot?.refId && companies.get(slot.refId)) || fallbackCompany;
 
   /* Review notes raised for this person this time; ones from earlier runs that no longer apply are closed below. */
   const raised: string[] = [];
   const resolveDept = async (slot: TimelineSlot | null): Promise<IDpmsOrgUnit | null> => {
     if (!slot) return null;
+    // By HRMS id only. A history row HRMS saved without one is reported, not matched by its name.
     const byId = slot.refId ? look.deptBySourceId.get(slot.refId) : undefined;
     if (byId) return byId;
-    const byName = look.deptByName.get(String(company._id))?.get(norm(slot.value));
-    if (byName) return byName;
     raised.push(`${emp.sourceId}:department:${slot.refId ?? norm(slot.value)}`);
     await setAside(ctx, "history", `${emp.sourceId}:department:${slot.refId ?? norm(slot.value)}`, "DEPARTMENT_UNRESOLVED",
-      `${emp.name}'s history names department "${slot.value || slot.refId}", which isn't in HRMS's department list`, "review");
+      slot.refId
+        ? `${emp.name}'s history names department ${slot.refId}, which isn't in HRMS's department list`
+        : `${emp.name}'s history names department "${slot.value}" without its HRMS id, so it isn't matched by name`, "review");
     return null;
   };
 
   const desired: (AssignmentFields & { validFrom: Date; validTo: Date | null })[] = [];
   for (const p of periods) {
+    const periodCompany = companyOf(p.company);
     const dept = await resolveDept(p.department);
-    const team = p.team?.value ? await teamUnit(ctx, p.team.value, dept ?? company) : null;
+    const team = p.team?.value ? await teamUnit(ctx, p.team.value, dept ?? periodCompany) : null;
     const designation = p.designation?.value ? await designationRef(p.designation.value) : null;
     let manager: Types.ObjectId | null = null;
     if (p.manager?.refId) {
@@ -506,6 +533,7 @@ async function rebuildAssignments(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
     desired.push({
       validFrom: p.validFrom,
       validTo: p.validTo,
+      company: String(periodCompany._id),
       department: dept ? String(dept._id) : null,
       team: team ? String(team._id) : null,
       designation: designation ? String(designation) : null,
@@ -522,13 +550,26 @@ async function rebuildAssignments(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
     { $set: { status: "resolved", resolvedAt: ctx.now, lastRun: ctx.run._id } },
   );
 
+  // Neighbouring periods that came out the same once resolved (the company before DPMS recorded it is the one it
+  // first recorded) are one period.
+  for (let i = desired.length - 1; i > 0; i--) {
+    const [prev, cur] = [desired[i - 1], desired[i]];
+    const same = prev.validTo?.getTime() === cur.validFrom.getTime()
+      && prev.company === cur.company && prev.department === cur.department && prev.team === cur.team
+      && prev.designation === cur.designation && prev.manager === cur.manager;
+    if (same) {
+      prev.validTo = cur.validTo;
+      desired.splice(i, 1);
+    }
+  }
+
   const existing = await DpmsAssignment.find({ tenant: tenant(), employee: emp._id, supersededAt: null }).lean();
   const byStart = new Map(existing.map((a) => [a.validFrom.getTime(), a]));
   const kept = new Set<string>();
   const sameFields = (a: (typeof existing)[number], d: AssignmentFields) =>
     String(a.department ?? null) === String(d.department) && String(a.team ?? null) === String(d.team)
     && String(a.designation ?? null) === String(d.designation) && String(a.manager ?? null) === String(d.manager)
-    && String(a.company) === String(emp.company);
+    && String(a.company) === d.company;
 
   for (const d of desired) {
     const a = byStart.get(d.validFrom.getTime());
@@ -544,7 +585,7 @@ async function rebuildAssignments(ctx: Ctx, emp: IDpmsEmployee, look: Lookups) {
       continue;
     }
     await DpmsAssignment.create({
-      tenant: tenant(), employee: emp._id, company: emp.company,
+      tenant: tenant(), employee: emp._id, company: d.company,
       branch: null, businessUnit: null,
       department: d.department, team: d.team, designation: d.designation, cadre: null, manager: d.manager,
       validFrom: d.validFrom, validTo: d.validTo, primary: true, allocation: null,
@@ -601,8 +642,6 @@ async function readCompany(ctx: Ctx, group: IDpmsOrgUnit, org: HrmsOrg, look: Lo
 
   // Departments: always the whole list. It's short, and it's what tells us one has gone.
   const depts = await withRetry(() => dpmsHrms.departments(org.id));
-  const byName = new Map<string, IDpmsOrgUnit>();
-  look.deptByName.set(String(company._id), byName);
   for (const d of depts) {
     if (d.id) ctx.listedDepts.add(d.id);
     if (!d.id || !d.name?.trim() || (d.organizationId && d.organizationId !== org.id)) {
@@ -617,7 +656,6 @@ async function readCompany(ctx: Ctx, group: IDpmsOrgUnit, org: HrmsOrg, look: Lo
     if (await ensureParent(ctx, unit, company, "department")) await clearItems(ctx, "department", d.id, ["INVALID_ROW", "INVALID_PARENT", "CYCLE"]);
     ctx.seenDepts.add(d.id);
     look.deptBySourceId.set(d.id, unit);
-    byName.set(norm(unit.name), unit);
   }
 
   // People: only what changed since the checkpoint, unless this is a full run or a row is waiting to be retried.
@@ -661,7 +699,7 @@ async function historyForCompany(ctx: Ctx, pass: CompanyPass, look: Lookups) {
   }
 
   for (const emp of touched.values()) {
-    if (String(emp.company) === String(company._id)) await observe(ctx, emp, look);
+    if (String(emp.company) === String(company._id)) await observe(ctx, emp, look, company);
   }
   for (const emp of touched.values()) await rebuildAssignments(ctx, emp, look);
 
@@ -726,6 +764,7 @@ export async function settleStaleRuns(now = new Date()) {
   const stale = await DpmsSyncRun.find({ tenant: tenant(), source: SOURCE, status: "running", heartbeatAt: { $lt: new Date(now.getTime() - STALE_AFTER_MS) } });
   for (const r of stale) {
     r.status = "failed";
+    r.outcome = "failed";
     r.finishedAt = now;
     r.message = "Stopped without finishing (the server may have restarted). Nothing was lost; run it again.";
     await r.save();
@@ -760,7 +799,8 @@ async function createRun(opts: StartOptions): Promise<{ run: IDpmsSyncRun; reuse
       requestedByEmail: opts.requestedByEmail ?? "",
       idempotencyKey: opts.idempotencyKey ?? null,
       status: "running", startedAt: now, heartbeatAt: now,
-      counts: { created: 0, updated: 0, unchanged: 0, quarantined: 0, missing: 0 },
+      counts: { created: 0, updated: 0, unchanged: 0, quarantined: 0, review: 0, missing: 0 },
+      outcome: "in_progress", warnings: [],
       correlationId: crypto.randomUUID(),
     });
     return { run: run.toObject(), reused: false };
@@ -773,7 +813,7 @@ async function createRun(opts: StartOptions): Promise<{ run: IDpmsSyncRun; reuse
 async function execute(run: IDpmsSyncRun): Promise<IDpmsSyncRun> {
   const ctx: Ctx = {
     run, now: run.startedAt, full: run.mode === "full",
-    counts: { created: 0, updated: 0, unchanged: 0, quarantined: 0 },
+    counts: { created: 0, updated: 0, unchanged: 0, quarantined: 0, review: 0 },
     reconciliation: [], failedScopes: [],
     seenDepts: new Set(), seenEmployees: new Set(), listedDepts: new Set(), listedHistory: new Set(),
     fullEmployeeCompanies: new Set(), sourceTotals: [],
@@ -786,7 +826,7 @@ async function execute(run: IDpmsSyncRun): Promise<IDpmsSyncRun> {
     const group = await ensureGroup(ctx.now);
     const wanted = env.DPMS_HRMS_ORG_IDS.split(",").map((s) => s.trim()).filter(Boolean);
     const orgs = (await withRetry(() => dpmsHrms.organizations())).filter((o) => !wanted.length || wanted.includes(o.id));
-    const look: Lookups = { deptBySourceId: new Map(), deptByName: new Map() };
+    const look: Lookups = { deptBySourceId: new Map() };
     const failedOrgIds = new Set<string>();
     const passes: CompanyPass[] = [];
     // Departments already known, from every company, so history naming another company's department still resolves.
@@ -877,18 +917,21 @@ async function execute(run: IDpmsSyncRun): Promise<IDpmsSyncRun> {
   const missing =
     (await DpmsOrgUnit.countDocuments({ tenant: tenant(), missingSince: { $ne: null } })) +
     (await DpmsEmployee.countDocuments({ tenant: tenant(), missingSince: { $ne: null } }));
+  const summary = { status, counts: { ...ctx.counts, missing }, reconciliation: ctx.reconciliation, failedScopes: ctx.failedScopes };
+  const outcome = outcomeOf(summary);
+  const warnings = warningsOf(summary);
   const finished = await DpmsSyncRun.findOneAndUpdate(
     { _id: run._id },
     {
       $set: {
-        status, message, finishedAt: new Date(), heartbeatAt: new Date(),
+        status, outcome, warnings, message, finishedAt: new Date(), heartbeatAt: new Date(),
         counts: { ...ctx.counts, missing },
         reconciliation: ctx.reconciliation, failedScopes: ctx.failedScopes,
       },
     },
     { new: true },
   ).lean();
-  await audit(ctx, "sync.finished", "sync_run", String(run._id), null, { status, counts: { ...ctx.counts, missing }, message });
+  await audit(ctx, "sync.finished", "sync_run", String(run._id), null, { outcome, counts: { ...ctx.counts, missing }, warnings: warnings.length, message });
   return finished as IDpmsSyncRun;
 }
 
@@ -927,6 +970,9 @@ export function nextDailySlot(hhmm: string, from = new Date()): Date | null {
  */
 export function startDpmsWorker() {
   if (env.DPMS_WORKER === "false") return;
+  // Not in the check suites' test servers: a start-up sync would call their stand-in HRMS behind their backs and
+  // throw off what they count (the Class TV check counts its HRMS calls). The DPMS check drives the sync itself.
+  if (env.NODE_ENV === "test") return;
   if (!hrmsSigningConfigured()) {
     console.log("📊 DPMS sync off — HRMS isn't configured");
     return;

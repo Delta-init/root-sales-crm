@@ -1,0 +1,260 @@
+DPMS Task 01 — backend test evidence
+Command: bun run check:dpms  (backend/scripts/dpms-check.sh)
+Run: 2026-12-17T11:59Z, on the working tree after the Task 01 review corrections (base commit 466d5f7)
+Data: a throwaway MongoDB on 127.0.0.1 and a stand-in HRMS that answers only GET; every person and company is invented.
+No production system was contacted.
+
+
+1. First import
+  ✓ the first run reads everything, whatever was asked
+  ✓ it finishes
+  ✓ one Group
+  ✓ the Group takes its name from the setting
+  ✓ two companies
+  ✓ four departments (the stray one left out)
+  ✓ a company keeps HRMS's currency
+  ✓ six people (the nameless one left out)
+  ✓ the pages were followed to the end (5 Alpha rows at 3 a page)
+  ✓ four rows set aside
+  ✓ the run says so
+  ✓ the stray department: belongs elsewhere
+  ✓ the nameless employee
+  ✓ history that ends before it starts
+  ✓ history for somebody unknown
+  ✓ reconciliation shows Alpha one person short
+  ✓ and one department short
+  ✓ Beta reconciles
+
+   Dated history
+  ✓ Asha has three periods
+  ✓ none overlap
+  ✓ in December 2024 she was in Sales
+  ✓ as an Executive
+  ✓ in March 2025 still Sales, now Senior Executive
+  ✓ today she is in Marketing
+  ✓ in Team North
+  ✓ the team was made as a unit under Marketing
+  ✓ reporting to Kiran
+  ✓ nothing before her first HRMS row
+  ✓ her record starts at her first HRMS row
+  ✓ Neha, with no usable history, has one period
+  ✓ starting when DPMS first saw her, not at her joining date
+  ✓ so nothing is claimed for last year
+  ✓ a manager in another company resolves
+  ✓ no manager was left unresolved
+
+   Subjects
+  ✓ GROUP
+  ✓ COMPANY
+  ✓ DEPARTMENT
+  ✓ TEAM
+  ✓ EMPLOYEE
+  ✓ somebody who resigned is an inactive subject
+  ✓ and is still on record as resigned
+
+2. The same import again
+  ✓ it finishes
+  ✓ nothing new anywhere
+  ✓ nothing created
+  ✓ nothing changed
+  ✓ the same four rows are still aside, not eight
+  ✓ each tried a second time
+
+3. HRMS fixes its rows
+  ✓ with rows waiting, an incremental run reads people in full
+  ✓ the employee and the department are taken
+  ✓ seven people, five departments
+  ✓ everything reconciles
+  ✓ rows HRMS withdrew stop waiting to be retried
+  ✓ nothing is left set aside
+
+4. A new department and a new employee
+  ✓ it runs incrementally
+  ✓ asking HRMS only for what changed
+  ✓ the new employee is there
+  ✓ in the new department
+  ✓ both are assessable
+  ✓ exactly one person added
+  ✓ reconciles, counting HRMS's total without reading it all
+
+5. A transfer HRMS wrote no history for, and a promotion it did
+  ✓ Neha now has two periods
+  ✓ the old one is closed when the move was seen
+  ✓ before the move she was in IT
+  ✓ now she is in Sales
+  ✓ her earlier period was kept, not replaced
+  ✓ Asha has four periods
+  ✓ none overlap
+  ✓ in January 2026 she was still Senior Executive
+  ✓ today she is Team Lead
+  ✓ still in Marketing and Team North
+  ✓ the correction to the old row is audited with before and after
+
+6. Records HRMS stops returning
+  ✓ an incremental run can't tell somebody is gone, and doesn't guess
+  ✓ but its reconciliation shows HRMS one short
+  ✓ a full run flags the department
+  ✓ and leaves it active
+  ✓ flags the person
+  ✓ and leaves their status as it was
+  ✓ nothing was deleted
+  ✓ both are listed for review
+  ✓ the run counts two missing
+  ✓ and is audited
+  ✓ when the person comes back the flag clears
+  ✓ and so does the review note
+
+7. HRMS fails for one company
+  ✓ the run is partial, not a success
+  ✓ it names the company
+  ✓ it tried three times before giving up
+  ✓ the other company carried on
+  ✓ Alpha's checkpoint moved
+  ✓ Beta's checkpoint did not
+  ✓ Beta's new employee isn't in yet
+  ✓ once HRMS answers, the run succeeds
+  ✓ and the employee the failed run missed arrives, once
+  ✓ with one assignment
+  ✓ with HRMS down altogether the run fails
+  ✓ and says why
+  ✓ the last good run is still the one before
+
+8. One run at a time
+  ✓ a second run is refused while one is going
+  ✓ a run that died is closed after half an hour, and the next goes ahead
+  ✓ the dead one is marked failed
+  ✓ the same key twice is the same run
+  ✓ so only one was started
+
+9. Structure rules
+  ✓ a unit can't have two current parents
+  ✓ the same HRMS department can't be stored twice
+  ✓ nor the same employee
+  ✓ a department that moves company keeps its old link, closed
+  ✓ and now sits under the other company
+  ✓ without ever being flagged missing
+  ✓ every unit leads up to the Group, with no loops
+
+   Timeline
+  ✓ two open rows of one kind are reported
+  ✓ and the later one is used
+  ✓ a row ending before it starts is reported and left out
+  ✓ the periods never overlap
+  ✓ an overlapping list is recognised
+  ✓ a gap in the history stays a gap
+  ✓ identical neighbouring periods are joined
+
+10. Settings and grade bands
+  ✓ the proposed defaults are valid
+  ✓ grades that don't reach 0 are refused
+  ✓ grades that overlap are refused
+  ✓ a grade used twice is refused
+  ✓ a grade above the maximum is refused
+  ✓ no grades at all is refused
+  ✓ an unknown time zone is refused
+  ✓ an unknown currency is refused
+  ✓ five decimal places is refused
+  ✓ a financial year starting on 13-01 is refused
+  ✓ an end date before the start is refused
+  ✓ 94.99 is an A, 95 an A+, 0 an F
+  ✓ the database refuses what the rules refuse
+  ✓ a draft can be edited
+  ✓ a published version can't be edited
+  ✓ not through an update either
+  ✓ it still reads as published
+  ✓ it can be closed off by a later version
+  ✓ two versions can't share a number
+
+11. Audit trail
+  ✓ runs are recorded start and finish
+  ✓ a change carries before and after
+  ✓ every entry has a time and a run id
+  ✓ no email address is in the audit
+  ✓ an entry can't be edited
+  ✓ or deleted
+  ✓ the trail is intact
+
+12. The daily slot
+  ✓ 01:00 in Dubai waits for 02:00 the same night
+  ✓ 02:30 waits for tomorrow
+  ✓ a time that isn't one is refused
+
+13. What the screens read
+  ✓ the overview counts two companies
+  ✓ and every person once
+  ✓ current staff leaves out who has left
+  ✓ a company's count matches its list of people
+  ✓ the tree for one company holds only it, the Group and what is under it
+  ✓ a department counts its people
+  ✓ as of 1 December 2024, Asha is in Sales
+  ✓ as an Executive
+  ✓ today she is Team Lead in Marketing
+  ✓ a day before DPMS recorded the structure says so
+  ✓ the status filter keeps to people who left
+  ✓ the list pages
+  ✓ a person's page lists every period
+  ✓ a date that isn't YYYY-MM-DD is refused
+  ✓ a future day is read as now
+  ✓ the audit filters by kind of action
+  ✓ and names the person an entry is about
+
+14. Task 01 review: outcomes, transfers, changes, resignations, IDs, concurrency, read-only
+  ✓ a run where a company failed reads as Failed
+  ✓ a run where HRMS was down reads as Failed
+  ✓ a run that is still going reads as In progress
+  ✓ the first import, with rows set aside, reads as Successful with warnings
+  ✓ a finished run with a row set aside is Successful with warnings
+  ✓ and says why
+  ✓ a department back in HRMS is no longer flagged missing
+  ✓ a run with nothing set aside, nothing to review and matching counts is Successful
+  ✓ Successful with warnings is still a success: the last successful sync moves
+  ✓ after a company transfer the person belongs to the new company
+  ✓ before the transfer the record says the old company
+  ✓ and the old department
+  ✓ after it, the new company
+  ✓ and the new department
+  ✓ the earlier period is kept, not replaced
+  ✓ a person who moved company isn't flagged missing
+  ✓ the audit names both companies of the transfer
+  ✓ and each department with its company, since names repeat
+  ✓ both companies still reconcile
+  ✓ asked about the day before, Beta still counts her
+  ✓ and today Alpha does
+  ✓ before the change Kiran was Sales Manager
+  ✓ reporting to Ravi
+  ✓ now Head of Sales
+  ✓ reporting to Asha
+  ✓ the audit shows the manager change by name, not id
+  ✓ a resignation keeps every period
+  ✓ and replaces none
+  ✓ the record says resigned
+  ✓ and is no longer assessable
+  ✓ listed under people who left
+  ✓ and still there on a day before she left
+  ✓ the resignation is in the audit
+  ✓ it is reported for review
+  ✓ and the period it covers has no department, not a guessed one
+  ✓ every unit from HRMS is keyed by its HRMS id
+  ✓ every person is keyed by their HRMS id
+  ✓ teams carry their department's identity, so two Team Norths stay apart
+  ✓ people without a team are listed, with their department
+  ✓ a failure after people were read, before history, fails the run
+  ✓ naming the company
+  ✓ the company's checkpoint stays where it was
+  ✓ the person read before the failure is saved once
+  ✓ but has no assignment yet
+  ✓ the next run finishes
+  ✓ and gives the person their assignment
+  ✓ still once
+  ✓ of two runs started together, one runs
+  ✓ and the other is refused as already running
+  ✓ DPMS only ever read from HRMS (GET), across every run in this check
+  ✓ and its HRMS client has no way to write: only signed GETs
+  ✓ the sync time is 02:00 unless set otherwise
+  ✓ every next run falls on 02:00 Asia/Dubai, checked with the time-zone database
+  ✓ always in the future, at most a day ahead
+  ✓ after everything, both companies' departments and people reconcile with HRMS
+  ✓ and DPMS holds exactly HRMS's people, none twice
+  ✓ every collection made is named dpms_*
+
+All 218 checks passed

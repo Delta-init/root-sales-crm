@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { dubaiToday } from "./api";
 
 /*
- * The Performance Org's own frame (DPMS, 2026-12-17).
+ * DPMS's own frame: Delta Performance Management System (2026-12-17).
  *
  * An org that lives inside Root, like the Report Org: a menu down the side and
  * its own colour, violet, set on this wrapper alone by overriding the theme
@@ -66,8 +66,8 @@ function Brand() {
         <Award className="h-4 w-4" />
       </span>
       <div className="min-w-0">
-        <p className="truncate text-sm font-semibold leading-tight text-foreground">Performance Org</p>
-        <p className="text-xs text-muted-foreground">DPMS · built in Root</p>
+        <p className="truncate text-sm font-semibold leading-tight text-foreground">DPMS</p>
+        <p className="text-xs leading-tight text-muted-foreground">Delta Performance Management System</p>
       </div>
     </div>
   );
@@ -76,8 +76,29 @@ function Brand() {
 export function DpmsShell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [today] = useState(dubaiToday);
-  const [asOf, setAsOf] = useState(today);
-  const value = useMemo<AsOf>(() => ({ asOf, setAsOf, today, param: asOf === today ? undefined : asOf }), [asOf, today]);
+  const [asOf, setAsOfState] = useState(today);
+  /*
+   * One day for Overview, Organization and Employees together, kept for this browser tab so a reload or a
+   * drill-down from one screen to another stays on the same day (Task 01 review: "consistent across").
+   */
+  useEffect(() => {
+    const saved = sessionStorage.getItem("dpms:asOf");
+    if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved) && saved <= today) setAsOfState(saved);
+  }, [today]);
+  useEffect(() => {
+    document.title = "DPMS — Delta Performance Management System";
+  }, []);
+  const value = useMemo<AsOf>(() => ({
+    asOf,
+    setAsOf: (d: string) => {
+      const next = d && d <= today ? d : today;
+      setAsOfState(next);
+      if (next === today) sessionStorage.removeItem("dpms:asOf");
+      else sessionStorage.setItem("dpms:asOf", next);
+    },
+    today,
+    param: asOf === today ? undefined : asOf,
+  }), [asOf, today]);
   const isOn = (href: string) => (href === "/dpms" ? path === "/dpms" : path === href || path.startsWith(`${href}/`));
 
   return (
@@ -87,7 +108,7 @@ export function DpmsShell({ children }: { children: ReactNode }) {
         <div className="md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
           <aside className="hidden border-r border-border/60 bg-card/40 px-3 py-4 md:sticky md:top-0 md:flex md:h-screen md:flex-col">
             <div className="px-2 pb-5"><Brand /></div>
-            <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto" aria-label="Performance Org sections">
+            <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto" aria-label="DPMS sections">
               <p className="px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground/70">Foundation</p>
               {SECTIONS.map((s) => {
                 const on = isOn(s.href);
@@ -135,7 +156,7 @@ export function DpmsShell({ children }: { children: ReactNode }) {
                   </Link>
                 </div>
               </div>
-              <nav className="overflow-x-auto px-3" aria-label="Performance Org sections">
+              <nav className="overflow-x-auto px-3" aria-label="DPMS sections">
                 <div className="flex w-max gap-1 pb-2">
                   {SECTIONS.map((s) => {
                     const on = isOn(s.href);

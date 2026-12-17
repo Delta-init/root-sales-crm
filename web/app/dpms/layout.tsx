@@ -7,7 +7,7 @@ import { DpmsShell } from "@/components/dpms/DpmsShell";
 import { useAuth } from "@/providers/AuthProvider";
 
 /*
- * The Performance Org (DPMS), an org that lives inside Root (2026-12-17).
+ * DPMS — Delta Performance Management System, an org that lives inside Root (2026-12-17).
  *
  * Outside the (dashboard) group so it has its own frame, like the Report Org.
  * Root admins only until DPMS's own scoped permissions exist; the API refuses

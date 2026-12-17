@@ -16,7 +16,40 @@ export interface SyncCounts {
   updated: number;
   unchanged: number;
   quarantined: number;
+  /** Rows kept but flagged for somebody to look at (an unresolved department or manager, overlapping history). */
+  review: number;
   missing: number;
+}
+
+/**
+ * The result as people read it (Task 01 review, 2026-12-17): Successful, Successful with warnings, Failed, In
+ * progress. A run that finished with rows set aside, rows to review, or counts that don't match HRMS is "with
+ * warnings". A run where any company didn't finish is Failed, even though the other companies were updated:
+ * calling it a success would hide that part of the organization is out of date.
+ */
+export const SYNC_OUTCOMES = ["in_progress", "successful", "successful_with_warnings", "failed"] as const;
+export type SyncOutcome = (typeof SYNC_OUTCOMES)[number];
+
+export function outcomeOf(run: { status: SyncStatus; outcome?: SyncOutcome | null; counts?: Partial<SyncCounts>; reconciliation?: ReconciliationRow[] }): SyncOutcome {
+  if (run.outcome) return run.outcome;
+  if (run.status === "running") return "in_progress";
+  if (run.status === "failed" || run.status === "partial") return "failed";
+  const warned = (run.counts?.quarantined ?? 0) > 0 || (run.counts?.review ?? 0) > 0 || (run.reconciliation ?? []).some((r) => !r.ok);
+  return warned ? "successful_with_warnings" : "successful";
+}
+
+/** Why a run has warnings, in words. */
+export function warningsOf(run: { counts?: Partial<SyncCounts>; reconciliation?: ReconciliationRow[]; failedScopes?: { company: string; message: string }[] }): string[] {
+  const out: string[] = [];
+  for (const f of run.failedScopes ?? []) out.push(`${f.company} didn't finish: ${f.message}`);
+  const q = run.counts?.quarantined ?? 0;
+  if (q) out.push(`${q} ${q === 1 ? "row was" : "rows were"} set aside`);
+  const r = run.counts?.review ?? 0;
+  if (r) out.push(`${r} ${r === 1 ? "row needs" : "rows need"} review`);
+  for (const x of run.reconciliation ?? []) {
+    if (!x.ok) out.push(`${x.company} ${x.entity}: HRMS has ${x.source}, DPMS has ${x.local}`);
+  }
+  return out;
 }
 
 export interface ReconciliationRow {
@@ -37,6 +70,8 @@ export interface IDpmsSyncRun {
   requestedByEmail: string;
   idempotencyKey: string | null;
   status: SyncStatus;
+  outcome: SyncOutcome | null;
+  warnings: string[];
   startedAt: Date;
   heartbeatAt: Date;
   finishedAt: Date | null;
@@ -53,6 +88,7 @@ const countsSchema = {
   updated: { type: Number, default: 0 },
   unchanged: { type: Number, default: 0 },
   quarantined: { type: Number, default: 0 },
+  review: { type: Number, default: 0 },
   missing: { type: Number, default: 0 },
 };
 
@@ -66,6 +102,8 @@ const syncRunSchema = new Schema<IDpmsSyncRun>(
     requestedByEmail: { type: String, default: "" },
     idempotencyKey: { type: String, default: null },
     status: { type: String, enum: SYNC_STATUSES, default: "running" },
+    outcome: { type: String, enum: SYNC_OUTCOMES, default: "in_progress" },
+    warnings: { type: [String], default: [] },
     startedAt: { type: Date, required: true },
     heartbeatAt: { type: Date, required: true },
     finishedAt: { type: Date, default: null },

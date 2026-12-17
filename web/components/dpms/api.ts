@@ -1,12 +1,15 @@
 import { AxiosError } from "axios";
 import { api } from "@/lib/axios";
 
-/* What the Performance Org's screens read from /api/v1/dpms (2026-12-17). */
+/* What DPMS's screens read from /api/v1/dpms (2026-12-17). */
 
 export type UnitType = "GROUP" | "COMPANY" | "BRANCH" | "BUSINESS_UNIT" | "DEPARTMENT" | "SUBDEPARTMENT" | "TEAM";
 
 export interface StructureNode {
   id: string;
+  /** The HRMS id DPMS matches this record on. Teams have no id in HRMS: theirs is derived (department's HRMS id and name). */
+  hrmsId: string;
+  hrmsIdKind: "hrms" | "derived" | "dpms";
   type: UnitType;
   name: string;
   code: string;
@@ -19,6 +22,7 @@ export interface StructureNode {
 
 export interface Overview {
   as_of: string;
+  historical: boolean;
   assumedBefore: string | null;
   group: StructureNode | null;
   totals: { companies: number; departments: number; teams: number; employees: number; active: number; unassigned: number; missing: number };
@@ -30,6 +34,7 @@ export interface Ref { id: string; name: string }
 
 export interface EmployeeRow {
   id: string;
+  hrmsId: string;
   employeeCode: string;
   name: string;
   status: string;
@@ -44,16 +49,18 @@ export interface EmployeeRow {
   coverageFrom: string | null;
 }
 
+type FacetUnit = Ref & { hrmsId: string; companyId: string | null; departmentId: string | null; companyName: string | null; departmentName: string | null };
+
 export interface Facets {
-  companies: (Ref & { companyId: string | null })[];
-  departments: (Ref & { companyId: string | null })[];
-  teams: (Ref & { companyId: string | null; departmentId: string | null })[];
+  companies: FacetUnit[];
+  departments: FacetUnit[];
+  teams: FacetUnit[];
   designations: Ref[];
 }
 
 export interface EmployeeDetail {
   employee: {
-    id: string; employeeCode: string; name: string; status: string; left: boolean; missingSince: string | null;
+    id: string; hrmsId: string; employeeCode: string; name: string; status: string; left: boolean; missingSince: string | null;
     company: string | null; joiningDate: string | null; coverageFrom: string | null; firstSeenAt: string; lastSeenAt: string;
   };
   assignments: {
@@ -69,9 +76,11 @@ export interface SyncRun {
   trigger: "schedule" | "manual" | "startup";
   requestedByEmail: string;
   status: "running" | "succeeded" | "partial" | "failed";
+  outcome: SyncOutcome;
+  warnings: string[];
   startedAt: string;
   finishedAt: string | null;
-  counts: { created: number; updated: number; unchanged: number; quarantined: number; missing: number };
+  counts: { created: number; updated: number; unchanged: number; quarantined: number; review?: number; missing: number };
   reconciliation: { company: string; entity: "departments" | "employees"; source: number; local: number; ok: boolean }[];
   failedScopes: { company: string; message: string }[];
   message: string;
@@ -99,6 +108,18 @@ export interface SyncItem {
   lastSeenAt: string;
 }
 
+export type SyncOutcome = "in_progress" | "successful" | "successful_with_warnings" | "failed";
+
+/** The four results the screens show (Task 01 review). */
+export const OUTCOME: Record<SyncOutcome, { label: string; variant: "success" | "warning" | "destructive" | "secondary" }> = {
+  successful: { label: "Successful", variant: "success" },
+  successful_with_warnings: { label: "Successful with warnings", variant: "warning" },
+  failed: { label: "Failed", variant: "destructive" },
+  in_progress: { label: "In progress", variant: "secondary" },
+};
+
+export interface AuditChange { field: string; before: unknown; after: unknown }
+
 export interface AuditEvent {
   _id: string;
   actorLabel: string;
@@ -108,6 +129,8 @@ export interface AuditEvent {
   entityName?: string | null;
   before: Record<string, unknown> | null;
   after: Record<string, unknown> | null;
+  /** Before and after, field by field, with ids already turned into names. */
+  changes?: AuditChange[];
   reason: string;
   correlationId: string;
   at: string;
@@ -121,7 +144,7 @@ export const get = async <T,>(path: string, params?: Record<string, string | und
 };
 
 export const isForbidden = (e: unknown) => e instanceof AxiosError && e.response?.status === 403;
-/** A Root API from before the Performance Org's screens answers "Route not found". */
+/** A Root API from before DPMS's screens answers "Route not found". */
 export const isMissingApi = (e: unknown) =>
   e instanceof AxiosError && e.response?.status === 404 && (e.response?.data as { message?: string } | undefined)?.message === "Route not found";
 
@@ -175,3 +198,63 @@ export const ERROR_LABEL: Record<string, string> = {
   DEPARTMENT_UNRESOLVED: "Department not found",
   MANAGER_NOT_FOUND: "Manager not found",
 };
+
+/** What each audited field is called on screen. */
+export const FIELD_LABEL: Record<string, string> = {
+  name: "Name",
+  code: "Code",
+  status: "Status",
+  employmentStatus: "Employment status",
+  employeeCode: "Employee code",
+  joiningDate: "Joining date",
+  company: "Company",
+  parent: "Sits under",
+  department: "Department",
+  departmentSourceId: "Department",
+  designation: "Designation",
+  managerSourceId: "Reports to",
+  email: "Work email",
+  currency: "Currency",
+  timeZone: "Time zone",
+  missingSince: "Missing from HRMS since",
+  value: "Value",
+  from: "From",
+  to: "To",
+  validFrom: "From",
+  validTo: "To",
+  supersededAt: "Replaced on",
+  outcome: "Result",
+  counts: "Records",
+  warnings: "Warnings",
+  message: "Message",
+  mode: "Kind of run",
+  trigger: "Started by",
+};
+
+const ISO = /^\d{4}-\d{2}-\d{2}T/;
+const COUNT_LABEL: Record<string, string> = {
+  created: "new", updated: "changed", unchanged: "unchanged", quarantined: "set aside", review: "to review", missing: "missing in HRMS",
+};
+
+/** One audited value as words: dates as dates, results as their labels, run counts as a sentence. */
+export function showValue(field: string, v: unknown): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (typeof v === "string") {
+    if (ISO.test(v)) return day(v);
+    if (field === "outcome" && v in OUTCOME) return OUTCOME[v as SyncOutcome].label;
+    if (field === "employmentStatus" && STATUS_LABEL[v]) return STATUS_LABEL[v];
+    if (field === "mode") return v === "full" ? "Full" : "Changes only";
+    if (field === "trigger") return v === "manual" ? "A person" : v === "schedule" ? "The nightly schedule" : "Server start-up";
+    if (field === "status") return v.charAt(0).toUpperCase() + v.slice(1);
+    return v;
+  }
+  if (typeof v === "number") return field === "warnings" ? `${v} ${v === 1 ? "warning" : "warnings"}` : v.toLocaleString("en-GB");
+  if (typeof v === "object") {
+    return Object.entries(v as Record<string, unknown>)
+      .filter(([, n]) => n !== 0)
+      .map(([k, n]) => `${typeof n === "number" ? n.toLocaleString("en-GB") : String(n)} ${COUNT_LABEL[k] ?? k}`)
+      .join(", ") || "None";
+  }
+  return String(v);
+}

@@ -14,15 +14,15 @@
  * somebody can look at it.
  */
 
-export type TimelineKind = "department" | "designation" | "team" | "manager";
-export const TIMELINE_KINDS: TimelineKind[] = ["department", "designation", "team", "manager"];
+export type TimelineKind = "company" | "department" | "designation" | "team" | "manager";
+export const TIMELINE_KINDS: TimelineKind[] = ["company", "department", "designation", "team", "manager"];
 
 export interface TimelineRow {
   id: string;
   kind: TimelineKind;
   /** The readable value: the department's name, the designation, the team, the manager's name. */
   value: string;
-  /** For department rows, the HRMS department id where HRMS resolved one; for manager rows, the HRMS employee id. */
+  /** The HRMS id behind the value: the organization for company rows, the department, or the manager (an employee). */
   refId: string | null;
   from: Date;
   to: Date | null;
@@ -36,6 +36,7 @@ export interface TimelineSlot {
 export interface TimelinePeriod {
   validFrom: Date;
   validTo: Date | null;
+  company: TimelineSlot | null;
   department: TimelineSlot | null;
   designation: TimelineSlot | null;
   team: TimelineSlot | null;
@@ -110,6 +111,7 @@ export function buildTimeline(rows: TimelineRow[]): TimelineResult {
     const period: TimelinePeriod = {
       validFrom: new Date(start),
       validTo: end === null ? null : new Date(end),
+      company: inForce("company", start),
       department: inForce("department", start),
       designation: inForce("designation", start),
       team: inForce("team", start),

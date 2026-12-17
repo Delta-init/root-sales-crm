@@ -89,6 +89,8 @@ const hrms = {
   ] as Hist[],
 };
 const failing = new Set<string>();
+/** Every HTTP method DPMS used against HRMS, over the whole run: the read-only check. */
+const methodsSeen = new Set<string>();
 const calls: { path: string; org: string; updatedSince: string | null; limit: number }[] = [];
 
 const server = createServer((req, res) => {
@@ -97,8 +99,10 @@ const server = createServer((req, res) => {
   const org = url.searchParams.get("organizationId") ?? "";
   const since = url.searchParams.get("updatedSince");
   calls.push({ path, org, updatedSince: since, limit: Number(url.searchParams.get("limit")) || 0 });
+  methodsSeen.add(req.method ?? "?");
   const send = (status: number, body: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); };
   // Signed like the real one; the stand-in only checks the headers are there.
+  if (req.method !== "GET") return send(405, { success: false, message: "The stand-in HRMS only answers reads" });
   if (!req.headers["x-delta-signature"] || !req.headers["x-delta-nonce"]) return send(401, { success: false });
   if (failing.has(path) || failing.has(`${path}:${org}`)) return send(500, { success: false });
 
@@ -525,6 +529,154 @@ const aud = await R.auditEvents({ action: "sync" });
 check("the audit filters by kind of action", aud.items.length > 0 && aud.items.every((x) => x.action.startsWith("sync.")));
 const audEmp = await R.auditEvents({ entity_type: "employee" });
 check("and names the person an entry is about", audEmp.items.length > 0 && audEmp.items.every((x) => !!x.entityName));
+
+step("14. Task 01 review: outcomes, transfers, changes, resignations, IDs, concurrency, read-only");
+const { outcomeOf } = await import("../models/dpms/syncModels.js");
+const { env: ENV } = await import("../config/env.js");
+const outcomeDetail = (r: { outcome?: string | null; warnings?: string[]; counts?: unknown; reconciliation?: unknown }) => `${r.outcome}: ${JSON.stringify(r.warnings)} ${JSON.stringify(r.counts)}`;
+
+// Outcomes: every run so far, read the way the screens read them.
+eq("a run where a company failed reads as Failed", outcomeOf(run7), "failed");
+eq("a run where HRMS was down reads as Failed", outcomeOf(run7c), "failed");
+eq("a run that is still going reads as In progress", outcomeOf({ status: "running" }), "in_progress");
+eq("the first import, with rows set aside, reads as Successful with warnings", outcomeOf(run1), "successful_with_warnings");
+hrms.emps.push(emp("eNoName2", "orgA", "", "dSales", "BDE", { updatedAt: nowIso() }));
+await pause();
+const warned = await runSync({ mode: "full", trigger: "manual" });
+eq("a finished run with a row set aside is Successful with warnings", warned.outcome, "successful_with_warnings");
+check("and says why", warned.warnings.some((w) => /set aside/.test(w)), JSON.stringify(warned.warnings));
+hrms.emps = hrms.emps.filter((e) => e.id !== "eNoName2");
+// IT was taken out of HRMS in step 6 and is still flagged missing, which is a warning of its own. Back it comes.
+hrms.depts.push({ id: "dIT", organizationId: "orgA", name: "IT", code: "IT", status: "active" });
+await pause();
+const clean = await runSync({ mode: "full", trigger: "manual" });
+eq("a department back in HRMS is no longer flagged missing", (await unit("dIT"))?.missingSince ?? null, null);
+check("a run with nothing set aside, nothing to review and matching counts is Successful", clean.outcome === "successful", outcomeDetail(clean));
+check("Successful with warnings is still a success: the last successful sync moves", (await M.DpmsSyncRun.findOne({ status: "succeeded" }).sort({ finishedAt: -1 }).lean())?._id.toString() === clean._id.toString());
+
+// Company transfer: Sana moves from Beta to Alpha's Sales department.
+const beforeMove = new Date();
+await pause();
+const sana = hrms.emps.find((e) => e.id === "e10")!;
+sana.organizationId = "orgA"; sana.departmentId = "dSales"; sana.updatedAt = nowIso();
+await pause();
+const moveRun = await runSync({ mode: "incremental", trigger: "manual" });
+const alphaUnit = await unit("orgA"), betaUnit = await unit("orgB");
+eq("after a company transfer the person belongs to the new company", String((await person("e10"))?.company), String(alphaUnit!._id));
+eq("before the transfer the record says the old company", String((await asOf("e10", beforeMove))?.company), String(betaUnit!._id));
+eq("and the old department", await nameOf((await asOf("e10", beforeMove))?.department), "Operations");
+eq("after it, the new company", String((await asOf("e10", new Date()))?.company), String(alphaUnit!._id));
+eq("and the new department", await nameOf((await asOf("e10", new Date()))?.department), "Sales");
+eq("the earlier period is kept, not replaced", await M.DpmsAssignment.countDocuments({ employee: (await person("e10"))!._id, supersededAt: { $ne: null } }), 0);
+eq("a person who moved company isn't flagged missing", (await person("e10"))?.missingSince ?? null, null);
+const sanaId = String((await person("e10"))!._id);
+const moveAudit = (await R.auditEvents({ entity_type: "employee", limit: 200 })).items.find((x) => x.entityId === sanaId && x.changes.some((c) => c.field === "company"));
+const companyChange = moveAudit?.changes.find((c) => c.field === "company");
+check("the audit names both companies of the transfer", companyChange?.before === "Beta Bangalore" && companyChange?.after === "Alpha Academy", JSON.stringify(companyChange));
+const deptChange = moveAudit?.changes.find((c) => c.field === "departmentSourceId");
+check("and each department with its company, since names repeat", deptChange?.before === "Operations (Beta Bangalore)" && deptChange?.after === "Sales (Alpha Academy)", JSON.stringify(deptChange));
+check("both companies still reconcile", moveRun.reconciliation.every((r) => r.ok), JSON.stringify(moveRun.reconciliation));
+const orgBefore = await R.organizations(new Date(beforeMove.getTime()), {});
+const orgNow = await R.organizations(new Date(), {});
+const countOf = (items: { name: string; counts: { employees: number } }[], name: string) => items.find((n) => n.name === name)?.counts.employees;
+eq("asked about the day before, Beta still counts her", (countOf(orgBefore.items, "Beta Bangalore") ?? 0) - (countOf(orgNow.items, "Beta Bangalore") ?? 0), 1);
+eq("and today Alpha does", (countOf(orgNow.items, "Alpha Academy") ?? 0) - (countOf(orgBefore.items, "Alpha Academy") ?? 0), 1);
+
+// Designation and reporting-manager change that HRMS wrote no history for.
+const beforePromo = new Date();
+await pause();
+const kiran = hrms.emps.find((e) => e.id === "e2")!;
+kiran.designation = "Head of Sales"; kiran.reportingToId = "e1"; kiran.updatedAt = nowIso();
+await pause();
+await runSync({ mode: "incremental", trigger: "manual" });
+const kBefore = await asOf("e2", beforePromo), kNow = await asOf("e2", new Date());
+eq("before the change Kiran was Sales Manager", await desigOf(kBefore?.designation), "Sales Manager");
+eq("reporting to Ravi", String(kBefore?.manager), String((await person("e9"))?._id));
+eq("now Head of Sales", await desigOf(kNow?.designation), "Head of Sales");
+eq("reporting to Asha", String(kNow?.manager), String((await person("e1"))?._id));
+const kiranId = String((await person("e2"))!._id);
+const kAudit = (await R.auditEvents({ entity_type: "employee", limit: 200 })).items.find((x) => x.entityId === kiranId && x.changes.some((c) => c.field === "managerSourceId"));
+const mgrChange = kAudit?.changes.find((c) => c.field === "managerSourceId");
+check("the audit shows the manager change by name, not id", mgrChange?.before === "Ravi Example" && mgrChange?.after === "Asha Example", JSON.stringify(mgrChange));
+
+// Resignation: history stays.
+const nehaBefore = await active("e3");
+const beforeResign = new Date();
+await pause();
+const neha = hrms.emps.find((e) => e.id === "e3")!;
+neha.status = "resigned"; neha.updatedAt = nowIso();
+await pause();
+await runSync({ mode: "incremental", trigger: "manual" });
+eq("a resignation keeps every period", (await active("e3")).length, nehaBefore.length);
+eq("and replaces none", await M.DpmsAssignment.countDocuments({ employee: (await person("e3"))!._id, supersededAt: { $ne: null } }), 0);
+eq("the record says resigned", (await person("e3"))?.employmentStatus, "resigned");
+eq("and is no longer assessable", (await M.DpmsSubject.findOne({ ref: (await person("e3"))!._id }).lean())?.status, "inactive");
+check("listed under people who left", (await R.employees(new Date(), { status: "left" })).items.some((e) => e.hrmsId === "e3"));
+check("and still there on a day before she left", (await R.employees(new Date(beforeResign.getTime()), { status: "all" })).items.some((e) => e.hrmsId === "e3" && e.assigned));
+const nehaId = String((await person("e3"))!._id);
+const resignAudit = (await R.auditEvents({ entity_type: "employee", limit: 200 })).items.find((x) => x.entityId === nehaId && x.changes.some((c) => c.field === "employmentStatus"));
+check("the resignation is in the audit", resignAudit?.changes.find((c) => c.field === "employmentStatus")?.after === "resigned");
+
+// IDs, not names: a history row naming "Sales" without HRMS's department id is not matched to Sales.
+hrms.hist.push(hist("hNoId", "e6", "department", "Sales", "2025-01-01", null, { updatedAt: nowIso() }));
+await pause();
+await runSync({ mode: "incremental", trigger: "manual" });
+check("it is reported for review", (await openItems({ errorCode: "DEPARTMENT_UNRESOLVED" })).some((i) => i.sourceId.startsWith("e6:")));
+eq("and the period it covers has no department, not a guessed one", (await asOf("e6", "2025-06-01"))?.department ?? null, null);
+check("every unit from HRMS is keyed by its HRMS id", (await M.DpmsOrgUnit.find({ sourceSystem: "hrms" }).lean()).every((u) => hrms.orgs.some((o) => o.id === u.sourceId) || hrms.depts.some((x) => x.id === u.sourceId)));
+check("every person is keyed by their HRMS id", (await M.DpmsEmployee.find({}).lean()).every((p) => hrms.emps.some((x) => x.id === p.sourceId) || p.missingSince));
+check("teams carry their department's identity, so two Team Norths stay apart", (await M.DpmsOrgUnit.find({ type: "TEAM" }).lean()).every((t) => t.sourceSystem === "hrms-team" && t.sourceId.includes(":")));
+
+// Employees without a team.
+const noTeam = (await R.employees(new Date(), { status: "all" })).items.filter((e) => e.assigned && !e.team);
+check("people without a team are listed, with their department", noTeam.length > 0 && noTeam.every((e) => e.department !== null || e.company !== null));
+
+// Failure part-way through a company, and recovery. There is no database transaction: the company's checkpoint
+// doesn't move, and the next run reads the same rows again and finishes the job.
+const cpA = await M.DpmsSyncCheckpoint.findOne({ scope: "orgA", entity: "history" }).lean();
+failing.add("employment-history:orgA");
+hrms.emps.push(emp("e7", "orgA", "Vik Example", "dIT", "Analyst", { updatedAt: nowIso() }));
+await pause();
+const mid = await runSync({ mode: "incremental", trigger: "manual" });
+eq("a failure after people were read, before history, fails the run", mid.outcome, "failed");
+check("naming the company", mid.warnings.some((w) => w.startsWith("Alpha Academy didn't finish")), JSON.stringify(mid.warnings));
+eq("the company's checkpoint stays where it was", (await M.DpmsSyncCheckpoint.findOne({ scope: "orgA", entity: "history" }).lean())?.cursor.toISOString(), cpA?.cursor.toISOString());
+eq("the person read before the failure is saved once", await M.DpmsEmployee.countDocuments({ sourceId: "e7" }), 1);
+eq("but has no assignment yet", (await active("e7")).length, 0);
+failing.clear();
+await pause();
+const healed = await runSync({ mode: "incremental", trigger: "manual" });
+check("the next run finishes", healed.outcome === "successful" || healed.outcome === "successful_with_warnings", outcomeDetail(healed));
+eq("and gives the person their assignment", await nameOf((await asOf("e7", new Date()))?.department), "IT");
+eq("still once", await M.DpmsEmployee.countDocuments({ sourceId: "e7" }), 1);
+
+// Two runs started at the same moment.
+const both = await Promise.allSettled([runSync({ mode: "full", trigger: "manual" }), runSync({ mode: "full", trigger: "manual" })]);
+eq("of two runs started together, one runs", both.filter((r) => r.status === "fulfilled").length, 1);
+eq("and the other is refused as already running", (both.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined)?.reason?.statusCode, 409);
+
+// Read-only HRMS integration.
+check("DPMS only ever read from HRMS (GET), across every run in this check", methodsSeen.size === 1 && methodsSeen.has("GET"), [...methodsSeen].join(","));
+const { readFileSync } = await import("node:fs");
+const clientSrc = readFileSync(new URL("../lib/hrmsClient.ts", import.meta.url), "utf8");
+const dpmsPart = clientSrc.slice(clientSrc.indexOf("/* ── DPMS"));
+check("and its HRMS client has no way to write: only signed GETs", dpmsPart.includes("signedGet") && !/signedCall|"POST"|"PUT"|"PATCH"|"DELETE"/.test(dpmsPart));
+
+// The schedule.
+eq("the sync time is 02:00 unless set otherwise", ENV.DPMS_SYNC_TIME, "02:00");
+const dubai = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+const samples = ["2026-12-17T21:59:00Z", "2026-12-17T22:00:30Z", "2027-03-28T01:00:00Z", "2027-06-30T12:00:00Z"].map((x) => nextDailySlot("02:00", new Date(x))!);
+check("every next run falls on 02:00 Asia/Dubai, checked with the time-zone database", samples.every((d) => dubai(d) === "02:00"), samples.map((d) => `${d.toISOString()}=${dubai(d)}`).join(" "));
+check("always in the future, at most a day ahead", samples.every((d, i) => {
+  const from = new Date(["2026-12-17T21:59:00Z", "2026-12-17T22:00:30Z", "2027-03-28T01:00:00Z", "2027-06-30T12:00:00Z"][i]);
+  return d > from && d.getTime() - from.getTime() <= 86_400_000;
+}));
+
+// Counts against HRMS after all of the above.
+const last = await runSync({ mode: "full", trigger: "manual" });
+check("after everything, both companies' departments and people reconcile with HRMS", last.reconciliation.length === 4 && last.reconciliation.every((r) => r.ok), JSON.stringify(last.reconciliation));
+const totalHrms = hrms.emps.filter((e) => e.name).length;
+eq("and DPMS holds exactly HRMS's people, none twice", await M.DpmsEmployee.countDocuments({ missingSince: null }), totalHrms);
 
 const cols = (await mongoose.connection.db!.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name);
 check("every collection made is named dpms_*", cols.length > 0 && cols.every((c) => c.startsWith("dpms_")), cols.join(", "));
