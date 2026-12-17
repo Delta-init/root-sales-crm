@@ -9,7 +9,7 @@ Every result below comes from an automated check run against a throwaway databas
 
 ## 1. Updated UI screenshots
 
-All screenshots are from a local copy on sample data (two invented companies, 14 invented people). Files are in [`screenshots/`](screenshots/).
+All screenshots are from a local copy on sample data (two invented companies, 14 invented people). Files are in the [screenshots folder](screenshots/). Full-size copies are in the appendix at the end of the PDF version.
 
 | # | Screen | What it shows |
 |---|---|---|
@@ -115,7 +115,7 @@ Additive only; nothing was removed or renamed.
 | **Regression found and fixed** | **class-tv** failed 2 of 53. Cause: DPMS's nightly-sync worker also started inside the test servers that other suites use, and its start-up sync made an extra call to their stand-in HRMS. The worker now stays off when the server runs in test mode. class-tv now passes 53/53, the same as on the code from before DPMS. Production behaviour is unchanged. |
 | Not caused by DPMS | **crm-commission** fails 1 of 42 ("Banglore can't be read…"). It fails the same way on the code from before DPMS (commit `5360008`), so it was already broken. |
 | Environment, not code | **calls** first failed only because its test database port was in use by the local DPMS demo. On a free port it passes 27/27. |
-| **Being compared** | **commission-engine** went over the 10-minute limit in the full run. Re-run with a 30-minute limit, it shows 2 failures, both about the Bangalore CRM's plan not being in Root ("Banglore has no plan → 404"). That is the same area as the failure above that was already there. The same suite on the code from before DPMS is running now to confirm; the result will be recorded here. |
+| Not caused by DPMS | **commission-engine** went over the 10-minute limit in the full run. Re-run with a 30-minute limit, it passes 165 of 167. The 2 failures are about the Bangalore CRM's plan not being in Root ("Banglore has no plan → 404"). **On the code from before DPMS (commit `5360008`) it fails the same 2 of 167**, so the failure was already there. |
 
 **Type-checks:** backend and web, both clean.
 
@@ -128,7 +128,7 @@ Additive only; nothing was removed or renamed.
 5. **Employment status isn't dated in HRMS.** It is shown as today's status on every date, and the screens say so. A leaver's last assignment has no end date, because HRMS doesn't provide one through this feed.
 6. **History rows without a department ID** (from the GreytHR import, where the name didn't match) are now reported for review instead of matched by name. Expect some DEPARTMENT_UNRESOLVED items after the first production sync. They are fixed in HRMS by setting the department on those history rows.
 7. **Scoped access is not enforced yet.** DPMS is root-admin only. Company, HOD, team and self-view roles are modelled for the Permissions phase.
-8. **A pre-existing failure in another Root suite** (crm-commission, 1 of 42) is unrelated to DPMS. See §5.
+8. **Failures in two other Root suites were already there before DPMS:** crm-commission (1 of 42) and commission-engine (2 of 167), all about the Bangalore CRM's commission plan. Both fail identically on the code from before DPMS. See §5 and DEP-09 in the dependency register.
 
 ## 7. Production HRMS integration readiness
 
