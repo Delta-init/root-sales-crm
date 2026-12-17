@@ -458,6 +458,8 @@ export async function auditEvents(q: Record<string, unknown>) {
     ...(await DpmsOrgUnit.find({ _id: { $in: unitIds.filter((i) => mongoose.isValidObjectId(i)) } }).select("name").lean()).map((u) => [String(u._id), u.name] as [string, string]),
     ...(await DpmsEmployee.find({ _id: { $in: empIds.filter((i) => mongoose.isValidObjectId(i)) } }).select("name").lean()).map((e) => [String(e._id), e.name] as [string, string]),
   ]);
+  // A settings version is named by its version ID; a discarded draft is gone, and its entries carry the ID instead.
+  for (const a of page) if (a.entityType === "settings_version" && a.correlationId) names.set(a.entityId, a.correlationId);
   return {
     items: await humanise(page.map((a) => ({ ...a, entityName: names.get(a.entityId) ?? null }))),
     cursor: more ? String(page[page.length - 1]._id) : null,

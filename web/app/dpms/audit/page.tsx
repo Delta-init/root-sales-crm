@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { History, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,12 +11,22 @@ import { EmptyState, PageHeader, QueryState, selectClass } from "@/components/dp
 import { ACTION_LABEL, dubaiToday, get, type AuditEvent, type Page } from "@/components/dpms/api";
 
 const ENTITIES = [
-  ["", "Every record"], ["employee", "Employees"], ["org_unit", "Org units"], ["assignment", "Assignments"], ["history", "HRMS history"], ["sync_run", "Sync runs"],
+  ["", "Every record"], ["employee", "Employees"], ["org_unit", "Org units"], ["assignment", "Assignments"], ["history", "HRMS history"], ["sync_run", "Sync runs"], ["settings_version", "Settings versions"],
 ] as const;
 
 export default function AuditPage() {
+  return (
+    <Suspense fallback={null}>
+      <Audit />
+    </Suspense>
+  );
+}
+
+function Audit() {
+  const params = useSearchParams();
   const [action, setAction] = useState("");
-  const [entity, setEntity] = useState("");
+  // A link from a settings version opens on settings changes.
+  const [entity, setEntity] = useState(() => (ENTITIES.some(([k]) => k === params.get("entity_type")) ? params.get("entity_type")! : ""));
   const [actor, setActor] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -38,7 +49,8 @@ export default function AuditPage() {
         <select aria-label="Action" className={selectClass} value={action} onChange={(e) => setAction(e.target.value)}>
           <option value="">Every action</option>
           <option value="sync">Sync runs</option>
-          {Object.entries(ACTION_LABEL).filter(([k]) => !k.startsWith("sync.")).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          <option value="settings">Settings changes</option>
+          {Object.entries(ACTION_LABEL).filter(([k]) => !k.startsWith("sync.") && !k.startsWith("settings.")).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select aria-label="Record" className={selectClass} value={entity} onChange={(e) => setEntity(e.target.value)}>
           {ENTITIES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}

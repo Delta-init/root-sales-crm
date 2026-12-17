@@ -15,7 +15,7 @@ import mongoose from "mongoose";
 import { env } from "../config/env.js";
 import { DPMS_MODELS, DpmsSettingsVersion, DpmsSubject } from "../models/dpms/index.js";
 import { ensureGroup } from "../services/dpms/syncService.js";
-import { DEFAULT_GRADE_BANDS, DEFAULT_SETTINGS } from "../services/dpms/settingsRules.js";
+import { DEFAULT_POLICY } from "../services/dpms/policy/defaults.js";
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has("--dry-run");
@@ -50,7 +50,9 @@ for (const m of DPMS_MODELS) {
   console.log(`${existing.has(n) ? "exists " : "create "} ${n} (${indexes} index definition${indexes === 1 ? "" : "s"} besides _id)`);
 }
 if (dryRun) {
-  console.log(`Would upsert the Group "${env.DPMS_GROUP_NAME}" and, if it has none, a draft of the default settings (100 points, grades A+ 95 … F 0).`);
+  console.log(`Would upsert the Group "${env.DPMS_GROUP_NAME}" and, if it has none, a draft of the default policy (100 points, grades A+ 95 … F 0).`);
+  const legacy = await db.collection("dpms_settings_versions").countDocuments({ config: { $exists: false } }).catch(() => 0);
+  if (legacy) console.log(`Would move ${legacy} settings version(s) from Task 01's shape to Task 02's policy shape.`);
   console.log("Dry run: nothing changed.");
   await mongoose.disconnect();
   process.exit(0);
@@ -66,14 +68,39 @@ await DpmsSubject.updateOne(
   { $setOnInsert: { tenant: env.DPMS_TENANT, level: "GROUP", refModel: "DpmsOrgUnit", ref: group._id, status: "active" } },
   { upsert: true },
 );
+/*
+ * Task 01 stored settings flat (maxScore, gradeBands …). Task 02 keeps them as one policy (config). Only drafts
+ * existed under Task 01 — nothing was ever published — so each is moved into the new shape as a draft. Written
+ * through the driver, since the model now refuses the old shape.
+ */
+const versions = db.collection("dpms_settings_versions");
+for (const old of await versions.find({ config: { $exists: false } }).toArray()) {
+  if (old.status !== "draft") {
+    console.log(`Left alone: ${old._id} is ${old.status}, not a draft. Look at it before Task 02 is used.`);
+    continue;
+  }
+  const config = JSON.parse(JSON.stringify(DEFAULT_POLICY));
+  if (typeof old.maxScore === "number") config.scoring.maxScore = old.maxScore;
+  if (typeof old.precision === "number") { config.scoring.precision = old.precision; config.general.displayPrecision = old.precision; }
+  if (typeof old.fiscalYearStart === "string") config.general.financialYearStart = old.fiscalYearStart;
+  if (typeof old.approvalRequired === "boolean") config.general.approvalRequired = old.approvalRequired;
+  if (typeof old.lockingEnabled === "boolean") config.general.lockingEnabled = old.lockingEnabled;
+  await versions.updateOne(
+    { _id: old._id },
+    {
+      $set: { config, scopeType: "GROUP", versionId: `GROUP-V${old.version ?? 1}`, revision: 1, live: false, basedOn: null, effectiveFrom: null, effectiveTo: null, changeReason: "" },
+      $unset: { maxScore: "", precision: "", period: "", calculationFrequency: "", fiscalYearStart: "", timeZone: "", currency: "", missingDataPolicy: "", approvalRequired: "", lockingEnabled: "", gradeBands: "", publishReason: "" },
+    },
+  );
+  console.log(`Moved draft ${old._id} into the policy shape as GROUP-V${old.version ?? 1}.`);
+}
 if (!(await DpmsSettingsVersion.exists({ tenant: env.DPMS_TENANT, scope: group._id }))) {
   // A draft, not published: the defaults are proposed, and publishing them is management's call.
   await DpmsSettingsVersion.create({
-    tenant: env.DPMS_TENANT, scope: group._id, version: 1, status: "draft",
-    effectiveFrom: new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1)),
-    ...DEFAULT_SETTINGS, gradeBands: DEFAULT_GRADE_BANDS,
+    tenant: env.DPMS_TENANT, scopeType: "GROUP", scope: group._id, version: 1, versionId: "GROUP-V1",
+    status: "draft", revision: 1, config: DEFAULT_POLICY, live: false, basedOn: null, createdByEmail: "migration",
   });
-  console.log("Made a draft of the default settings for the Group (not published).");
+  console.log("Made a draft of the default policy for the Group (GROUP-V1, not published).");
 }
 console.log(`Done. Group "${group.name}" is ready; the first sync fills in the companies, departments and people.`);
 await mongoose.disconnect();

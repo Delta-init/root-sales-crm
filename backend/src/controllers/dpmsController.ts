@@ -4,6 +4,13 @@ import { env } from "../config/env.js";
 import { DpmsSyncRun, DpmsSyncItem, outcomeOf, warningsOf, type IDpmsSyncRun } from "../models/dpms/syncModels.js";
 import { startSync } from "../services/dpms/syncService.js";
 import * as read from "../services/dpms/readService.js";
+import * as policy from "../services/dpms/policy/service.js";
+import { DEFAULT_POLICY } from "../services/dpms/policy/defaults.js";
+import { NOT_APPLICABLE } from "../services/dpms/policy/scoring.js";
+import {
+  ACTIVE_SCOPE_TYPES, CALCULATION_FREQUENCIES, CAPPING_MODES, FREQUENCIES, GRADE_ON, MISSING_DATA_POLICIES,
+  NOT_APPLICABLE_POLICIES, PERIOD_TYPES, ROUNDING_METHODS, SCOPE_TYPES, type ScopeType,
+} from "../services/dpms/policy/types.js";
 import { hrmsSigningConfigured } from "../lib/hrmsClient.js";
 import { sendError, sendSuccess } from "../utils/response.js";
 import type { AuthenticatedRequest } from "../types/index.js";
@@ -181,3 +188,86 @@ export const getEmployees = answer("DPMS employees", (req) => read.employees(rea
 export const getEmployee = answer("DPMS employee", (req) => read.employee(req.params.id));
 /** GET /dpms/audit-events?action=&entity_type=&actor=&from=&to=&cursor= */
 export const getAuditEvents = answer("DPMS audit", (req) => read.auditEvents(req.query as Record<string, unknown>));
+
+/* ── Performance settings and grading (Task 02, 2026-12-17) ────────────────── */
+
+const actorOf = (req: AuthenticatedRequest): policy.Actor => {
+  const who = req.admin!.impersonatedBy ?? { id: req.admin!.adminId, email: req.admin!.email };
+  return { id: new mongoose.Types.ObjectId(who.id), email: who.email };
+};
+const scopeTypeOf = (raw: unknown): ScopeType => {
+  const s = String(raw ?? "GROUP").toUpperCase();
+  if (!(SCOPE_TYPES as readonly string[]).includes(s)) throw Object.assign(new Error("scope_type is GROUP or COMPANY"), { statusCode: 400 });
+  return s as ScopeType;
+};
+/** A 422 with the field-by-field problems the engine found, so the screen can put each one by its field. */
+const withProblems = (fn: (req: AuthenticatedRequest) => Promise<unknown>, message: string, status = 200) =>
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      sendSuccess(res, message, await fn(req), status);
+    } catch (error) {
+      const e = error as { statusCode?: number; problems?: unknown; conflict?: unknown; currentRevision?: unknown; message: string };
+      if (e.statusCode && (e.problems || e.conflict || e.currentRevision)) {
+        return sendError(res, e.message, e.statusCode, { problems: e.problems, conflict: e.conflict, currentRevision: e.currentRevision });
+      }
+      next(error);
+    }
+  };
+
+/** GET /dpms/settings/options — the choices each setting offers, and the proposed defaults. */
+export const settingsOptions = answer("DPMS settings options", async () => ({
+  defaults: DEFAULT_POLICY,
+  frequencies: FREQUENCIES, calculationFrequencies: CALCULATION_FREQUENCIES, periodTypes: PERIOD_TYPES,
+  rounding: ROUNDING_METHODS, capping: CAPPING_MODES, gradeOn: GRADE_ON,
+  missingData: MISSING_DATA_POLICIES, notApplicable: NOT_APPLICABLE_POLICIES,
+  scopeTypes: { active: ACTIVE_SCOPE_TYPES, reserved: SCOPE_TYPES.filter((s) => !ACTIVE_SCOPE_TYPES.includes(s)) },
+}));
+/** GET /dpms/settings/versions?scope_type=GROUP|COMPANY&scope= */
+export const listPolicyVersions = answer("DPMS policy versions", (req) => policy.listVersions(scopeTypeOf(req.query.scope_type), req.query.scope ? String(req.query.scope) : null));
+/** GET /dpms/settings/versions/:id */
+export const getPolicyVersion = answer("DPMS policy version", (req) => policy.getVersion(req.params.id));
+/** POST /dpms/settings/versions { scope_type, scope, from } — a new draft, from the latest published version or the defaults. */
+export const createPolicyDraft = withProblems((req) => {
+  const b = (req.body ?? {}) as { scope_type?: unknown; scope?: unknown; from?: unknown };
+  return policy.createDraft(actorOf(req), { scopeType: scopeTypeOf(b.scope_type), scopeId: b.scope ? String(b.scope) : null, from: b.from ? String(b.from) : null });
+}, "Draft created", 201);
+/** PUT /dpms/settings/versions/:id { config, expected_revision } — saves a draft, and answers with its problems. */
+export const updatePolicyDraft = withProblems((req) => {
+  const b = (req.body ?? {}) as { config?: unknown; expected_revision?: unknown };
+  return policy.updateDraft(actorOf(req), req.params.id, { config: b.config, expectedRevision: Number(b.expected_revision) });
+}, "Draft saved");
+/** DELETE /dpms/settings/versions/:id — discards a draft. */
+export const discardPolicyDraft = withProblems((req) => policy.discardDraft(actorOf(req), req.params.id), "Draft discarded");
+/** POST /dpms/settings/versions/:id/publish { effective_from, effective_to?, reason, expected_revision } */
+export const publishPolicy = withProblems((req) => {
+  const b = (req.body ?? {}) as { effective_from?: unknown; effective_to?: unknown; reason?: unknown; expected_revision?: unknown };
+  return policy.publish(actorOf(req), req.params.id, {
+    effectiveFrom: String(b.effective_from ?? ""), effectiveTo: b.effective_to ? String(b.effective_to) : null,
+    reason: String(b.reason ?? ""), expectedRevision: Number(b.expected_revision),
+  });
+}, "Version published");
+/** POST /dpms/settings/versions/:id/retire { reason } */
+export const retirePolicy = withProblems((req) => policy.retire(actorOf(req), req.params.id, { reason: String((req.body ?? {}).reason ?? "") }), "Version retired");
+/** GET /dpms/settings/resolve?entity=&date= — the policy for a company, unit, person or subject on a day. */
+export const resolvePolicy = answer("DPMS resolved policy", (req) => {
+  const day = req.query.date ? String(req.query.date) : "";
+  const at = day ? read.parseAsOf(day) : new Date();
+  return policy.resolve(req.query.entity ? String(req.query.entity) : null, at);
+});
+/** POST /dpms/settings/preview { version, scores: number[], items: [{ id, weight, value }] } */
+export const previewPolicy = withProblems((req) => {
+  const b = (req.body ?? {}) as { version?: unknown; scores?: unknown; items?: unknown };
+  return policy.preview({
+    versionId: b.version ? String(b.version) : undefined,
+    scores: Array.isArray(b.scores) ? b.scores : [],
+    items: Array.isArray(b.items) ? (b.items as policy.PreviewItem[]).map((i) => ({ id: String(i?.id ?? ""), weight: Number(i?.weight), value: i?.value === "NA" ? NOT_APPLICABLE : i?.value })) : [],
+  });
+}, "DPMS preview");
+/** GET /dpms/settings/periods?entity=&date=&type=&from=&to= */
+export const policyPeriods = answer("DPMS periods", (req) => policy.periods({
+  entity: req.query.entity ? String(req.query.entity) : null,
+  date: req.query.date ? String(req.query.date) : undefined,
+  type: req.query.type ? String(req.query.type).toUpperCase() : undefined,
+  from: req.query.from ? String(req.query.from) : undefined,
+  to: req.query.to ? String(req.query.to) : undefined,
+}));

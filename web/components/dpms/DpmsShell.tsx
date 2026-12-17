@@ -29,12 +29,12 @@ const SECTIONS = [
   { href: "/dpms/organization", label: "Organization", icon: Building2 },
   { href: "/dpms/employees", label: "Employees", icon: Users },
   { href: "/dpms/sync", label: "HRMS sync", icon: RefreshCw },
+  { href: "/dpms/settings", label: "Settings and grades", icon: SlidersHorizontal },
   { href: "/dpms/audit", label: "Audit history", icon: History },
 ];
 
 /** Reserved for the phases after this one: shown, so the shape is clear, and not clickable. */
 const LATER = [
-  { label: "Settings and grades", icon: SlidersHorizontal },
   { label: "Permissions", icon: ShieldCheck },
   { label: "Data sources", icon: Database },
   { label: "KPIs", icon: Target },

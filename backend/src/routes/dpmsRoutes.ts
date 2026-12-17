@@ -2,6 +2,8 @@ import { Router } from "express";
 import {
   getAuditEvents, getEmployee, getEmployees, getFacets, getOrganizations, getOverview,
   getRun, listItems, listRuns, syncStatus, triggerRun,
+  settingsOptions, listPolicyVersions, getPolicyVersion, createPolicyDraft, updatePolicyDraft, discardPolicyDraft,
+  publishPolicy, retirePolicy, resolvePolicy, previewPolicy, policyPeriods,
 } from "../controllers/dpmsController.js";
 import { authenticate, requireRole } from "../middleware/auth.js";
 
@@ -27,5 +29,18 @@ router.get("/facets", getFacets);
 router.get("/employees", getEmployees);
 router.get("/employees/:id", getEmployee);
 router.get("/audit-events", getAuditEvents);
+
+// Performance settings and grading (Task 02). Still root admins only (the router's guard above) until Task 03.
+router.get("/settings/options", settingsOptions);
+router.get("/settings/versions", listPolicyVersions);
+router.post("/settings/versions", createPolicyDraft);
+router.get("/settings/versions/:id", getPolicyVersion);
+router.put("/settings/versions/:id", updatePolicyDraft);
+router.delete("/settings/versions/:id", discardPolicyDraft);
+router.post("/settings/versions/:id/publish", publishPolicy);
+router.post("/settings/versions/:id/retire", retirePolicy);
+router.get("/settings/resolve", resolvePolicy);
+router.post("/settings/preview", previewPolicy);
+router.get("/settings/periods", policyPeriods);
 
 export default router;

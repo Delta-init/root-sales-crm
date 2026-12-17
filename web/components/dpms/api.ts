@@ -1,5 +1,6 @@
 import { AxiosError } from "axios";
 import { api } from "@/lib/axios";
+import { WEEKDAY, WORD } from "./settingsApi";
 
 /* What DPMS's screens read from /api/v1/dpms (2026-12-17). */
 
@@ -185,6 +186,13 @@ export const ACTION_LABEL: Record<string, string> = {
   "history.corrected": "HRMS history corrected",
   "assignment.superseded": "Assignment replaced",
   "record.missing_in_source": "No longer in HRMS",
+  "settings.draft_created": "Settings draft created",
+  "settings.draft_updated": "Settings draft edited",
+  "settings.draft_discarded": "Settings draft discarded",
+  "settings.published": "Settings version published",
+  "settings.version_closed": "Settings version ended",
+  "settings.version_reopened": "Settings version runs on again",
+  "settings.retired": "Settings version retired",
 };
 
 export const ERROR_LABEL: Record<string, string> = {
@@ -229,6 +237,35 @@ export const FIELD_LABEL: Record<string, string> = {
   message: "Message",
   mode: "Kind of run",
   trigger: "Started by",
+  versionId: "Version",
+  basedOn: "Based on",
+  previousVersion: "Replaces",
+  effectiveFrom: "Effective from",
+  effectiveTo: "Effective until",
+  closedBy: "Ended by",
+  because: "Because",
+  "general.assessmentFrequency": "Assessment frequency",
+  "general.calculationFrequency": "Calculation frequency",
+  "general.financialYearStart": "Financial year starts",
+  "general.timeZone": "Time zone",
+  "general.currency": "Currency",
+  "general.displayPrecision": "Display precision",
+  "general.approvalRequired": "Approval required",
+  "general.lockingEnabled": "Period locking",
+  "general.weekStartsOn": "Weeks start on",
+  "scoring.minScore": "Minimum score",
+  "scoring.maxScore": "Maximum score",
+  "scoring.precision": "Score precision",
+  "scoring.rounding": "Rounding",
+  "scoring.capping": "Outside the range",
+  "scoring.gradeOn": "Grade on",
+  "weightage.total": "Weights must total",
+  "weightage.tolerance": "Weightage tolerance",
+  "missingData.missing": "A KPI with no data",
+  "missingData.redistributionApproved": "Redistribution approved",
+  "missingData.redistributionApprovalRef": "Approved by",
+  "missingData.notApplicable": "A KPI that doesn't apply",
+  "grading.bands": "Grade bands",
 };
 
 const ISO = /^\d{4}-\d{2}-\d{2}T/;
@@ -238,7 +275,11 @@ const COUNT_LABEL: Record<string, string> = {
 
 /** One audited value as words: dates as dates, results as their labels, run counts as a sentence. */
 export function showValue(field: string, v: unknown): string {
+  // A settings field left empty in a version inherits (a company's override) or takes HRMS's (time zone, currency).
+  if ((v === null || v === undefined) && /^(general|scoring|weightage|missingData|grading)\./.test(field)) return "Not set (inherited)";
   if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "string" && /^(general|scoring|missingData)\./.test(field) && WORD[v]) return WORD[v];
+  if (field === "general.weekStartsOn" && typeof v === "number") return WEEKDAY[v] ?? String(v);
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (typeof v === "string") {
     if (ISO.test(v)) return day(v);

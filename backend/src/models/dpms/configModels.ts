@@ -1,5 +1,5 @@
 import mongoose, { Schema, type Types } from "mongoose";
-import { settingsProblems } from "../../services/dpms/settingsRules.js";
+import { SCOPE_TYPES, type PolicyConfig, type PolicyOverride, type ScopeType } from "../../services/dpms/policy/types.js";
 
 /**
  * DPMS configuration (Task 001, 2026-12-17): what gets assessed, the settings
@@ -36,102 +36,115 @@ subjectSchema.index({ tenant: 1, level: 1, ref: 1 }, { unique: true });
 
 export const DpmsSubject = mongoose.model<IDpmsSubject>("DpmsSubject", subjectSchema);
 
-export interface IDpmsGradeBand {
-  grade: string;
-  /** Inclusive. The band runs up to the next band's lower bound (exclusive), the top one up to maxScore. */
-  lowerBound: number;
-}
+/**
+ * A version of the performance policy (Task 02, 2026-12-17), for the group or one company.
+ *
+ * DRAFT: being edited, applies to nothing. PUBLISHED: applies from effectiveFrom to effectiveTo (open-ended while
+ * null); a later version publishing for the same scope closes it, and it stays published, because scorecards of
+ * that time used it. RETIRED: withdrawn by somebody, with a reason; it still answers for the dates it was in
+ * force, and applies to nothing after.
+ *
+ * Published and retired versions are never rewritten: the model refuses every change except closing them off.
+ * Publishing a change means publishing a new version.
+ */
+export const POLICY_STATUSES = ["draft", "published", "retired"] as const;
+export type PolicyStatus = (typeof POLICY_STATUSES)[number];
 
 export interface IDpmsSettingsVersion {
   _id: Types.ObjectId;
   tenant: string;
-  /** The org unit these settings apply to: the Group, or a company overriding it. */
+  scopeType: ScopeType;
+  /** The org unit: the Group or a company (later a department or a scorecard template). */
   scope: Types.ObjectId;
+  /** "GROUP-V3", "ACAD-V1": unique, and what scorecards will cite. */
+  versionId: string;
   version: number;
-  status: "draft" | "published" | "superseded";
-  effectiveFrom: Date;
+  status: PolicyStatus;
+  /** Optimistic concurrency for drafts: an edit names the revision it was made on. */
+  revision: number;
+  /** For the group, the whole policy. For a company, an override where null means inherit. */
+  config: PolicyConfig | PolicyOverride;
+  effectiveFrom: Date | null;
   effectiveTo: Date | null;
-  maxScore: number;
-  precision: number;
-  period: "MONTHLY" | "QUARTERLY" | "HALF_YEARLY" | "YEARLY";
-  calculationFrequency: "DAILY" | "WEEKLY" | "MONTHLY";
-  /** MM-DD. */
-  fiscalYearStart: string;
-  timeZone: string;
-  currency: string;
-  missingDataPolicy: "PENDING" | "ZERO" | "EXCLUDE";
-  approvalRequired: boolean;
-  lockingEnabled: boolean;
-  gradeBands: IDpmsGradeBand[];
+  /** True once published or retired: what the one-start-per-scope rule applies to. */
+  live: boolean;
+  basedOn: string | null;
   createdBy: Types.ObjectId | null;
+  createdByEmail: string;
+  createdAt: Date;
+  updatedAt: Date;
   publishedBy: Types.ObjectId | null;
+  publishedByEmail: string;
   publishedAt: Date | null;
-  publishReason: string;
+  changeReason: string;
+  retiredBy: Types.ObjectId | null;
+  retiredByEmail: string;
+  retiredAt: Date | null;
+  retireReason: string;
 }
 
 const settingsVersionSchema = new Schema<IDpmsSettingsVersion>(
   {
     tenant: { type: String, required: true },
+    scopeType: { type: String, enum: SCOPE_TYPES, required: true },
     scope: { type: Schema.Types.ObjectId, ref: "DpmsOrgUnit", required: true },
+    versionId: { type: String, required: true },
     version: { type: Number, required: true, min: 1 },
-    status: { type: String, enum: ["draft", "published", "superseded"], default: "draft" },
-    effectiveFrom: { type: Date, required: true },
+    status: { type: String, enum: POLICY_STATUSES, default: "draft" },
+    revision: { type: Number, default: 1 },
+    config: { type: Schema.Types.Mixed, required: true },
+    effectiveFrom: { type: Date, default: null },
     effectiveTo: { type: Date, default: null },
-    maxScore: { type: Number, default: 100 },
-    precision: { type: Number, default: 2 },
-    period: { type: String, enum: ["MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY"], default: "MONTHLY" },
-    calculationFrequency: { type: String, enum: ["DAILY", "WEEKLY", "MONTHLY"], default: "DAILY" },
-    fiscalYearStart: { type: String, default: "01-01" },
-    timeZone: { type: String, default: "Asia/Dubai" },
-    currency: { type: String, default: "AED" },
-    missingDataPolicy: { type: String, enum: ["PENDING", "ZERO", "EXCLUDE"], default: "PENDING" },
-    approvalRequired: { type: Boolean, default: true },
-    lockingEnabled: { type: Boolean, default: true },
-    gradeBands: {
-      type: [{ _id: false, grade: { type: String, required: true, trim: true, maxlength: 4 }, lowerBound: { type: Number, required: true } }],
-      default: [],
-    },
+    live: { type: Boolean, default: false },
+    basedOn: { type: String, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "AdminUser", default: null },
+    createdByEmail: { type: String, default: "" },
     publishedBy: { type: Schema.Types.ObjectId, ref: "AdminUser", default: null },
+    publishedByEmail: { type: String, default: "" },
     publishedAt: { type: Date, default: null },
-    publishReason: { type: String, trim: true, maxlength: 500, default: "" },
+    changeReason: { type: String, trim: true, maxlength: 1000, default: "" },
+    retiredBy: { type: Schema.Types.ObjectId, ref: "AdminUser", default: null },
+    retiredByEmail: { type: String, default: "" },
+    retiredAt: { type: Date, default: null },
+    retireReason: { type: String, trim: true, maxlength: 1000, default: "" },
   },
-  { timestamps: true, collection: "dpms_settings_versions" }
+  { timestamps: true, minimize: false, collection: "dpms_settings_versions" }
 );
+settingsVersionSchema.index({ tenant: 1, versionId: 1 }, { unique: true });
 settingsVersionSchema.index({ tenant: 1, scope: 1, version: 1 }, { unique: true });
 settingsVersionSchema.index({ tenant: 1, scope: 1, status: 1, effectiveFrom: -1 });
+// Two versions of one scope can't start on the same day: the second publish fails here even in a race.
+settingsVersionSchema.index(
+  { tenant: 1, scope: 1, effectiveFrom: 1 },
+  { unique: true, partialFilterExpression: { live: true }, name: "one_start_per_scope" }
+);
 
-/** Every rule in one place (settingsRules.ts), so the API answers the same thing the database refuses. */
-settingsVersionSchema.pre("validate", function (next) {
-  const problems = settingsProblems(this);
-  if (problems.length) {
-    for (const p of problems) this.invalidate(p.field, p.message);
-  }
-  next();
-});
-
-/**
- * A published version is a record of what was in force. Only closing it off
- * (superseded, with an end date) may change it; anything else is a new version.
- */
-const CLOSING_FIELDS = new Set(["status", "effectiveTo", "updatedAt"]);
+/** A published version's config, scope and start are fixed: only closing it off may change it. */
+const CLOSING_FIELDS = new Set(["status", "live", "effectiveTo", "retiredBy", "retiredByEmail", "retiredAt", "retireReason", "updatedAt"]);
 settingsVersionSchema.pre("save", async function (next) {
   if (this.isNew) return next();
-  const stored = await (this.constructor as mongoose.Model<IDpmsSettingsVersion>)
-    .findById(this._id).select("status").lean();
+  const stored = await (this.constructor as mongoose.Model<IDpmsSettingsVersion>).findById(this._id).select("status").lean();
   if (stored && stored.status !== "draft") {
     const changed = this.modifiedPaths().filter((p) => !CLOSING_FIELDS.has(p));
     if (changed.length) {
-      return next(Object.assign(new Error("A published settings version can't be changed. Create a new version."), { statusCode: 409 }));
+      return next(Object.assign(new Error("A published version can't be changed. Create a new version."), { statusCode: 409 }));
+    }
+    if (stored.status === "retired" && this.isModified("status")) {
+      return next(Object.assign(new Error("A retired version stays retired."), { statusCode: 409 }));
     }
   }
   next();
 });
-for (const op of ["updateOne", "updateMany", "findOneAndUpdate", "replaceOne"] as const) {
+for (const op of ["updateOne", "updateMany", "findOneAndUpdate", "replaceOne", "deleteMany", "findOneAndDelete"] as const) {
   settingsVersionSchema.pre(op, function (next) {
-    next(Object.assign(new Error("Settings versions are changed through save(), which keeps published ones fixed."), { statusCode: 409 }));
+    next(Object.assign(new Error("Policy versions are changed through the version service, which keeps published ones fixed."), { statusCode: 409 }));
   });
 }
+// Nothing is deleted through the model. A draft is discarded by the version service, which deletes it only while
+// it is still a draft.
+settingsVersionSchema.pre("deleteOne", { document: false, query: true }, function (next) {
+  next(Object.assign(new Error("Policy versions are deleted through the version service."), { statusCode: 409 }));
+});
 
 export const DpmsSettingsVersion = mongoose.model<IDpmsSettingsVersion>("DpmsSettingsVersion", settingsVersionSchema);
 

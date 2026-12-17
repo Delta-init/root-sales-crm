@@ -1,0 +1,213 @@
+DPMS Task 02 — automated test evidence
+Command: bun run check:dpms-settings  (backend/scripts/dpms-settings-check.sh)
+Run: 2026-12-17T12:35Z, on the working tree with the Task 02 changes (base commit 10beb6c)
+Data: a throwaway MongoDB on 127.0.0.1; organization records and people are invented; the API checks run the real Express routes and auth middleware on a local port.
+No production system was contacted.
+
+1. Every grade boundary, on the unrounded score
+  ✓ 100 is A+
+  ✓ 95 is A+
+  ✓ 94.999999 is A
+  ✓ 90 is A
+  ✓ 89.99 is B+
+  ✓ 80 is B+
+  ✓ 79.9999 is B
+  ✓ 70 is B
+  ✓ 69.99 is C
+  ✓ 60 is C
+  ✓ 59.99 is D
+  ✓ 50 is D
+  ✓ 49.99 is F
+  ✓ 0.01 is F
+  ✓ 0 is F
+  ✓ 94.996 shows as 95 (rounded to 2 places)
+  ✓ but is graded A, on the unrounded score
+  ✓ graded on the rounded score instead, it is A+
+  ✓ each grade carries its name and colour
+  ✓ and its range: 90 to below 95
+  ✓ the top band includes the maximum
+2. Invalid, overlapping and incomplete grade bands
+  ✓ the default bands are valid
+  ✓ no bands at all is refused
+  ✓ a gap at the bottom (lowest starts at 10) is refused
+  ✓ two grades starting at the same score overlap
+  ✓ grades out of order are refused
+  ✓ a grade code used twice is refused
+  ✓ a grade starting at or above the maximum is refused
+  ✓ a grade starting below the minimum is refused
+  ✓ a colour that isn't #RRGGBB is refused
+  ✓ a grade with no name is refused
+  ✓ bands for a 0–10 scale are checked against that scale
+  ✓ the whole policy refuses a minimum above the maximum
+  ✓ and an unknown time zone, currency, frequency or year start
+3. Scores outside the permitted range
+  ✓ with CLAMP, 104.5 is capped to 100
+  ✓ and still graded (A+)
+  ✓ below the minimum is capped to it
+  ✓ with REJECT, 104.5 is an error
+  ✓ and -1 is an error
+  ✓ a score that isn't a number is an error, never a zero
+  ✓ a 0–10 policy grades 9.5 as A
+  ✓ and normalises 45 of 60 onto it as 7.5
+4. Decimal precision and rounding
+  ✓ half up: 1.005 → 1.01 (the binary trap avoided)
+  ✓ half up: 2.675 → 2.68
+  ✓ half up: 84.444 → 84.44
+  ✓ half even: 0.125 → 0.12
+  ✓ half even: 0.135 → 0.14
+  ✓ half even: 2.5 → 2 at 0 places
+  ✓ down: 89.999 → 89.99
+  ✓ up: 89.991 → 90
+  ✓ 0 places: 89.5 → 90
+  ✓ 4 places: 1/3 → 0.3333
+  ✓ 0.1 + 0.2 at 2 places is 0.3
+  ✓ rounded down to whole points, 89.999 shows 89 but is graded B+ on 89.999
+  ✓ precision 5 is refused
+  ✓ display precision -1 is refused
+5. Missing data is never zero; zero is zero
+  ✓ 0 is a value
+  ✓ null is missing
+  ✓ undefined is missing
+  ✓ empty text is missing
+  ✓ only the explicit marker is not applicable
+  ✓ NaN is invalid, not zero
+  ✓ text that isn't a number is invalid
+  ✓ a genuine zero is scored: 0×50 + 80×30 + 90×20 = 42
+  ✓ a missing KPI leaves the whole result incomplete, with no score and no grade
+  ✓ redistribution without approval is refused by the policy
+  ✓ approval without saying whose is refused
+  ✓ with an approved policy, the missing weight is redistributed: (80×30 + 90×20) / 50 = 84
+  ✓ and says so, citing the approval
+  ✓ a not-applicable KPI is dropped and the rest rescaled: 84
+  ✓ without rescaling, the most left to score is 50: 42
+  ✓ when nothing applies, the result is not applicable, not zero
+  ✓ an invalid KPI value is an error, not a score
+  ✓ a KPI score above the maximum is capped before weighting
+6. Weightage totals
+  ✓ 50 + 30 + 20 = 100 is valid
+  ✓ 99 is refused
+  ✓ 101 is refused
+  ✓ 33.33 + 33.33 + 33.34 is valid
+  ✓ 33.33 × 3 = 99.99 is within the 0.01 tolerance
+  ✓ but 99.98 isn't
+  ✓ a zero or negative weight is refused
+  ✓ the same KPI twice is refused
+  ✓ a scorecard with invalid weights can't be scored
+  ✓ a policy with a total of 10 checks against 10
+7. Periods: calendar, financial year, leap years, time zones
+  ✓ March 2026 in Dubai starts at 20:00 UTC on 28 Feb
+  ✓ and ends where April starts
+  ✓ 21:30 UTC on 31 March is already April in Dubai
+  ✓ 19:59 UTC on 31 March is still March in Dubai
+  ✓ 18:30 UTC on 31 March is April in Kolkata (+05:30)
+  ✓ 18:29:59 UTC is still March there
+  ✓ July in London starts at 23:00 UTC on 30 June (summer time)
+  ✓ the day the clocks go forward in London is 23 hours long
+  ✓ Q4 of a financial year starting 1 April: 31 March 2026 is Q4 FY2025-26
+  ✓ 1 April 2026 starts Q1 FY2026-27
+  ✓ Q1 runs 1 April to 30 June
+  ✓ the second half of FY2026-27 is October to March
+  ✓ a calendar financial year is labelled by its year
+  ✓ an April year runs 1 April 2026 to 31 March 2027
+  ✓ year to date runs from the financial year's start to the day asked
+  ✓ weeks start on Monday by default
+  ✓ or on Sunday when set
+  ✓ a week across the new year keeps its ISO week number
+  ✓ a custom period includes both dates
+  ✓ a custom period ending before it starts is refused
+  ✓ February 2028 (a leap year) has 29 days
+  ✓ February 2027 has 28
+  ✓ 29 February 2028 is a day of its own
+  ✓ a March year containing 29 Feb 2028 ends on it
+  ✓ one month after 31 January 2028 is 29 February
+  ✓ a financial year can't start on 29 February
+  ✓ the live view of December runs to now and is not complete
+  ✓ the official view is the whole month
+  ✓ once December is over, its live view is complete
+8. Group defaults, company overrides and the resolver
+  ✓ before anything is published, the resolver says so and uses the built-in defaults
+  ✓ the group's first draft is GROUP-V1, from the defaults
+  ✓ a second draft for the same scope is refused
+  ✓ an invalid draft can be saved, and says what's wrong
+  ✓ but can't be published
+  ✓ an edit made on an old revision is refused
+  ✓ an unknown setting is refused, not stored
+  ✓ publishing needs a reason
+  ✓ the first version may start in the past, so history has a policy
+  ✓ and is recorded with who published it and when
+  ✓ Academy now resolves to GROUP-V1
+  ✓ its time zone and currency come from its HRMS record
+  ✓ every other setting from the group
+  ✓ a company's first draft overrides nothing
+  ✓ an override is checked with the group's policy it sits on (min 100 above max 100)
+  ✓ Bangalore's override is published as BLR-V2: the discarded draft's number BLR-V1 isn't reused
+  ✓ Bangalore resolves to the group's version with its own on top
+  ✓ its precision and year start are its own
+  ✓ its bands are its own
+  ✓ its maximum score is inherited from the group
+  ✓ its time zone is its HRMS record's
+  ✓ Academy is untouched by Bangalore's override
+  ✓ a department resolves through its company
+  ✓ a person resolves through their company that day
+  ✓ and so does their assessment subject
+  ✓ an unknown entity is a 404
+9. Effective dates, history and conflicts
+  ✓ a new group draft starts from the published version
+  ✓ a new version can't start in the past once one exists
+  ✓ nor on the same day as, or before, an existing version
+  ✓ the group's version can't be given an end date
+  ✓ publishing GROUP-V2 closes GROUP-V1 on the day V2 starts
+  ✓ GROUP-V1 keeps its settings exactly
+  ✓ today still resolves to GROUP-V1
+  ✓ from V2's start, GROUP-V2 applies: a 10-point scale
+  ✓ a day in March 2026 still resolves to GROUP-V1
+  ✓ and before the first version, to nothing (the defaults)
+  ✓ a version can't be slotted in before a later one
+  ✓ a published version's settings can't be changed
+  ✓ nor its start moved
+  ✓ a published version can't be discarded
+  ✓ two live versions of a scope can't share a start, even in a race
+10. Retiring
+  ✓ the group's version in force can't be retired
+  ✓ retiring needs a reason
+  ✓ a group version that hasn't started can be retired; it applies to nothing
+  ✓ it stops counting as live, so it blocks no later start
+  ✓ and GROUP-V1 runs on again, open-ended
+  ✓ so V2's start date resolves to V1 again
+  ✓ a retired version stays retired
+  ✓ a company's override in force can be retired: it ends now
+  ✓ after which Bangalore inherits everything
+  ✓ but a day in March 2026 still resolves to its override
+11. Preview and periods through the service
+  ✓ the preview grades with the draft's policy
+  ✓ reports a score it can't read
+  ✓ and a KPI set with missing data as incomplete
+  ✓ Bangalore's quarter on 31 March 2026 is read in its time zone and year (V2 override then)
+  ✓ Academy's assessment period that day is March (monthly)
+12. Audit history
+  ✓ "settings.draft_created" is recorded
+  ✓ "settings.draft_updated" is recorded
+  ✓ "settings.draft_discarded" is recorded
+  ✓ "settings.published" is recorded
+  ✓ "settings.version_closed" is recorded
+  ✓ "settings.version_reopened" is recorded
+  ✓ "settings.retired" is recorded
+  ✓ a publish records its reason, its dates, and what changed against the version before
+  ✓ and who did it
+  ✓ an edit records the fields it changed
+  ✓ the audit can't be changed
+13. Who may use the settings API
+  ✓ without signing in: 401
+  ✓ a member: 403
+  ✓ a viewer: 403
+  ✓ a root admin whose account is switched off: refused
+  ✓ a member can't create a draft
+  ✓ nor publish
+  ✓ nor preview
+  ✓ a root admin can read
+  ✓ and preview over HTTP, the not-applicable marker included
+  ✓ a conflicting publish over HTTP is a 409 naming the version in the way
+ statusCode: 422,
+  ✓ department policies are reserved for later: 422
+  ✓ every DPMS collection made is named dpms_* (adminusers is the portal's own, for the access checks)
+All 192 checks passed

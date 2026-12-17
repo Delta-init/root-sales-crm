@@ -130,7 +130,9 @@ await mongoose.connection.dropDatabase();
 const M = await import("../models/dpms/index.js");
 const { runSync, ensureGroup, nextDailySlot } = await import("../services/dpms/syncService.js");
 const { buildTimeline, overlapping } = await import("../services/dpms/timeline.js");
-const { settingsProblems, DEFAULT_GRADE_BANDS, DEFAULT_SETTINGS, gradeFor } = await import("../services/dpms/settingsRules.js");
+const { policyProblems } = await import("../services/dpms/policy/validation.js");
+const { DEFAULT_POLICY } = await import("../services/dpms/policy/defaults.js");
+const { grade: gradeScore } = await import("../services/dpms/policy/scoring.js");
 for (const m of M.DPMS_MODELS) await (m as unknown as mongoose.Model<unknown>).syncIndexes();
 
 const T = "e2e";
@@ -428,50 +430,32 @@ eq("identical neighbouring periods are joined", join.periods.length, 1);
 
 /* ── 10. Settings and grades ───────────────────────────────────────────────── */
 
-step("10. Settings and grade bands");
+step("10. Settings and grade bands (the full policy checks are in dpms-settings-check, Task 02)");
 const group = await ensureGroup();
-const valid = { ...DEFAULT_SETTINGS, effectiveFrom: d("2027-01-01"), gradeBands: DEFAULT_GRADE_BANDS };
-eq("the proposed defaults are valid", settingsProblems(valid).length, 0);
-const bad = (over: Record<string, unknown>) => settingsProblems({ ...valid, ...over } as never).map((p) => p.field);
-check("grades that don't reach 0 are refused", bad({ gradeBands: [{ grade: "A", lowerBound: 90 }, { grade: "B", lowerBound: 10 }] }).includes("gradeBands"));
-check("grades that overlap are refused", bad({ gradeBands: [{ grade: "A", lowerBound: 80 }, { grade: "B", lowerBound: 80 }, { grade: "F", lowerBound: 0 }] }).includes("gradeBands"));
-check("a grade used twice is refused", bad({ gradeBands: [{ grade: "A", lowerBound: 80 }, { grade: "A", lowerBound: 0 }] }).includes("gradeBands"));
-check("a grade above the maximum is refused", bad({ gradeBands: [{ grade: "A", lowerBound: 120 }, { grade: "F", lowerBound: 0 }] }).includes("gradeBands"));
-check("no grades at all is refused", bad({ gradeBands: [] }).includes("gradeBands"));
-check("an unknown time zone is refused", bad({ timeZone: "Dubai" }).includes("timeZone"));
-check("an unknown currency is refused", bad({ currency: "DHS" }).includes("currency"));
-check("five decimal places is refused", bad({ precision: 5 }).includes("precision"));
-check("a financial year starting on 13-01 is refused", bad({ fiscalYearStart: "13-01" }).includes("fiscalYearStart"));
-check("an end date before the start is refused", bad({ effectiveTo: d("2026-01-01") }).includes("effectiveTo"));
-eq("94.99 is an A, 95 an A+, 0 an F", `${gradeFor(94.99, DEFAULT_GRADE_BANDS)} ${gradeFor(95, DEFAULT_GRADE_BANDS)} ${gradeFor(0, DEFAULT_GRADE_BANDS)}`, "A A+ F");
-
-let refusedSave: Error | null = null;
-await M.DpmsSettingsVersion.create({ tenant: T, scope: group._id, version: 1, ...valid, gradeBands: [{ grade: "A", lowerBound: 50 }] }).catch((e) => { refusedSave = e; });
-check("the database refuses what the rules refuse", refusedSave !== null);
-const v1 = await M.DpmsSettingsVersion.create({ tenant: T, scope: group._id, version: 1, ...valid });
-v1.maxScore = 100; v1.precision = 1;
-await v1.save();
-eq("a draft can be edited", (await M.DpmsSettingsVersion.findById(v1._id).lean())?.precision, 1);
-v1.status = "published"; v1.publishedAt = new Date(); v1.publishReason = "Check";
+eq("the proposed default policy is valid", policyProblems(DEFAULT_POLICY).length, 0);
+const withBands = (bands: unknown) => policyProblems({ ...DEFAULT_POLICY, grading: { bands } } as never).map((x) => x.field);
+check("grades that don't reach the minimum are refused", withBands([{ code: "A", label: "A", description: "", color: "#000000", minScore: 90 }]).includes("grading.bands"));
+eq("94.99 is an A, 95 an A+, 0 an F", `${gradeScore(94.99, DEFAULT_POLICY).grade?.code} ${gradeScore(95, DEFAULT_POLICY).grade?.code} ${gradeScore(0, DEFAULT_POLICY).grade?.code}`, "A A+ F");
+const v1 = await M.DpmsSettingsVersion.create({ tenant: T, scopeType: "GROUP", scope: group._id, version: 1, versionId: "GROUP-V1", config: DEFAULT_POLICY });
+v1.status = "published"; v1.live = true; v1.effectiveFrom = new Date("2027-01-01T00:00:00Z"); v1.changeReason = "Check";
 await v1.save();
 const again = await M.DpmsSettingsVersion.findById(v1._id);
-again!.precision = 3;
+(again!.config as typeof DEFAULT_POLICY).scoring.precision = 3;
+again!.markModified("config");
 let locked: { statusCode?: number } | null = null;
 await again!.save().catch((e) => { locked = e; });
 eq("a published version can't be edited", (locked as { statusCode?: number } | null)?.statusCode, 409);
 let viaUpdate: Error | null = null;
-await M.DpmsSettingsVersion.updateOne({ _id: v1._id }, { $set: { precision: 3 } }).catch((e) => { viaUpdate = e; });
+await M.DpmsSettingsVersion.updateOne({ _id: v1._id }, { $set: { "config.scoring.precision": 3 } }).catch((e) => { viaUpdate = e; });
 check("not through an update either", viaUpdate !== null);
-eq("it still reads as published", (await M.DpmsSettingsVersion.findById(v1._id).lean())?.precision, 1);
-const close = await M.DpmsSettingsVersion.findById(v1._id);
-close!.status = "superseded"; close!.effectiveTo = d("2028-01-01");
-await close!.save();
-eq("it can be closed off by a later version", (await M.DpmsSettingsVersion.findById(v1._id).lean())?.status, "superseded");
+eq("it still reads as published", ((await M.DpmsSettingsVersion.findById(v1._id).lean())?.config as typeof DEFAULT_POLICY).scoring.precision, 2);
 let dupVersion: { code?: number } | null = null;
-await M.DpmsSettingsVersion.create({ tenant: T, scope: group._id, version: 1, ...valid }).catch((e) => { dupVersion = e; });
+await M.DpmsSettingsVersion.create({ tenant: T, scopeType: "GROUP", scope: group._id, version: 1, versionId: "GROUP-V1b", config: DEFAULT_POLICY }).catch((e) => { dupVersion = e; });
 eq("two versions can't share a number", (dupVersion as { code?: number } | null)?.code, 11000);
-
-/* ── 11. Audit ─────────────────────────────────────────────────────────────── */
+const v1doc = await M.DpmsSettingsVersion.findById(v1._id);
+let wipeVersion: Error | null = null;
+await v1doc!.deleteOne().catch((e) => { wipeVersion = e; });
+check("a published version can't be deleted", wipeVersion !== null && !!(await M.DpmsSettingsVersion.exists({ _id: v1._id })));
 
 step("11. Audit trail");
 const audits = await M.DpmsAudit.find({}).lean();

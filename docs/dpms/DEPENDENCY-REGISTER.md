@@ -19,6 +19,15 @@
 | DEP-08 | **Production HRMS integration verification** | Verified only against a stand-in HRMS and invented data. The first full read of real HRMS data has not happened. The HRMS endpoint (`0313245`) is committed but not deployed. | Real data volume, run time and data-quality warnings (for example DEPARTMENT_UNRESOLVED from imported history) are unknown. | DPMS (Root) and operations | **Blocker** | Production deployment |
 | DEP-09 | **Existing unrelated regression failures** | Root suites failing on code from before DPMS (commit `5360008`): crm-commission (1 of 42, "Banglore can't be read…") and commission-engine (2 of 167, "Banglore has no plan → 404"). All concern the Bangalore CRM's commission plan, and both suites fail identically with and without DPMS. | They hide any new failure in those areas, and should be fixed by the owners of those modules. | Owners of the commission modules | Medium | Root release hygiene |
 
+### Added with Task 02 (Performance Settings and Grading Engine)
+
+| ID | Dependency | Current state | Effect on DPMS | Owner | Severity | Needed before |
+|---|---|---|---|---|---|---|
+| DEP-10 | **Approval of the performance policy** | The proposed defaults (100 points, A+ 95 … F 0, monthly, 2 decimals, pending on missing data) exist only as draft `GROUP-V1`. Nothing is published. | Without a published group version, the resolver answers with built-in defaults marked `unconfigured`, for preview only. | Management / HR | **Blocker** | Any official scorecard |
+| DEP-11 | **Scorecards cite the exact policy version** | The resolver returns the group and company version IDs in force for an entity on a day. Scorecards don't exist yet, so nothing stores a citation. | The rule "historical scorecards reference the exact version" can only be enforced once scorecards are built. | DPMS (later task) | High | Official scorecards |
+| DEP-12 | **Department and scorecard-template policy scopes** | Reserved in the model and API (refused with 422). | Only group defaults and company overrides can be configured. | DPMS (later task) | Medium | Department- or template-level rules |
+| DEP-13 | **Company time zone and currency in HRMS** | DPMS reads each company's time zone and currency from its HRMS record unless a policy sets them. The HRMS values are not validated as IANA or ISO codes at source. | A wrong value in HRMS would give wrong period boundaries for that company until corrected in HRMS or set in a policy. | HRMS team | Medium | Official periods |
+
 ## Conditions attached to the Task 01 approval
 
 1. **No official calculation on an unvalidated snapshot (DEP-06).** Official KPI calculations must not use an organization snapshot that is incomplete or inconsistent. Until DEP-06 is resolved, every DPMS calculation is for monitoring only.
