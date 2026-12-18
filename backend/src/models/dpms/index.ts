@@ -3,15 +3,20 @@ export * from "./orgModels.js";
 export * from "./peopleModels.js";
 export * from "./configModels.js";
 export * from "./syncModels.js";
+export * from "./accessModels.js";
+export * from "./dataModels.js";
 
 import { DpmsOrgUnit, DpmsOrgLink } from "./orgModels.js";
 import { DpmsEmployee, DpmsDesignation, DpmsCadre, DpmsHistoryRaw, DpmsAssignment } from "./peopleModels.js";
-import { DpmsSubject, DpmsSettingsVersion, DpmsGrant } from "./configModels.js";
+import { DpmsSubject, DpmsSettingsVersion } from "./configModels.js";
+import { DpmsRole, DpmsGrant, DpmsIdentityLink, DpmsSystemState } from "./accessModels.js";
 import { DpmsSyncRun, DpmsSyncItem, DpmsSyncCheckpoint, DpmsAudit } from "./syncModels.js";
+import { DATA_MODELS } from "./dataModels.js";
 
 export const DPMS_MODELS = [
   DpmsOrgUnit, DpmsOrgLink,
   DpmsEmployee, DpmsDesignation, DpmsCadre, DpmsHistoryRaw, DpmsAssignment,
-  DpmsSubject, DpmsSettingsVersion, DpmsGrant,
+  DpmsSubject, DpmsSettingsVersion, DpmsRole, DpmsGrant, DpmsIdentityLink, DpmsSystemState,
   DpmsSyncRun, DpmsSyncItem, DpmsSyncCheckpoint, DpmsAudit,
+  ...DATA_MODELS,
 ] as const;

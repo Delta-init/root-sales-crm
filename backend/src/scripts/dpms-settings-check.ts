@@ -347,6 +347,33 @@ check("and who did it", pubEntry?.actorLabel === "root@e2e-test.com" && String(p
 check("an edit records the fields it changed", trail.some((a) => a.action === "settings.draft_updated" && a.after && "grading.bands" in a.after));
 check("the audit can't be changed", (await throws(() => M.DpmsAudit.updateOne({ _id: trail[0]._id }, { $set: { action: "x" } })))?.statusCode === 403);
 
+step("12b. Task 02 review: rounding display, retired versions, citations, and Task 01's old settings checks");
+const near = S.grade(94.996, p0);
+check("a rounded score shown in another grade's range carries a note", near.displayNote === "Shown as 95.00, which is in A+'s range, but graded A on the unrounded 94.996", String(near.displayNote));
+eq("and the full calculation value stays available", near.unrounded, 94.996);
+eq("no note when the rounded score is in the same grade", S.grade(91.234, p0).displayNote, null);
+check("graded on the rounded score, the note says the reverse", /unrounded 94.996 is in A's range/.test(S.grade(94.996, policy((p) => { p.scoring.gradeOn = "ROUNDED"; })).displayNote ?? ""));
+const marchBlr = await svc.resolve(String(blr._id), new Date("2026-03-10T08:00:00Z"));
+eq("a retired override still resolves for the days it applied", [marchBlr.versions.company, marchBlr.citation.find((c) => c.role === "OVERRIDE")?.status], ["BLR-V2", "retired"]);
+eq("and the answer cites every version used, base first", marchBlr.citation.map((c) => `${c.role}:${c.versionId}`), ["BASE:GROUP-V1", "OVERRIDE:BLR-V2"]);
+eq("in one stable key a scorecard can store", marchBlr.policyKey, "GROUP-V1+BLR-V2");
+eq("Academy, with no override, cites the group's version only", (await svc.resolve(String(acad._id), now)).policyKey, "GROUP-V1");
+eq("before anything was published, the key says defaults", (await svc.resolve(String(acad._id), new Date("2025-06-01T08:00:00Z"))).policyKey, "DEFAULTS");
+// Task 01's settings checks that the new suites didn't already cover one for one.
+check("a financial year starting on 13-01 is refused", !V.isMonthDay("13-01") && V.policyProblems(policy((p) => { p.general.financialYearStart = "13-01"; })).some((x) => x.field === "general.financialYearStart"));
+const endEarly = await svc.createDraft(root, { scopeType: "COMPANY", scopeId: String(acad._id) });
+check("a company version ending before it starts is refused", (await throws(() => svc.publish(root, String(endEarly._id), { effectiveFrom: dayAfter(20), effectiveTo: dayAfter(10), reason: "Short-lived", expectedRevision: 1 })))?.statusCode === 422);
+check("and one ending the day it starts", (await throws(() => svc.publish(root, String(endEarly._id), { effectiveFrom: dayAfter(20), effectiveTo: dayAfter(20), reason: "Short-lived", expectedRevision: 1 })))?.statusCode === 422);
+await svc.discardDraft(root, String(endEarly._id));
+const brokenBands = policy((p) => { p.grading.bands = [band("A", 50)]; });
+check("the database itself refuses a published version that breaks the rules", (await throws(() => M.DpmsSettingsVersion.create({
+  tenant: T, scopeType: "GROUP", scope: group._id, version: 50, versionId: "GROUP-V50", status: "published", live: true, config: brokenBands, effectiveFrom: new Date("2030-01-01T00:00:00Z"),
+})))?.statusCode === 422);
+check("but stores the same as a draft, which applies to nothing", !(await throws(() => M.DpmsSettingsVersion.create({
+  tenant: T, scopeType: "GROUP", scope: group._id, version: 51, versionId: "GROUP-V51", status: "draft", live: false, config: brokenBands,
+}))));
+await M.DpmsSettingsVersion.collection.deleteOne({ versionId: "GROUP-V51" });
+
 /* ── 13. Access ───────────────────────────────────────────────────────────── */
 
 step("13. Who may use the settings API");

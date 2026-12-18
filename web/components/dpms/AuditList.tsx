@@ -66,7 +66,7 @@ export function AuditList({ items, compact = false }: { items: AuditEvent[]; com
                     </table>
                   </div>
                 )}
-                <p className="text-[11px] text-muted-foreground/70">{a.entityType === "settings_version" ? "Version" : "Sync run reference"} {a.correlationId || "—"}</p>
+                {["role", "grant", "security"].includes(a.entityType) ? null : <p className="text-[11px] text-muted-foreground/70">{a.entityType === "settings_version" ? "Version" : "Sync run reference"} {a.correlationId || "—"}</p>}
               </div>
             )}
           </li>

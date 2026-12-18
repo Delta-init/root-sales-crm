@@ -70,7 +70,7 @@ function Employees() {
 
   return (
     <div className="space-y-6">
-      <PageHeader icon={Users} title="Employees" description="Everyone HRMS has, with where each person sat on the day you pick. Open somebody to see every move they made.">
+      <PageHeader icon={Users} title="Employees" description="Everyone HRMS has that your DPMS access covers, with where each person sat on the day you pick. Open somebody to see every move they made.">
         <AsOfPicker />
       </PageHeader>
       <HistoricalBanner />

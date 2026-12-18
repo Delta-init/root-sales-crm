@@ -87,6 +87,15 @@ const envSchema = z.object({
   DPMS_HRMS_ORG_IDS:        z.string().default(""),
   DPMS_SYNC_TIME:           z.string().default("02:00"),
   DPMS_WORKER:              z.string().default("true"),
+  /*
+   * DPMS Task 04A, the data source engine. Collection on schedule stays off until it is approved
+   * (DPMS_DATA_WORKER=true turns it on). Sources may only call origins listed in DPMS_SOURCE_HOST_ALLOWLIST
+   * (comma-separated, e.g. https://api.example.com); empty means none. Credentials live in DPMS_CRED_* variables,
+   * named by a source, never stored in DPMS.
+   */
+  DPMS_DATA_WORKER:         z.string().default("false"),
+  DPMS_SOURCE_HOST_ALLOWLIST: z.string().default(""),
+  DPMS_BASE_CURRENCY:       z.string().default("AED"),
 
   /**
    * Lead traffic: the Meta lead sheet posts here, and the portal splits its

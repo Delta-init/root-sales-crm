@@ -23,10 +23,15 @@ export default function DpmsOverviewPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader icon={LayoutDashboard} title="Overview" description="The whole group as HRMS has it: companies, departments, teams and people, on the day you pick.">
+      <PageHeader icon={LayoutDashboard} title="Overview" description={o?.scope === "PARTIAL" ? "The part of the organization your DPMS access covers, as HRMS has it, on the day you pick." : "The whole group as HRMS has it: companies, departments, teams and people, on the day you pick."}>
         <AsOfPicker />
       </PageHeader>
       <HistoricalBanner />
+      {o?.scope === "PARTIAL" && (
+        <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+          Showing only what your DPMS access covers. Units and people outside it aren&apos;t counted.
+        </div>
+      )}
       <FreshnessBanner assumedBefore={o?.assumedBefore} />
       {q.isLoading ? <StatGridSkeleton /> : <QueryState query={q} what="the overview" retry={() => q.refetch()} />}
 
@@ -51,7 +56,9 @@ export default function DpmsOverviewPage() {
               <CardHeader className="pb-2"><CardTitle className="text-base">Companies</CardTitle></CardHeader>
               <CardContent>
                 {o.companies.length === 0 ? (
-                  <EmptyState title="No companies yet">They appear after the first sync from HRMS.</EmptyState>
+                  o.scope === "PARTIAL"
+                    ? <EmptyState title="No whole company in your access">You see part of a company. Open Organization or Employees for what you cover.</EmptyState>
+                    : <EmptyState title="No companies yet">They appear after the first sync from HRMS.</EmptyState>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
@@ -92,7 +99,7 @@ export default function DpmsOverviewPage() {
             </Card>
 
             <div className="space-y-6">
-              <Card>
+              {sync.allowed && <Card>
                 <CardHeader className="pb-2"><CardTitle className="text-base">HRMS sync</CardTitle></CardHeader>
                 <CardContent className="space-y-2 text-sm">
                   {sync.data?.running ? (
@@ -111,8 +118,8 @@ export default function DpmsOverviewPage() {
                   )}
                   <Link href="/dpms/sync" className="inline-flex items-center gap-1 pt-1 text-xs text-primary hover:underline">Open HRMS sync <ArrowRight className="h-3 w-3" /></Link>
                 </CardContent>
-              </Card>
-              <Card>
+              </Card>}
+              {o.scope !== "PARTIAL" && <Card>
                 <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
                   <CardTitle className="text-base">Assessment eligibility</CardTitle>
                   <Badge variant="outline">Today</Badge>
@@ -131,7 +138,7 @@ export default function DpmsOverviewPage() {
                     {past && " This doesn't change with the day picked above; the counts on the left do."}
                   </p>
                 </CardContent>
-              </Card>
+              </Card>}
             </div>
           </div>
         </>

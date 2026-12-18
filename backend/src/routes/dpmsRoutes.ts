@@ -1,46 +1,112 @@
 import { Router } from "express";
 import {
-  getAuditEvents, getEmployee, getEmployees, getFacets, getOrganizations, getOverview,
+  getAuditEvents, getEmployee, getEmployees, getFacets, getOrganizations, getOverview, exportEmployees,
   getRun, listItems, listRuns, syncStatus, triggerRun,
   settingsOptions, listPolicyVersions, getPolicyVersion, createPolicyDraft, updatePolicyDraft, discardPolicyDraft,
   publishPolicy, retirePolicy, resolvePolicy, previewPolicy, policyPeriods,
+  me, permissionRegistry, listRolesHandler, createRoleHandler, updateRoleHandler, archiveRoleHandler,
+  listGrantsHandler, createGrantHandler, revokeGrantHandler, listPrincipalsHandler, approveHistoryHandler, listIdentityLinksHandler, verifyIdentityLinkHandler, removeIdentityLinkHandler, effectiveHandler,
 } from "../controllers/dpmsController.js";
-import { authenticate, requireRole } from "../middleware/auth.js";
+import * as data from "../controllers/dpmsDataController.js";
+import { authenticate } from "../middleware/auth.js";
+import { dpmsAccess, notImpersonating, requirePermission as need } from "../middleware/dpmsAuth.js";
 
 const router = Router();
 
 /*
- * DPMS (Task 001, 2026-12-17). Root admins only for now: DPMS's own scoped
- * grants (company, department and team roles) are phase 4, and until then the
- * door stays shut to everybody else rather than open to everybody signed in.
+ * DPMS (Task 03, 2026-12-17): every route signs in through Root, then through DPMS's own authorization.
+ *
+ * DPMS_AUTHZ_MODE=root_only (default, and production's until Task 03 is approved): only Root root admins, as
+ * before. DPMS_AUTHZ_MODE=grants: each user's DPMS grants decide, deny by default. Each route names the
+ * permission it needs; each handler then cuts its answer to the user's scopes.
  */
-router.use(authenticate, requireRole("root_admin"));
+router.use(authenticate, dpmsAccess);
 
-router.get("/sync-status", syncStatus);
-router.get("/sync-runs", listRuns);
-router.post("/sync-runs", triggerRun);
-router.get("/sync-runs/:id", getRun);
-router.get("/sync-items", listItems);
+router.get("/me", me);
 
-// The Performance Org's screens: organization and people as of a day, and the audit trail.
-router.get("/overview", getOverview);
-router.get("/organizations", getOrganizations);
-router.get("/facets", getFacets);
-router.get("/employees", getEmployees);
-router.get("/employees/:id", getEmployee);
-router.get("/audit-events", getAuditEvents);
+// HRMS sync (group-wide).
+router.get("/sync-status", need("sync.view"), syncStatus);
+router.get("/sync-runs", need("sync.view"), listRuns);
+router.post("/sync-runs", need("sync.run"), triggerRun);
+router.get("/sync-runs/:id", need("sync.view"), getRun);
+router.get("/sync-items", need("sync.view"), listItems);
 
-// Performance settings and grading (Task 02). Still root admins only (the router's guard above) until Task 03.
-router.get("/settings/options", settingsOptions);
-router.get("/settings/versions", listPolicyVersions);
-router.post("/settings/versions", createPolicyDraft);
-router.get("/settings/versions/:id", getPolicyVersion);
-router.put("/settings/versions/:id", updatePolicyDraft);
-router.delete("/settings/versions/:id", discardPolicyDraft);
-router.post("/settings/versions/:id/publish", publishPolicy);
-router.post("/settings/versions/:id/retire", retirePolicy);
-router.get("/settings/resolve", resolvePolicy);
-router.post("/settings/preview", previewPolicy);
-router.get("/settings/periods", policyPeriods);
+// Organization and people, as of a day, inside the user's scopes.
+router.get("/overview", need("org.view"), getOverview);
+router.get("/organizations", need("org.view"), getOrganizations);
+router.get("/facets", need("org.view"), getFacets);
+router.get("/employees/export", need("report.export"), need("org.view"), exportEmployees);
+router.get("/employees", need("org.view"), getEmployees);
+router.get("/employees/:id", need("org.view"), getEmployee);
+router.get("/audit-events", need("audit.view"), getAuditEvents);
+
+// Performance settings and grading (Task 02). Scope is checked per version and per company in the handlers.
+router.get("/settings/options", need("policy.view"), settingsOptions);
+router.get("/settings/versions", need("policy.view"), listPolicyVersions);
+router.post("/settings/versions", need("policy.manage"), createPolicyDraft);
+router.get("/settings/versions/:id", need("policy.view"), getPolicyVersion);
+router.put("/settings/versions/:id", need("policy.manage"), updatePolicyDraft);
+router.delete("/settings/versions/:id", need("policy.manage"), discardPolicyDraft);
+router.post("/settings/versions/:id/publish", need("policy.manage"), publishPolicy);
+router.post("/settings/versions/:id/retire", need("policy.manage"), retirePolicy);
+router.get("/settings/resolve", need("policy.view"), resolvePolicy);
+router.post("/settings/preview", need("policy.view"), previewPolicy);
+router.get("/settings/periods", need("policy.view"), policyPeriods);
+
+// Permissions and access (Task 03). Changes refused while viewing as somebody else.
+router.get("/security/permissions", need("security.manage"), permissionRegistry);
+router.get("/security/roles", need("security.manage"), listRolesHandler);
+router.post("/security/roles", need("security.manage"), notImpersonating, createRoleHandler);
+router.put("/security/roles/:id", need("security.manage"), notImpersonating, updateRoleHandler);
+router.post("/security/roles/:id/archive", need("security.manage"), notImpersonating, archiveRoleHandler);
+router.get("/security/grants", need("security.manage"), listGrantsHandler);
+router.post("/security/grants", need("security.manage"), notImpersonating, createGrantHandler);
+router.post("/security/grants/:id/revoke", need("security.manage"), notImpersonating, revokeGrantHandler);
+router.post("/security/grants/:id/approve-history", need("security.manage"), notImpersonating, approveHistoryHandler);
+router.get("/security/identity-links", need("security.manage"), listIdentityLinksHandler);
+router.post("/security/identity-links", need("security.manage"), notImpersonating, verifyIdentityLinkHandler);
+router.post("/security/identity-links/:id/remove", need("security.manage"), notImpersonating, removeIdentityLinkHandler);
+router.get("/security/principals", need("security.manage"), listPrincipalsHandler);
+router.get("/security/effective", need("security.manage"), effectiveHandler);
+
+// Task 04A: the data source engine. Writes are refused while impersonating (dpmsAccess); each service checks the
+// source's or company's scope again.
+router.get("/data/overview", need("datasource.view"), data.dataOverview);
+router.get("/data/sources", need("datasource.view"), data.listSourcesH);
+router.post("/data/sources", need("datasource.manage"), data.createSourceH);
+router.get("/data/sources/:id", need("datasource.view"), data.getSourceH);
+router.put("/data/sources/:id", need("datasource.manage"), data.updateSourceH);
+router.post("/data/sources/:id/status", need("datasource.manage"), data.sourceStatusH);
+router.put("/data/sources/:id/credential", need("datasource.credentials"), data.credentialH);
+router.post("/data/sources/:id/test", need("datasource.manage"), data.testConnectionH);
+router.post("/data/sources/:id/collect", need("datasource.sync"), data.collectH);
+router.post("/data/sources/:id/import", need("datasource.sync"), data.importH);
+router.post("/data/sources/:id/manual", need("datasource.sync"), data.manualH);
+router.get("/data/batches", need("datasource.view"), data.listBatchesH);
+router.get("/data/batches/:id", need("datasource.view"), data.getBatchH);
+router.post("/data/batches/:id/verify", need("data.approve"), data.verifyBatchH);
+router.post("/data/batches/:id/reject", need("data.approve"), data.rejectBatchH);
+router.post("/data/batches/:id/reprocess", need("datasource.sync"), data.reprocessBatchH);
+router.get("/data/exceptions", need("datasource.view"), data.listExceptionsH);
+router.post("/data/exceptions/:id/ignore", need("data.approve"), data.ignoreExceptionH);
+router.get("/data/observations", need("data.view"), data.listObservationsH);
+router.get("/data/observations/:id/history", need("data.view"), data.observationHistoryH);
+router.get("/data/metrics", need("datasource.view"), data.listMetricsH);
+router.post("/data/metrics", need("datasource.manage"), data.createMetricH);
+router.put("/data/metrics/:id", need("datasource.manage"), data.updateMetricH);
+router.post("/data/metrics/:id/publish", need("datasource.manage"), data.publishMetricH);
+router.post("/data/metrics/:id/retire", need("datasource.manage"), data.retireMetricH);
+router.delete("/data/metrics/:id", need("datasource.manage"), data.discardMetricH);
+router.get("/data/mappings/:kind", need("datasource.view"), data.listMappingsH);
+router.post("/data/mappings/identity", need("mapping.manage"), data.createIdentityH);
+router.post("/data/mappings/org", need("mapping.manage"), data.createOrgMapH);
+router.post("/data/mappings/campaign", need("mapping.manage"), data.createCampaignH);
+router.post("/data/mappings/:kind/:id/verify", need("mapping.manage"), data.verifyMappingH);
+router.post("/data/mappings/:kind/:id/close", need("mapping.manage"), data.closeMappingH);
+router.get("/data/currency", need("datasource.view"), data.currencyH);
+router.post("/data/currency/currencies", need("datasource.manage"), data.addCurrencyH);
+router.post("/data/currency/rates", need("datasource.manage"), data.addRateH);
+router.post("/data/currency/rates/:id/withdraw", need("datasource.manage"), data.withdrawRateH);
+router.put("/data/currency/weekend", need("datasource.manage"), data.weekendH);
 
 export default router;

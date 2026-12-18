@@ -1,0 +1,653 @@
+DPMS Task 03 — automated test evidence (including the Task 03 review items A1–A8)
+Commands: bun run check:dpms-access, check:dpms-settings, check:dpms  (backend/scripts/*.sh)
+Run: 2026-12-17T14:46Z, on the working tree with the Task 03 changes (base commit 21e09f2)
+Data: throwaway MongoDB databases on 127.0.0.1; organization records, people and Root users are invented; the API checks run the real Express routes and auth middleware on a local port.
+No production system was contacted. Lines the server logs for expected refusals are left out; every check line is kept.
+
+================================================================
+check:dpms-access
+================================================================
+0. Switching grants mode on
+  ✓ grants mode can't be switched on before a lasting security administrator exists
+1. Identity: who the user is comes from the Root session and a verified link, never the request
+  ✓ Ali's Root account is Ali in HRMS, by a verified link
+  ✓ in grants mode
+  ✓ somebody with no matching employee is linked to nobody
+  ✓ a matching work email alone only suggests a link: no employee until verified
+  ✓ …so a self-scoped role can't be given on an email match
+  ✓ nobody verifies their own identity link
+  ✓ identity links are verified by group-wide security only
+  ✓ an employee already linked can't be linked to a second Root account
+  ✓ signing in is required
+  ✓ a Root user with no DPMS grant gets nothing
+  ✓ …on every endpoint, list or detail
+  ✓ but may ask who they are
+2. Employee self-access
+  ✓ an employee sees only their own record
+  ✓ their own page
+  ✓ not a colleague's, even with the right id (404, not 403: no confirmation it exists)
+  ✓ no units of the organization
+  ✓ the overview counts one person
+  ✓ an employee filter naming somebody else's company returns nothing
+3. Team isolation
+  ✓ a team manager sees the team (North: Ali)
+  ✓ not the neighbouring team in the same department
+  ✓ searching for them finds nothing
+  ✓ the team, and nothing above it, in the tree
+4. Department isolation
+  ✓ a Sales HOD sees Sales today: Ali, Bea, Fay (Eve left Sales in June)
+  ✓ not IT
+  ✓ not the other company
+  ✓ a filter naming IT returns nothing
+  ✓ Sales and its teams in the tree, not the company above
+  ✓ the filters offer only Sales
+5. Company isolation
+  ✓ a company admin sees their company only
+  ✓ asking for the other company's people returns none
+  ✓ the other company's tree is 'not found'
+  ✓ the other company's person is 'not found'
+  ✓ the overview lists one company and says it is a partial view
+  ✓ group-wide assessment counts aren't shown to a company admin
+  ✓ the other company's policy can't be read
+  ✓ or drafted
+  ✓ but their own company's can
+  ✓ and the group's policy, which they inherit, can be read
+  ✓ not changed
+  ✓ resolving a person in the other company is 'not found'
+6. Authorized group access
+  ✓ group management sees everybody
+  ✓ and the whole tree
+  ✓ but can't change the group's policy (no policy.manage)
+7. Several role assignments together
+  ✓ an IT HOD who also reviews Dan sees IT and Dan, nothing else
+  ✓ Dan's page through the employee-scoped grant
+  ✓ but not Dan's department
+8. Expired, scheduled and revoked grants
+  ✓ an expired grant gives nothing
+  ✓ nor does one that hasn't started
+  ✓ and both say so
+  ✓ before revocation the second HOD sees Sales today (Ali, Bea, Fay)
+  ✓ revoking needs a reason
+  ✓ revoked
+  ✓ after revocation, nothing, at once
+  ✓ revoked twice is refused
+  ✓ a revoked grant can't be revived by editing it
+9. Direct API calls and manipulated ids
+  ✓ an HOD can't trigger the HRMS sync
+  ✓ or read its status
+  ✓ or the audit trail
+  ✓ or the security screens
+  ✓ a made-up employee id is 'not found'
+  ✓ a malformed id is a 400, not a crash
+  ✓ a team filter from the other company returns nothing
+10. Lists, search, counts and exports
+  ✓ a search for somebody outside scope finds nothing
+  ✓ counts match what is visible (HOD: 3 today)
+  ✓ the HOD has no export permission
+  ✓ a company admin's export holds their company only
+  ✓ the export is audited
+11. Transfers and resignations over time
+  ✓ in May 2026 the Sales HOD sees Eve, then in Sales
+  ✓ today they don't: she moved to Bangalore
+  ✓ her page shows the HOD only her Sales period
+  ✓ and not where she works now
+  ✓ her new company's admin sees her Bangalore period only, not her Academy past
+  ✓ full-history access must say why it is needed
+  ✓ until a second administrator approves it, the grant shows in-scope periods only
+  ✓ whoever made the grant can't approve its history
+  ✓ a security admin of another company can't either
+  ✓ an independent group security admin can
+  ✓ then the admin sees her whole history
+  ✓ approving twice is refused
+  ✓ the approval is recorded with who approved it
+  ✓ a resigned employee stays visible to the scope she was in
+  ✓ listed under people who left
+  ✓ her manager, in the other company, isn't named to the Sales HOD
+  ✓ but is to group management
+12. Privilege escalation and unauthorized role assignment
+  ✓ an HOD can't grant anything
+  ✓ nobody can grant themselves
+  ✓ a company admin can grant, inside their company, a role within their own permissions (HR admin over IT)
+  ✓ but not the HOD role, which carries assessment.review they don't hold
+  ✓ not in the other company
+  ✓ not over the whole group
+  ✓ not a role with permissions they don't hold themselves (KPI admin: kpi.manage)
+  ✓ a role at a scope it isn't made for is refused
+  ✓ a company admin can't revoke a grant in the other company
+  ✓ a company admin can't create or edit roles (roles are group-wide)
+  ✓ nobody widens a role they hold
+  ✓ a company admin sees only their company's grants
+  ✓ a company admin's access preview of somebody shows only grants in their company (IT HOD, not the Bangalore review)
+  ✓ a group-wide grant isn't theirs to see
+  ✓ previewing a target in the other company is 'not found'
+  ✓ group security sees all of it
+  ✓ a security-only role can be created by somebody holding both its permissions
+  ✓ a security admin can't add to a shared role a permission they don't hold themselves (kpi.manage to HR Admin)
+  ✓ nor create a role carrying one
+  ✓ and the role is unchanged
+  ✓ granting DPMS access changes nothing in Root or the connected systems
+13. Separation of duties: approvals
+  ✓ an approver can approve somebody else's assessment in scope
+  ✓ not their own
+  ✓ not one they submitted
+  ✓ not one they adjusted
+  ✓ not twice
+  ✓ not outside their scope
+  ✓ a root admin doesn't approve by default
+  ✓ an approver whose identity isn't verified can't approve their own record by being unlinked
+  ✓ …and approves nothing until their link is verified
+14. The last security administrator
+  ✓ with two lasting security admins, one may revoke the other
+  ✓ but the last lasting one can't be removed, though one that expires, one not yet started and a deactivated one remain
+  ✓ a temporary admin may be removed while a lasting one remains
+  ✓ nor emptied out by taking security.manage from the role
+  ✓ nor by archiving the role
+  ✓ two admins revoking each other at once never leave nobody
+15. Concurrent changes
+  ✓ two edits of one role at once: one wins, one is told to reload
+  ✓ the same grant twice at once: one is made
+16. Derived teams stay off
+  ✓ a team id derived from a name can't be granted
+  ✓ a derived-team grant that reached the database anyway grants nothing
+  ✓ there is no switch to allow them
+17. Audit history of access
+  ✓ "grant.created" is recorded
+  ✓ "grant.revoked" is recorded
+  ✓ "grant.history_approved" is recorded
+  ✓ "role.created" is recorded
+  ✓ "role.updated" is recorded
+  ✓ "security.denied" is recorded
+  ✓ "identity.verified" is recorded
+  ✓ "security.mode_changed" is recorded
+  ✓ a refused self-grant is recorded with who tried
+  ✓ an escalation attempt is recorded with what was missing
+  ✓ every grant records who granted it and why
+  ✓ audit entries can't be edited
+  ✓ or deleted
+  ✓ and grants can't be deleted
+  ✓ group security admins read the access history
+  ✓ a company auditor doesn't see grant history (group-wide)
+18. Viewing as somebody else (A2)
+  ✓ reading works with the viewed person's access
+  ✓ …and is recorded with both names
+  ✓ nothing can be changed (a settings draft)
+  ✓ nor access granted
+  ✓ nor anything exported
+  ✓ each refusal is recorded too
+19. No accidental change of mode (A6)
+  ✓ a misspelt mode refuses every request rather than guess
+  ✓ a server set to root_only while DPMS was switched to grants refuses everything, root admins included
+  ✓ with the setting removed, the recorded mode (grants) still applies: no fallback to root_only
+  ✓ the mode can't be recorded without a reason
+20. Scoped audit records (A7)
+  ✓ Academy's auditor sees the entry from when she was in Academy, not the one after she left
+  ✓ …and her Bangalore manager's name is withheld
+  ✓ Bangalore's auditor sees only the entry from after she arrived
+  ✓ …with her former company withheld and the new one named
+  ✓ a group-wide auditor sees both, unredacted
+  ✓ her page applies the same rule for Academy's auditor
+21. Email changes and reuse can't carry an identity (A1)
+  ✓ after Ali's Root email changes, the link stops counting until verified again
+  ✓ …so the self grant reaches nobody
+  ✓ a new Root account given Ali's old email isn't Ali, and isn't even offered as Ali
+  ✓ with the verified email back, the link holds again
+  ✓ a link can't be edited to point elsewhere
+  ✓ removing a link needs a reason
+  ✓ removed
+  ✓ after removal Ali is nobody in HRMS terms
+22. Root-only mode is unchanged
+  ✓ in root_only mode a member with grants is refused, as before Task 03
+  ✓ and a root admin passes every check
+  ✓ in grants mode a root admin with no grant has nothing
+All 169 checks passed
+
+================================================================
+check:dpms-settings
+================================================================
+1. Every grade boundary, on the unrounded score
+  ✓ 100 is A+
+  ✓ 95 is A+
+  ✓ 94.999999 is A
+  ✓ 90 is A
+  ✓ 89.99 is B+
+  ✓ 80 is B+
+  ✓ 79.9999 is B
+  ✓ 70 is B
+  ✓ 69.99 is C
+  ✓ 60 is C
+  ✓ 59.99 is D
+  ✓ 50 is D
+  ✓ 49.99 is F
+  ✓ 0.01 is F
+  ✓ 0 is F
+  ✓ 94.996 shows as 95 (rounded to 2 places)
+  ✓ but is graded A, on the unrounded score
+  ✓ graded on the rounded score instead, it is A+
+  ✓ each grade carries its name and colour
+  ✓ and its range: 90 to below 95
+  ✓ the top band includes the maximum
+2. Invalid, overlapping and incomplete grade bands
+  ✓ the default bands are valid
+  ✓ no bands at all is refused
+  ✓ a gap at the bottom (lowest starts at 10) is refused
+  ✓ two grades starting at the same score overlap
+  ✓ grades out of order are refused
+  ✓ a grade code used twice is refused
+  ✓ a grade starting at or above the maximum is refused
+  ✓ a grade starting below the minimum is refused
+  ✓ a colour that isn't #RRGGBB is refused
+  ✓ a grade with no name is refused
+  ✓ bands for a 0–10 scale are checked against that scale
+  ✓ the whole policy refuses a minimum above the maximum
+  ✓ and an unknown time zone, currency, frequency or year start
+3. Scores outside the permitted range
+  ✓ with CLAMP, 104.5 is capped to 100
+  ✓ and still graded (A+)
+  ✓ below the minimum is capped to it
+  ✓ with REJECT, 104.5 is an error
+  ✓ and -1 is an error
+  ✓ a score that isn't a number is an error, never a zero
+  ✓ a 0–10 policy grades 9.5 as A
+  ✓ and normalises 45 of 60 onto it as 7.5
+4. Decimal precision and rounding
+  ✓ half up: 1.005 → 1.01 (the binary trap avoided)
+  ✓ half up: 2.675 → 2.68
+  ✓ half up: 84.444 → 84.44
+  ✓ half even: 0.125 → 0.12
+  ✓ half even: 0.135 → 0.14
+  ✓ half even: 2.5 → 2 at 0 places
+  ✓ down: 89.999 → 89.99
+  ✓ up: 89.991 → 90
+  ✓ 0 places: 89.5 → 90
+  ✓ 4 places: 1/3 → 0.3333
+  ✓ 0.1 + 0.2 at 2 places is 0.3
+  ✓ rounded down to whole points, 89.999 shows 89 but is graded B+ on 89.999
+  ✓ precision 5 is refused
+  ✓ display precision -1 is refused
+5. Missing data is never zero; zero is zero
+  ✓ 0 is a value
+  ✓ null is missing
+  ✓ undefined is missing
+  ✓ empty text is missing
+  ✓ only the explicit marker is not applicable
+  ✓ NaN is invalid, not zero
+  ✓ text that isn't a number is invalid
+  ✓ a genuine zero is scored: 0×50 + 80×30 + 90×20 = 42
+  ✓ a missing KPI leaves the whole result incomplete, with no score and no grade
+  ✓ redistribution without approval is refused by the policy
+  ✓ approval without saying whose is refused
+  ✓ with an approved policy, the missing weight is redistributed: (80×30 + 90×20) / 50 = 84
+  ✓ and says so, citing the approval
+  ✓ a not-applicable KPI is dropped and the rest rescaled: 84
+  ✓ without rescaling, the most left to score is 50: 42
+  ✓ when nothing applies, the result is not applicable, not zero
+  ✓ an invalid KPI value is an error, not a score
+  ✓ a KPI score above the maximum is capped before weighting
+6. Weightage totals
+  ✓ 50 + 30 + 20 = 100 is valid
+  ✓ 99 is refused
+  ✓ 101 is refused
+  ✓ 33.33 + 33.33 + 33.34 is valid
+  ✓ 33.33 × 3 = 99.99 is within the 0.01 tolerance
+  ✓ but 99.98 isn't
+  ✓ a zero or negative weight is refused
+  ✓ the same KPI twice is refused
+  ✓ a scorecard with invalid weights can't be scored
+  ✓ a policy with a total of 10 checks against 10
+7. Periods: calendar, financial year, leap years, time zones
+  ✓ March 2026 in Dubai starts at 20:00 UTC on 28 Feb
+  ✓ and ends where April starts
+  ✓ 21:30 UTC on 31 March is already April in Dubai
+  ✓ 19:59 UTC on 31 March is still March in Dubai
+  ✓ 18:30 UTC on 31 March is April in Kolkata (+05:30)
+  ✓ 18:29:59 UTC is still March there
+  ✓ July in London starts at 23:00 UTC on 30 June (summer time)
+  ✓ the day the clocks go forward in London is 23 hours long
+  ✓ Q4 of a financial year starting 1 April: 31 March 2026 is Q4 FY2025-26
+  ✓ 1 April 2026 starts Q1 FY2026-27
+  ✓ Q1 runs 1 April to 30 June
+  ✓ the second half of FY2026-27 is October to March
+  ✓ a calendar financial year is labelled by its year
+  ✓ an April year runs 1 April 2026 to 31 March 2027
+  ✓ year to date runs from the financial year's start to the day asked
+  ✓ weeks start on Monday by default
+  ✓ or on Sunday when set
+  ✓ a week across the new year keeps its ISO week number
+  ✓ a custom period includes both dates
+  ✓ a custom period ending before it starts is refused
+  ✓ February 2028 (a leap year) has 29 days
+  ✓ February 2027 has 28
+  ✓ 29 February 2028 is a day of its own
+  ✓ a March year containing 29 Feb 2028 ends on it
+  ✓ one month after 31 January 2028 is 29 February
+  ✓ a financial year can't start on 29 February
+  ✓ the live view of December runs to now and is not complete
+  ✓ the official view is the whole month
+  ✓ once December is over, its live view is complete
+8. Group defaults, company overrides and the resolver
+  ✓ before anything is published, the resolver says so and uses the built-in defaults
+  ✓ the group's first draft is GROUP-V1, from the defaults
+  ✓ a second draft for the same scope is refused
+  ✓ an invalid draft can be saved, and says what's wrong
+  ✓ but can't be published
+  ✓ an edit made on an old revision is refused
+  ✓ an unknown setting is refused, not stored
+  ✓ publishing needs a reason
+  ✓ the first version may start in the past, so history has a policy
+  ✓ and is recorded with who published it and when
+  ✓ Academy now resolves to GROUP-V1
+  ✓ its time zone and currency come from its HRMS record
+  ✓ every other setting from the group
+  ✓ a company's first draft overrides nothing
+  ✓ an override is checked with the group's policy it sits on (min 100 above max 100)
+  ✓ Bangalore's override is published as BLR-V2: the discarded draft's number BLR-V1 isn't reused
+  ✓ Bangalore resolves to the group's version with its own on top
+  ✓ its precision and year start are its own
+  ✓ its bands are its own
+  ✓ its maximum score is inherited from the group
+  ✓ its time zone is its HRMS record's
+  ✓ Academy is untouched by Bangalore's override
+  ✓ a department resolves through its company
+  ✓ a person resolves through their company that day
+  ✓ and so does their assessment subject
+  ✓ an unknown entity is a 404
+9. Effective dates, history and conflicts
+  ✓ a new group draft starts from the published version
+  ✓ a new version can't start in the past once one exists
+  ✓ nor on the same day as, or before, an existing version
+  ✓ the group's version can't be given an end date
+  ✓ publishing GROUP-V2 closes GROUP-V1 on the day V2 starts
+  ✓ GROUP-V1 keeps its settings exactly
+  ✓ today still resolves to GROUP-V1
+  ✓ from V2's start, GROUP-V2 applies: a 10-point scale
+  ✓ a day in March 2026 still resolves to GROUP-V1
+  ✓ and before the first version, to nothing (the defaults)
+  ✓ a version can't be slotted in before a later one
+  ✓ a published version's settings can't be changed
+  ✓ nor its start moved
+  ✓ a published version can't be discarded
+  ✓ two live versions of a scope can't share a start, even in a race
+10. Retiring
+  ✓ the group's version in force can't be retired
+  ✓ retiring needs a reason
+  ✓ a group version that hasn't started can be retired; it applies to nothing
+  ✓ it stops counting as live, so it blocks no later start
+  ✓ and GROUP-V1 runs on again, open-ended
+  ✓ so V2's start date resolves to V1 again
+  ✓ a retired version stays retired
+  ✓ a company's override in force can be retired: it ends now
+  ✓ after which Bangalore inherits everything
+  ✓ but a day in March 2026 still resolves to its override
+11. Preview and periods through the service
+  ✓ the preview grades with the draft's policy
+  ✓ reports a score it can't read
+  ✓ and a KPI set with missing data as incomplete
+  ✓ Bangalore's quarter on 31 March 2026 is read in its time zone and year (V2 override then)
+  ✓ Academy's assessment period that day is March (monthly)
+12. Audit history
+  ✓ "settings.draft_created" is recorded
+  ✓ "settings.draft_updated" is recorded
+  ✓ "settings.draft_discarded" is recorded
+  ✓ "settings.published" is recorded
+  ✓ "settings.version_closed" is recorded
+  ✓ "settings.version_reopened" is recorded
+  ✓ "settings.retired" is recorded
+  ✓ a publish records its reason, its dates, and what changed against the version before
+  ✓ and who did it
+  ✓ an edit records the fields it changed
+  ✓ the audit can't be changed
+12b. Task 02 review: rounding display, retired versions, citations, and Task 01's old settings checks
+  ✓ a rounded score shown in another grade's range carries a note
+  ✓ and the full calculation value stays available
+  ✓ no note when the rounded score is in the same grade
+  ✓ graded on the rounded score, the note says the reverse
+  ✓ a retired override still resolves for the days it applied
+  ✓ and the answer cites every version used, base first
+  ✓ in one stable key a scorecard can store
+  ✓ Academy, with no override, cites the group's version only
+  ✓ before anything was published, the key says defaults
+  ✓ a financial year starting on 13-01 is refused
+  ✓ a company version ending before it starts is refused
+  ✓ and one ending the day it starts
+  ✓ the database itself refuses a published version that breaks the rules
+  ✓ but stores the same as a draft, which applies to nothing
+13. Who may use the settings API
+  ✓ without signing in: 401
+  ✓ a member: 403
+  ✓ a viewer: 403
+  ✓ a root admin whose account is switched off: refused
+  ✓ a member can't create a draft
+  ✓ nor publish
+  ✓ nor preview
+  ✓ a root admin can read
+  ✓ and preview over HTTP, the not-applicable marker included
+  ✓ a conflicting publish over HTTP is a 409 naming the version in the way
+  ✓ department policies are reserved for later: 422
+  ✓ every DPMS collection made is named dpms_* (adminusers is the portal's own, for the access checks)
+All 206 checks passed
+
+================================================================
+check:dpms
+================================================================
+1. First import
+  ✓ the first run reads everything, whatever was asked
+  ✓ it finishes
+  ✓ one Group
+  ✓ the Group takes its name from the setting
+  ✓ two companies
+  ✓ four departments (the stray one left out)
+  ✓ a company keeps HRMS's currency
+  ✓ six people (the nameless one left out)
+  ✓ the pages were followed to the end (5 Alpha rows at 3 a page)
+  ✓ four rows set aside
+  ✓ the run says so
+  ✓ the stray department: belongs elsewhere
+  ✓ the nameless employee
+  ✓ history that ends before it starts
+  ✓ history for somebody unknown
+  ✓ reconciliation shows Alpha one person short
+  ✓ and one department short
+  ✓ Beta reconciles
+  ✓ Asha has three periods
+  ✓ none overlap
+  ✓ in December 2024 she was in Sales
+  ✓ as an Executive
+  ✓ in March 2025 still Sales, now Senior Executive
+  ✓ today she is in Marketing
+  ✓ in Team North
+  ✓ the team was made as a unit under Marketing
+  ✓ reporting to Kiran
+  ✓ nothing before her first HRMS row
+  ✓ her record starts at her first HRMS row
+  ✓ Neha, with no usable history, has one period
+  ✓ starting when DPMS first saw her, not at her joining date
+  ✓ so nothing is claimed for last year
+  ✓ a manager in another company resolves
+  ✓ no manager was left unresolved
+  ✓ GROUP
+  ✓ COMPANY
+  ✓ DEPARTMENT
+  ✓ TEAM
+  ✓ EMPLOYEE
+  ✓ somebody who resigned is an inactive subject
+  ✓ and is still on record as resigned
+2. The same import again
+  ✓ it finishes
+  ✓ nothing new anywhere
+  ✓ nothing created
+  ✓ nothing changed
+  ✓ the same four rows are still aside, not eight
+  ✓ each tried a second time
+3. HRMS fixes its rows
+  ✓ with rows waiting, an incremental run reads people in full
+  ✓ the employee and the department are taken
+  ✓ seven people, five departments
+  ✓ everything reconciles
+  ✓ rows HRMS withdrew stop waiting to be retried
+  ✓ nothing is left set aside
+4. A new department and a new employee
+  ✓ it runs incrementally
+  ✓ asking HRMS only for what changed
+  ✓ the new employee is there
+  ✓ in the new department
+  ✓ both are assessable
+  ✓ exactly one person added
+  ✓ reconciles, counting HRMS's total without reading it all
+5. A transfer HRMS wrote no history for, and a promotion it did
+  ✓ Neha now has two periods
+  ✓ the old one is closed when the move was seen
+  ✓ before the move she was in IT
+  ✓ now she is in Sales
+  ✓ her earlier period was kept, not replaced
+  ✓ Asha has four periods
+  ✓ none overlap
+  ✓ in January 2026 she was still Senior Executive
+  ✓ today she is Team Lead
+  ✓ still in Marketing and Team North
+  ✓ the correction to the old row is audited with before and after
+6. Records HRMS stops returning
+  ✓ an incremental run can't tell somebody is gone, and doesn't guess
+  ✓ but its reconciliation shows HRMS one short
+  ✓ a full run flags the department
+  ✓ and leaves it active
+  ✓ flags the person
+  ✓ and leaves their status as it was
+  ✓ nothing was deleted
+  ✓ both are listed for review
+  ✓ the run counts two missing
+  ✓ and is audited
+  ✓ when the person comes back the flag clears
+  ✓ and so does the review note
+7. HRMS fails for one company
+  ✓ the run is partial, not a success
+  ✓ it names the company
+  ✓ it tried three times before giving up
+  ✓ the other company carried on
+  ✓ Alpha's checkpoint moved
+  ✓ Beta's checkpoint did not
+  ✓ Beta's new employee isn't in yet
+  ✓ once HRMS answers, the run succeeds
+  ✓ and the employee the failed run missed arrives, once
+  ✓ with one assignment
+  ✓ with HRMS down altogether the run fails
+  ✓ and says why
+  ✓ the last good run is still the one before
+8. One run at a time
+  ✓ a second run is refused while one is going
+  ✓ a run that died is closed after half an hour, and the next goes ahead
+  ✓ the dead one is marked failed
+  ✓ the same key twice is the same run
+  ✓ so only one was started
+9. Structure rules
+  ✓ a unit can't have two current parents
+  ✓ the same HRMS department can't be stored twice
+  ✓ nor the same employee
+  ✓ a department that moves company keeps its old link, closed
+  ✓ and now sits under the other company
+  ✓ without ever being flagged missing
+  ✓ every unit leads up to the Group, with no loops
+  ✓ two open rows of one kind are reported
+  ✓ and the later one is used
+  ✓ a row ending before it starts is reported and left out
+  ✓ the periods never overlap
+  ✓ an overlapping list is recognised
+  ✓ a gap in the history stays a gap
+  ✓ identical neighbouring periods are joined
+10. Settings and grade bands (the full policy checks are in dpms-settings-check, Task 02)
+  ✓ the proposed default policy is valid
+  ✓ grades that don't reach the minimum are refused
+  ✓ 94.99 is an A, 95 an A+, 0 an F
+  ✓ a published version can't be edited
+  ✓ not through an update either
+  ✓ it still reads as published
+  ✓ two versions can't share a number
+  ✓ a published version can't be deleted
+11. Audit trail
+  ✓ runs are recorded start and finish
+  ✓ a change carries before and after
+  ✓ every entry has a time and a run id
+  ✓ no email address is in the audit
+  ✓ an entry can't be edited
+  ✓ or deleted
+  ✓ the trail is intact
+12. The daily slot
+  ✓ 01:00 in Dubai waits for 02:00 the same night
+  ✓ 02:30 waits for tomorrow
+  ✓ a time that isn't one is refused
+13. What the screens read
+  ✓ the overview counts two companies
+  ✓ and every person once
+  ✓ current staff leaves out who has left
+  ✓ a company's count matches its list of people
+  ✓ the tree for one company holds only it, the Group and what is under it
+  ✓ a department counts its people
+  ✓ as of 1 December 2024, Asha is in Sales
+  ✓ as an Executive
+  ✓ today she is Team Lead in Marketing
+  ✓ a day before DPMS recorded the structure says so
+  ✓ the status filter keeps to people who left
+  ✓ the list pages
+  ✓ a person's page lists every period
+  ✓ a date that isn't YYYY-MM-DD is refused
+  ✓ a future day is read as now
+  ✓ the audit filters by kind of action
+  ✓ and names the person an entry is about
+14. Task 01 review: outcomes, transfers, changes, resignations, IDs, concurrency, read-only
+  ✓ a run where a company failed reads as Failed
+  ✓ a run where HRMS was down reads as Failed
+  ✓ a run that is still going reads as In progress
+  ✓ the first import, with rows set aside, reads as Successful with warnings
+  ✓ a finished run with a row set aside is Successful with warnings
+  ✓ and says why
+  ✓ a department back in HRMS is no longer flagged missing
+  ✓ a run with nothing set aside, nothing to review and matching counts is Successful
+  ✓ Successful with warnings is still a success: the last successful sync moves
+  ✓ after a company transfer the person belongs to the new company
+  ✓ before the transfer the record says the old company
+  ✓ and the old department
+  ✓ after it, the new company
+  ✓ and the new department
+  ✓ the earlier period is kept, not replaced
+  ✓ a person who moved company isn't flagged missing
+  ✓ the audit names both companies of the transfer
+  ✓ and each department with its company, since names repeat
+  ✓ both companies still reconcile
+  ✓ asked about the day before, Beta still counts her
+  ✓ and today Alpha does
+  ✓ before the change Kiran was Sales Manager
+  ✓ reporting to Ravi
+  ✓ now Head of Sales
+  ✓ reporting to Asha
+  ✓ the audit shows the manager change by name, not id
+  ✓ a resignation keeps every period
+  ✓ and replaces none
+  ✓ the record says resigned
+  ✓ and is no longer assessable
+  ✓ listed under people who left
+  ✓ and still there on a day before she left
+  ✓ the resignation is in the audit
+  ✓ it is reported for review
+  ✓ and the period it covers has no department, not a guessed one
+  ✓ every unit from HRMS is keyed by its HRMS id
+  ✓ every person is keyed by their HRMS id
+  ✓ teams carry their department's identity, so two Team Norths stay apart
+  ✓ people without a team are listed, with their department
+  ✓ a failure after people were read, before history, fails the run
+  ✓ naming the company
+  ✓ the company's checkpoint stays where it was
+  ✓ the person read before the failure is saved once
+  ✓ but has no assignment yet
+  ✓ the next run finishes
+  ✓ and gives the person their assignment
+  ✓ still once
+  ✓ of two runs started together, one runs
+  ✓ and the other is refused as already running
+  ✓ DPMS only ever read from HRMS (GET), across every run in this check
+  ✓ and its HRMS client has no way to write: only signed GETs
+  ✓ the sync time is 02:00 unless set otherwise
+  ✓ every next run falls on 02:00 Asia/Dubai, checked with the time-zone database
+  ✓ always in the future, at most a day ahead
+  ✓ after everything, both companies' departments and people reconcile with HRMS
+  ✓ and DPMS holds exactly HRMS's people, none twice
+  ✓ every collection made is named dpms_*
+All 207 checks passed

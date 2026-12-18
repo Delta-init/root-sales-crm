@@ -120,7 +120,7 @@ export function GradePreview({ versionId, disabled }: { versionId: string; disab
                 <thead>
                   <tr className="border-b text-left text-xs text-muted-foreground">
                     <th className="py-1.5 pr-3 font-normal">Score</th>
-                    <th className="py-1.5 pr-3 font-normal">Unrounded</th>
+                    <th className="py-1.5 pr-3 font-normal" title="Full calculation precision">Unrounded</th>
                     <th className="py-1.5 pr-3 font-normal">Shown as</th>
                     <th className="py-1.5 font-normal">Grade</th>
                   </tr>
@@ -132,7 +132,10 @@ export function GradePreview({ versionId, disabled }: { versionId: string; disab
                       {r.ok ? (
                         <>
                           <td className="py-1.5 pr-3 tabular-nums">{r.unrounded}{r.capped && <Badge variant="warning" className="ml-2">{r.capped === "ABOVE_MAX" ? "Capped at max" : "Raised to min"}</Badge>}</td>
-                          <td className="py-1.5 pr-3 tabular-nums">{r.rounded.toFixed(result.config.scoring.precision)}</td>
+                          <td className="py-1.5 pr-3 tabular-nums">
+                            {r.rounded.toFixed(result.config.scoring.precision)}
+                            {r.displayNote && <span className="mt-0.5 block max-w-[14rem] text-[11px] leading-snug text-amber-600 dark:text-amber-400">{r.displayNote}</span>}
+                          </td>
                           <td className="py-1.5">
                             {r.grade ? (
                               <span className="inline-flex items-center gap-2">

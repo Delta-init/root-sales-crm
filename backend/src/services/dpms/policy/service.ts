@@ -102,6 +102,13 @@ export interface Resolved {
   versions: { group: string | null; company: string | null };
   /** True when the group has no version in force that day: the answer is the built-in defaults, for preview only. */
   unconfigured: boolean;
+  /**
+   * Every version the answer was built from, base first: what a scorecard stores to cite exactly the policy it was
+   * assessed under, inherited and overridden alike. Retired versions are cited too, for the days they applied.
+   */
+  citation: { role: "BASE" | "OVERRIDE"; scopeType: string; scopeName: string; versionId: string; status: string; effectiveFrom: string | null; effectiveTo: string | null }[];
+  /** The citation in one stable string, such as "GROUP-V1+BLR-V2", or "DEFAULTS" before anything is published. */
+  policyKey: string;
   config: PolicyConfig;
   /** Per field ("scoring.maxScore", "grading.bands"): where its value came from. */
   sources: Record<string, { source: Source; versionId: string | null }>;
@@ -131,10 +138,17 @@ export async function resolveFor(company: IDpmsOrgUnit | null, at: Date): Promis
       sources[`general.${k}`] = { source: hrms ? "HRMS_COMPANY" : "SYSTEM_DEFAULT", versionId: null };
     }
   }
+  const cite = (v: typeof gv, role: "BASE" | "OVERRIDE", scopeName: string) => v ? [{
+    role, scopeType: v.scopeType, scopeName, versionId: v.versionId, status: v.status,
+    effectiveFrom: v.effectiveFrom ? v.effectiveFrom.toISOString() : null, effectiveTo: v.effectiveTo ? v.effectiveTo.toISOString() : null,
+  }] : [];
+  const citation = [...cite(gv, "BASE", group.name), ...cite(cv, "OVERRIDE", company?.name ?? "")];
   return {
     company: company ? { id: String(company._id), name: company.name } : null,
     versions: { group: gv?.versionId ?? null, company: cv?.versionId ?? null },
     unconfigured: !gv,
+    citation,
+    policyKey: citation.length ? citation.map((c) => c.versionId).join("+") : "DEFAULTS",
     config,
     sources,
   };

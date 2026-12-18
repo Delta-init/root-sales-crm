@@ -59,6 +59,8 @@ export interface Resolved {
   company: { id: string; name: string } | null;
   versions: { group: string | null; company: string | null };
   unconfigured: boolean;
+  citation: { role: "BASE" | "OVERRIDE"; scopeType: string; scopeName: string; versionId: string; status: string; effectiveFrom: string | null; effectiveTo: string | null }[];
+  policyKey: string;
   config: PolicyConfig;
   sources: Record<string, { source: Source; versionId: string | null }>;
 }
@@ -85,6 +87,8 @@ export interface GradeResult {
   grade: { code: string; label: string; color: string } | null;
   gradedOn: string;
   band: { from: number; to: number; toInclusive: boolean } | null;
+  /** Set when the rounded figure shown sits in another grade's range: shown beside the score. */
+  displayNote: string | null;
 }
 
 export interface Preview {

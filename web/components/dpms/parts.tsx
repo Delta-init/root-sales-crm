@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { apiErrorMessage } from "@/lib/axios";
 import { cn } from "@/lib/utils";
 import { useAsOf } from "./DpmsShell";
-import { ago, day, get, isForbidden, isMissingApi, type SyncStatus } from "./api";
+import { ago, day, get, isForbidden, isMissingApi, type Me, type SyncStatus } from "./api";
 
 export const selectClass = "h-9 rounded-md border border-input bg-background px-2 text-sm";
 
@@ -88,7 +88,7 @@ export function QueryState({ query, what, retry }: { query: { isLoading: boolean
   if (isForbidden(query.error)) {
     return (
       <Notice icon={Lock} title="Not yours to open">
-        DPMS is for root admins while its permissions are being built.
+        Your DPMS access doesn&apos;t cover this. A DPMS security administrator can grant it under Permissions.
       </Notice>
     );
   }
@@ -134,12 +134,18 @@ export function EmptyState({ title, children }: { title: string; children: React
   );
 }
 
-export const useSyncStatus = () =>
-  useQuery({
+/** The sync's status, for people who may see it (sync.view); for anybody else it never asks. */
+export const useSyncStatus = () => {
+  const me = useQuery({ queryKey: ["dpms", "me"], queryFn: () => get<Me>("/me"), staleTime: 60_000 });
+  const allowed = !!me.data?.permissions.includes("sync.view");
+  const q = useQuery({
     queryKey: ["dpms", "sync-status"],
     queryFn: () => get<SyncStatus>("/sync-status"),
     refetchInterval: (q) => ((q.state.data as SyncStatus | undefined)?.running ? 2000 : 60_000),
+    enabled: allowed,
   });
+  return { ...q, allowed };
+};
 
 /**
  * Said on Overview, Organization and Employees alike whenever the day picked isn't today, so nobody mistakes a

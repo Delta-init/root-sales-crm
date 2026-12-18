@@ -1,5 +1,6 @@
 import mongoose, { Schema, type Types } from "mongoose";
 import { SCOPE_TYPES, type PolicyConfig, type PolicyOverride, type ScopeType } from "../../services/dpms/policy/types.js";
+import { overrideProblems, policyProblems } from "../../services/dpms/policy/validation.js";
 
 /**
  * DPMS configuration (Task 001, 2026-12-17): what gets assessed, the settings
@@ -119,18 +120,39 @@ settingsVersionSchema.index(
   { unique: true, partialFilterExpression: { live: true }, name: "one_start_per_scope" }
 );
 
+/*
+ * The database refuses a published or retired version whose own settings break the rules, whatever wrote it. A
+ * company override is checked field by field here; how it sits with the group's policy is checked when it is
+ * published, which needs the group's version.
+ */
 /** A published version's config, scope and start are fixed: only closing it off may change it. */
 const CLOSING_FIELDS = new Set(["status", "live", "effectiveTo", "retiredBy", "retiredByEmail", "retiredAt", "retireReason", "updatedAt"]);
-settingsVersionSchema.pre("save", async function (next) {
-  if (this.isNew) return next();
-  const stored = await (this.constructor as mongoose.Model<IDpmsSettingsVersion>).findById(this._id).select("status").lean();
-  if (stored && stored.status !== "draft") {
-    const changed = this.modifiedPaths().filter((p) => !CLOSING_FIELDS.has(p));
-    if (changed.length) {
-      return next(Object.assign(new Error("A published version can't be changed. Create a new version."), { statusCode: 409 }));
+settingsVersionSchema.pre("validate", async function (next) {
+  // First: a version already published or retired can only be closed off. Checked before validity, so changing
+  // one is reported as what it is.
+  if (!this.isNew) {
+    const stored = await (this.constructor as mongoose.Model<IDpmsSettingsVersion>).findById(this._id).select("status").lean();
+    if (stored && stored.status !== "draft") {
+      const changed = this.modifiedPaths().filter((p) => !CLOSING_FIELDS.has(p));
+      if (changed.length) {
+        return next(Object.assign(new Error("A published version can't be changed. Create a new version."), { statusCode: 409 }));
+      }
+      if (stored.status === "retired" && this.isModified("status")) {
+        return next(Object.assign(new Error("A retired version stays retired."), { statusCode: 409 }));
+      }
     }
-    if (stored.status === "retired" && this.isModified("status")) {
-      return next(Object.assign(new Error("A retired version stays retired."), { statusCode: 409 }));
+  }
+  /*
+   * Then: the database refuses a published or retired version whose own settings break the rules, whatever wrote
+   * it. A company override is checked field by field here; how it sits with the group's policy is checked when it
+   * is published, which needs the group's version.
+   */
+  if (this.status !== "draft") {
+    const problems = this.scopeType === "GROUP"
+      ? policyProblems(this.config as PolicyConfig)
+      : overrideProblems(this.config as PolicyOverride);
+    if (problems.length) {
+      return next(Object.assign(new Error(`A published version must be valid: ${problems.map((p) => p.message).join("; ")}`), { statusCode: 422 }));
     }
   }
   next();
@@ -147,49 +169,3 @@ settingsVersionSchema.pre("deleteOne", { document: false, query: true }, functio
 });
 
 export const DpmsSettingsVersion = mongoose.model<IDpmsSettingsVersion>("DpmsSettingsVersion", settingsVersionSchema);
-
-export const DPMS_ROLES = [
-  "SUPER_ADMIN", "COMPANY_ADMIN", "KPI_ADMIN", "HR_ADMIN", "HOD",
-  "TEAM_MANAGER", "EMPLOYEE", "REVIEWER", "APPROVER", "AUDITOR",
-] as const;
-export type DpmsRole = (typeof DPMS_ROLES)[number];
-
-/**
- * A DPMS role held over one org unit (and so everything under it), for a
- * dated period. Revoking closes the grant rather than deleting it.
- */
-export interface IDpmsGrant {
-  _id: Types.ObjectId;
-  tenant: string;
-  principal: Types.ObjectId;
-  role: DpmsRole;
-  scope: Types.ObjectId;
-  validFrom: Date;
-  validTo: Date | null;
-  revokedAt: Date | null;
-  revokedBy: Types.ObjectId | null;
-  grantedBy: Types.ObjectId | null;
-  reason: string;
-  revokeReason: string;
-}
-
-const grantSchema = new Schema<IDpmsGrant>(
-  {
-    tenant: { type: String, required: true },
-    principal: { type: Schema.Types.ObjectId, ref: "AdminUser", required: true },
-    role: { type: String, enum: DPMS_ROLES, required: true },
-    scope: { type: Schema.Types.ObjectId, ref: "DpmsOrgUnit", required: true },
-    validFrom: { type: Date, required: true },
-    validTo: { type: Date, default: null },
-    revokedAt: { type: Date, default: null },
-    revokedBy: { type: Schema.Types.ObjectId, ref: "AdminUser", default: null },
-    grantedBy: { type: Schema.Types.ObjectId, ref: "AdminUser", default: null },
-    reason: { type: String, trim: true, maxlength: 500, required: true },
-    revokeReason: { type: String, trim: true, maxlength: 500, default: "" },
-  },
-  { timestamps: true, collection: "dpms_grants" }
-);
-grantSchema.index({ tenant: 1, principal: 1, revokedAt: 1 });
-grantSchema.index({ tenant: 1, scope: 1, role: 1 });
-
-export const DpmsGrant = mongoose.model<IDpmsGrant>("DpmsGrant", grantSchema);

@@ -24,19 +24,20 @@ import { dubaiToday } from "./api";
  */
 const ACCENT = { "--primary": "262 83% 58%", "--ring": "262 83% 58%" } as CSSProperties;
 
-const SECTIONS = [
-  { href: "/dpms", label: "Overview", icon: LayoutDashboard },
-  { href: "/dpms/organization", label: "Organization", icon: Building2 },
-  { href: "/dpms/employees", label: "Employees", icon: Users },
-  { href: "/dpms/sync", label: "HRMS sync", icon: RefreshCw },
-  { href: "/dpms/settings", label: "Settings and grades", icon: SlidersHorizontal },
-  { href: "/dpms/audit", label: "Audit history", icon: History },
+/** Each section shows for the permission its API needs. Hiding is courtesy; the API refuses regardless. */
+const ALL_SECTIONS = [
+  { href: "/dpms", label: "Overview", icon: LayoutDashboard, needs: "org.view" },
+  { href: "/dpms/organization", label: "Organization", icon: Building2, needs: "org.view" },
+  { href: "/dpms/employees", label: "Employees", icon: Users, needs: "org.view" },
+  { href: "/dpms/sync", label: "HRMS sync", icon: RefreshCw, needs: "sync.view" },
+  { href: "/dpms/settings", label: "Settings and grades", icon: SlidersHorizontal, needs: "policy.view" },
+  { href: "/dpms/data-sources", label: "Data sources", icon: Database, needs: "datasource.view" },
+  { href: "/dpms/permissions", label: "Permissions", icon: ShieldCheck, needs: "security.manage" },
+  { href: "/dpms/audit", label: "Audit history", icon: History, needs: "audit.view" },
 ];
 
 /** Reserved for the phases after this one: shown, so the shape is clear, and not clickable. */
 const LATER = [
-  { label: "Permissions", icon: ShieldCheck },
-  { label: "Data sources", icon: Database },
   { label: "KPIs", icon: Target },
   { label: "Scorecards", icon: ClipboardList },
   { label: "Report cards", icon: FileCheck2 },
@@ -73,8 +74,9 @@ function Brand() {
   );
 }
 
-export function DpmsShell({ children }: { children: ReactNode }) {
+export function DpmsShell({ children, permissions = [] }: { children: ReactNode; permissions?: string[] }) {
   const path = usePathname();
+  const SECTIONS = ALL_SECTIONS.filter((s) => permissions.includes(s.needs));
   const [today] = useState(dubaiToday);
   const [asOf, setAsOfState] = useState(today);
   /*

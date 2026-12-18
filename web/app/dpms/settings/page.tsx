@@ -101,6 +101,7 @@ function Settings() {
               <CardTitle className="text-base">In force today{scope ? ` for ${r.company?.name}` : " for the group"}</CardTitle>
               <p className="text-sm text-muted-foreground">
                 {r.versions.company ? `${r.versions.company} on top of ${r.versions.group}` : r.versions.group ?? "Built-in defaults"}. Each setting says where its value comes from.
+                {" "}A scorecard assessed today would cite <span className="font-mono text-foreground">{r.policyKey}</span>.
               </p>
             </CardHeader>
             <CardContent className="space-y-5">

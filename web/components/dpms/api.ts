@@ -23,6 +23,7 @@ export interface StructureNode {
 
 export interface Overview {
   as_of: string;
+  scope?: "GROUP" | "PARTIAL";
   historical: boolean;
   assumedBefore: string | null;
   group: StructureNode | null;
@@ -64,6 +65,8 @@ export interface EmployeeDetail {
     id: string; hrmsId: string; employeeCode: string; name: string; status: string; left: boolean; missingSince: string | null;
     company: string | null; joiningDate: string | null; coverageFrom: string | null; firstSeenAt: string; lastSeenAt: string;
   };
+  hiddenPeriods?: number;
+  auditShown?: boolean;
   assignments: {
     id: string; validFrom: string; validTo: string | null; company: string | null; department: string | null; team: string | null;
     designation: string | null; manager: string | null; recordedAt: string; superseded: boolean;
@@ -193,6 +196,19 @@ export const ACTION_LABEL: Record<string, string> = {
   "settings.version_closed": "Settings version ended",
   "settings.version_reopened": "Settings version runs on again",
   "settings.retired": "Settings version retired",
+  "grant.created": "Access granted",
+  "grant.revoked": "Access revoked",
+  "role.created": "Role created",
+  "role.updated": "Role changed",
+  "role.archived": "Role archived",
+  "security.denied": "Refused: privileged attempt",
+  "report.exported": "Report exported",
+  "grant.history_approved": "Full-history access approved",
+  "identity.verified": "Identity link verified",
+  "identity.removed": "Identity link removed",
+  "security.impersonated_access": "Viewed as somebody else",
+  "security.impersonation_refused": "Refused while viewing as somebody else",
+  "security.mode_changed": "Access-control mode changed",
 };
 
 export const ERROR_LABEL: Record<string, string> = {
@@ -266,6 +282,29 @@ export const FIELD_LABEL: Record<string, string> = {
   "missingData.redistributionApprovalRef": "Approved by",
   "missingData.notApplicable": "A KPI that doesn't apply",
   "grading.bands": "Grade bands",
+  principal: "Person",
+  role: "Role",
+  scopeType: "Scope",
+  scope: "Covers",
+  scopeId: "Covers (id)",
+  viewingAs: "Viewing as",
+  impersonatedBy: "Really",
+  authzMode: "Mode",
+  person: "Person",
+  employee: "Employee",
+  historyAccess: "History access",
+  permissions: "Permissions",
+  scopes: "Can be granted at",
+  description: "Description",
+  attempted: "Attempted",
+  missing: "Lacking",
+  grant: "Grant",
+  path: "Request",
+  method: "Method",
+  bootstrap: "Made by the bootstrap script",
+  rows: "Rows",
+  asOf: "As of",
+  filters: "Filters",
 };
 
 const ISO = /^\d{4}-\d{2}-\d{2}T/;
@@ -274,7 +313,28 @@ const COUNT_LABEL: Record<string, string> = {
 };
 
 /** One audited value as words: dates as dates, results as their labels, run counts as a sentence. */
+/** What a refused privileged attempt (security.denied) tried to do, in words. */
+const ATTEMPT: Record<string, string> = {
+  "grant.self": "Granting themselves access",
+  "grant.outside_scope": "Granting access outside the scope they manage",
+  "grant.escalation": "Granting permissions they don't hold themselves",
+  "revoke.outside_scope": "Revoking access outside the scope they manage",
+  "revoke.last_admin": "Removing the last security administrator",
+  "revoke.last_admin_race": "Removing the last security administrator (at the same moment as another removal)",
+  "role.self_escalation": "Widening a role they hold",
+  "role.indirect_escalation": "Adding to a shared role permissions they don't hold",
+  "history.self_approval": "Approving full-history access they granted or receive",
+  "history.outside_scope": "Approving full-history access outside their scope",
+  "identity.self_verify": "Verifying their own identity link",
+  "identity.without_group_scope": "Verifying an identity link without group-wide security access",
+  "role.remove_last_admin": "Taking security management from the last administrators' role",
+  "role.archive_last_admin": "Archiving the last security administrators' role",
+  "roles.change_without_group_scope": "Changing roles without group-wide security access",
+  "policy.outside_scope": "Changing performance settings outside their scope",
+};
+
 export function showValue(field: string, v: unknown): string {
+  if (field === "attempted" && typeof v === "string") return ATTEMPT[v] ?? (v.startsWith("permission.") ? `Using ${v.slice(11)} without holding it` : v);
   // A settings field left empty in a version inherits (a company's override) or takes HRMS's (time zone, currency).
   if ((v === null || v === undefined) && /^(general|scoring|weightage|missingData|grading)\./.test(field)) return "Not set (inherited)";
   if (v === null || v === undefined || v === "") return "—";
@@ -298,4 +358,13 @@ export function showValue(field: string, v: unknown): string {
       .join(", ") || "None";
   }
   return String(v);
+}
+
+/** GET /dpms/me: who the signed-in user is in DPMS and what they hold. */
+export interface Me {
+  mode: "root_only" | "grants";
+  rootAdminBypass: boolean;
+  principal: { adminId: string; email: string; rootRole: string; employee: { id: string; hrmsId: string; name: string } | null; suggested: { id: string; hrmsId: string; name: string } | null; identityNote: string };
+  grants: { grantId: string; roleKey: string; roleName: string; permissions: string[]; scopeType: string; scope: string | null; validFrom: string; validTo: string | null; historyAccess: string }[];
+  permissions: string[];
 }

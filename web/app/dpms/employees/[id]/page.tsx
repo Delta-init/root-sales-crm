@@ -75,6 +75,11 @@ export default function EmployeePage() {
                   ))}
                 </ol>
               )}
+              {(d.hiddenPeriods ?? 0) > 0 && (
+                <p className="mt-4 text-xs text-muted-foreground">
+                  {d.hiddenPeriods} other {d.hiddenPeriods === 1 ? "period is" : "periods are"} outside your access and not shown.
+                </p>
+              )}
               {replaced.length > 0 && (
                 <details className="mt-5 text-sm">
                   <summary className="cursor-pointer text-muted-foreground">{replaced.length} earlier version{replaced.length === 1 ? "" : "s"}, replaced when HRMS corrected its history</summary>
@@ -88,12 +93,12 @@ export default function EmployeePage() {
             </CardContent>
           </Card>
 
-          <Card>
+          {d.auditShown !== false && <Card>
             <CardHeader className="pb-2"><CardTitle className="text-base">Changes recorded</CardTitle></CardHeader>
             <CardContent>
               {d.audit.length ? <AuditList items={d.audit} compact /> : <p className="text-sm text-muted-foreground">Nothing has changed since this person was first synced.</p>}
             </CardContent>
-          </Card>
+          </Card>}
         </>
       )}
     </div>

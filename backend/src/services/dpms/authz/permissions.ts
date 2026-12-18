@@ -1,0 +1,117 @@
+/**
+ * DPMS permissions and scopes (Task 03, 2026-12-17).
+ *
+ * Every permission DPMS knows, including those of modules that don't exist yet: they are registered now so roles
+ * can be designed once, and they grant nothing until their module checks them. `live` says which are enforced
+ * by an API today.
+ */
+
+export interface PermissionDef {
+  key: string;
+  label: string;
+  module: "Organization" | "Performance" | "KPIs" | "Assessments" | "Reports" | "Policy" | "Security" | "Sync" | "Data sources";
+  /** Enforced by an endpoint today. False: registered for a later task's module. */
+  live: boolean;
+  /** Which scopes the permission makes sense at. SELF/EMPLOYEE grants of a unit-level permission grant nothing. */
+  scopes: ScopeType[];
+}
+
+export const SCOPE_TYPES = ["SELF", "EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"] as const;
+export type ScopeType = (typeof SCOPE_TYPES)[number];
+
+const ALL: ScopeType[] = [...SCOPE_TYPES];
+const UNITS: ScopeType[] = ["TEAM", "DEPARTMENT", "COMPANY", "GROUP"];
+
+export const PERMISSIONS: PermissionDef[] = [
+  { key: "org.view", label: "View organization records", module: "Organization", live: true, scopes: ALL },
+  { key: "sync.view", label: "View HRMS sync status", module: "Sync", live: true, scopes: ["GROUP"] },
+  { key: "sync.run", label: "Run the HRMS sync", module: "Sync", live: true, scopes: ["GROUP"] },
+  { key: "perf.employee.view", label: "View employee performance", module: "Performance", live: false, scopes: ALL },
+  { key: "perf.team.view", label: "View team performance", module: "Performance", live: false, scopes: UNITS },
+  { key: "perf.department.view", label: "View department performance", module: "Performance", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "perf.company.view", label: "View company performance", module: "Performance", live: false, scopes: ["COMPANY", "GROUP"] },
+  { key: "perf.group.view", label: "View group performance", module: "Performance", live: false, scopes: ["GROUP"] },
+  { key: "kpi.manage", label: "Manage KPI definitions", module: "KPIs", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  // Task 04A: the data source engine. Least privilege: seeing, configuring, credentials, collecting, reading the
+  // collected data, approving hand-entered data and verifying mappings are separate permissions.
+  { key: "datasource.view", label: "View data sources and collection history", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "datasource.manage", label: "Manage data sources, metrics and currency rates", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "datasource.credentials", label: "Manage data source credential references", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "datasource.sync", label: "Run data collection", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "data.view", label: "View collected data", module: "Data sources", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "data.approve", label: "Approve imported and hand-entered data", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "mapping.manage", label: "Verify identity, organization and campaign mappings", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "template.manage", label: "Manage scorecard templates", module: "KPIs", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "assignment.manage", label: "Manage assignments and targets", module: "KPIs", live: false, scopes: UNITS },
+  { key: "policy.view", label: "View grading and performance policies", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "policy.manage", label: "Manage grading and performance policies", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "assessment.submit", label: "Submit manual assessments", module: "Assessments", live: false, scopes: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "assessment.review", label: "Review assessments", module: "Assessments", live: false, scopes: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "assessment.approve", label: "Approve assessments", module: "Assessments", live: false, scopes: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "reportcard.publish", label: "Publish report cards", module: "Reports", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "period.manage", label: "Close and reopen periods", module: "Assessments", live: false, scopes: ["COMPANY", "GROUP"] },
+  { key: "report.export", label: "Export reports", module: "Reports", live: true, scopes: ALL },
+  { key: "audit.view", label: "View audit records", module: "Security", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "security.manage", label: "Manage roles and permissions", module: "Security", live: true, scopes: ["COMPANY", "GROUP"] },
+];
+
+export const PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
+export const permissionDef = (key: string) => PERMISSIONS.find((p) => p.key === key);
+
+/** The starting roles. Configurable after seeding: names, permissions and scopes are data, not code. */
+export const ROLE_TEMPLATES: { key: string; name: string; description: string; permissions: string[]; scopes: ScopeType[] }[] = [
+  {
+    key: "dpms_super_admin", name: "DPMS Super Admin", description: "Everything in DPMS, including roles and permissions.",
+    permissions: PERMISSION_KEYS, scopes: ["GROUP"],
+  },
+  {
+    key: "group_management", name: "Group Management", description: "Sees every company's organization and performance; exports.",
+    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view"],
+    scopes: ["GROUP"],
+  },
+  {
+    key: "company_admin", name: "Company Administrator", description: "Runs DPMS for one company: its people, policies, assignments and access.",
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "policy.view", "policy.manage", "assignment.manage", "report.export", "audit.view", "security.manage", "datasource.view", "data.view", "data.approve"],
+    scopes: ["COMPANY"],
+  },
+  {
+    key: "kpi_admin", name: "KPI Administrator", description: "Defines KPIs, data sources and scorecard templates.",
+    permissions: ["org.view", "kpi.manage", "datasource.view", "datasource.manage", "datasource.sync", "data.view", "template.manage", "policy.view"],
+    scopes: ["DEPARTMENT", "COMPANY", "GROUP"],
+  },
+  {
+    key: "hr_admin", name: "HR Administrator", description: "Organization records, assignments and HR exports.",
+    permissions: ["org.view", "perf.employee.view", "assignment.manage", "report.export", "datasource.view", "mapping.manage"],
+    scopes: ["DEPARTMENT", "COMPANY", "GROUP"],
+  },
+  {
+    key: "department_hod", name: "Department HOD", description: "Their department's people and performance; reviews assessments.",
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "assessment.review"],
+    scopes: ["DEPARTMENT"],
+  },
+  {
+    key: "team_manager", name: "Team Manager", description: "Their team's people and performance; submits assessments.",
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "assessment.submit"],
+    scopes: ["TEAM"],
+  },
+  {
+    key: "employee", name: "Employee", description: "Their own record and performance only.",
+    permissions: ["org.view", "perf.employee.view"],
+    scopes: ["SELF"],
+  },
+  {
+    key: "reviewer", name: "Reviewer", description: "Reviews assessments in the assigned scope.",
+    permissions: ["org.view", "perf.employee.view", "assessment.review"],
+    scopes: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY"],
+  },
+  {
+    key: "approver", name: "Approver", description: "Approves assessments in the assigned scope (never their own).",
+    permissions: ["org.view", "perf.employee.view", "assessment.approve"],
+    scopes: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY"],
+  },
+  {
+    key: "auditor", name: "Auditor", description: "Reads audit records and organization data; changes nothing.",
+    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view"],
+    scopes: ["COMPANY", "GROUP"],
+  },
+];

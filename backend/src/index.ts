@@ -62,6 +62,8 @@ const start = async () => {
   startMentorKpiWorker();
   // Pocket recordings asked of Pocket every few minutes, while a key is set. POCKET_WORKER=false for a second process.
   startPocketWorker();
+  // DPMS Task 04A: data collection on schedule, off unless DPMS_DATA_WORKER=true.
+  void import("./services/dpms/data/sync.js").then((m) => m.startDataWorker());
   // DPMS: the organization read from HRMS once a day. DPMS_WORKER=false for a second process.
   startDpmsWorker();
 };

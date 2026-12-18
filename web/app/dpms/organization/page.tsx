@@ -47,7 +47,9 @@ function Organization() {
     for (const n of q.data?.items ?? []) map.set(n.parentId, [...(map.get(n.parentId) ?? []), n]);
     return map;
   }, [q.data]);
-  const roots = (q.data?.items ?? []).filter((n) => n.type === "GROUP");
+  // The top of what the user may see: the Group for group-wide access, else their company, department or team.
+  const ids = new Set((q.data?.items ?? []).map((n) => n.id));
+  const roots = (q.data?.items ?? []).filter((n) => !n.parentId || !ids.has(n.parentId));
   const companyOptions = (companies.data?.items ?? []).filter((n) => n.type === "COMPANY");
 
   const toggle = (id: string) =>
@@ -93,7 +95,7 @@ function Organization() {
       </div>
 
       <QueryState query={q} what="the organization" retry={() => q.refetch()} />
-      {q.data && (rows.length <= 1 ? (
+      {q.data && (rows.length === 0 ? (
         <EmptyState title="Nothing here yet">The structure appears after the first sync from HRMS.</EmptyState>
       ) : (
         <Card>

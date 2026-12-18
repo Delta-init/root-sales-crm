@@ -50,6 +50,8 @@ for (const m of DPMS_MODELS) {
   console.log(`${existing.has(n) ? "exists " : "create "} ${n} (${indexes} index definition${indexes === 1 ? "" : "s"} besides _id)`);
 }
 if (dryRun) {
+  console.log("Would create the starting DPMS roles that don't exist yet (granting nobody anything), and add the Task 04A data-source permissions to unedited starting roles.");
+  console.log("Would set the reporting currency (DPMS_BASE_CURRENCY, default AED) and add AED, INR and USD, with no exchange rates.");
   console.log(`Would upsert the Group "${env.DPMS_GROUP_NAME}" and, if it has none, a draft of the default policy (100 points, grades A+ 95 … F 0).`);
   const legacy = await db.collection("dpms_settings_versions").countDocuments({ config: { $exists: false } }).catch(() => 0);
   if (legacy) console.log(`Would move ${legacy} settings version(s) from Task 01's shape to Task 02's policy shape.`);
@@ -102,5 +104,18 @@ if (!(await DpmsSettingsVersion.exists({ tenant: env.DPMS_TENANT, scope: group._
   });
   console.log("Made a draft of the default policy for the Group (GROUP-V1, not published).");
 }
+// The starting roles (Task 03). Roles somebody has since edited are left as they are.
+const { seedRoleTemplates } = await import("../services/dpms/authz/admin.js");
+const roles = await seedRoleTemplates();
+if (roles) console.log(`Created ${roles} starting DPMS role(s). Nobody holds them until access is granted.`);
+// Task 04A: new data-source permissions for starting roles nobody has edited; edited roles are reported, not changed.
+const { upgradeRoleTemplates } = await import("../services/dpms/authz/admin.js");
+const up = await upgradeRoleTemplates();
+if (up.upgraded.length) console.log(`Added the Task 04A permissions to unedited starting roles: ${up.upgraded.join("; ")}`);
+if (up.edited.length) console.log(`Left as their editors made them (add by hand if wanted): ${up.edited.join("; ")}`);
+// Task 04A: the reporting currency (DPMS_BASE_CURRENCY, AED by default) and AED, INR and USD. No exchange rate is
+// invented: rates are entered by a person, with their source.
+const { ensureDataDefaults } = await import("../services/dpms/data/registry.js");
+await ensureDataDefaults();
 console.log(`Done. Group "${group.name}" is ready; the first sync fills in the companies, departments and people.`);
 await mongoose.disconnect();

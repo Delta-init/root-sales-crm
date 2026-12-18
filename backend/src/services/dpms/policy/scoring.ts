@@ -64,6 +64,12 @@ export interface GradeResult {
   gradedOn: "UNROUNDED" | "ROUNDED";
   /** "From 90 to below 95" — the band's range, for the screens. */
   band: { from: number; to: number; toInclusive: boolean } | null;
+  /**
+   * Set when the rounded score shown would fall in a different band from the one the score is graded in
+   * (94.996 shows as 95.00, which looks like an A+, but is an A). Screens must show this alongside the score so
+   * the displayed figure never misleads; `unrounded` is the full calculation precision.
+   */
+  displayNote: string | null;
 }
 
 /** One score through the policy: capped, rounded for display, and graded on the unrounded value unless set otherwise. */
@@ -73,6 +79,12 @@ export function grade(x: number, p: PolicyConfig): GradeResult {
   const on = p.scoring.gradeOn === "ROUNDED" ? rounded : c.score;
   const b = bandFor(on, p.grading.bands);
   const i = b ? p.grading.bands.indexOf(b) : -1;
+  const other = bandFor(p.scoring.gradeOn === "ROUNDED" ? c.score : rounded, p.grading.bands);
+  const displayNote = b && other && other.code !== b.code
+    ? p.scoring.gradeOn === "ROUNDED"
+      ? `Graded ${b.code} on the rounded ${rounded}; the unrounded ${c.score} is in ${other.code}'s range`
+      : `Shown as ${rounded.toFixed(p.scoring.precision)}, which is in ${other.code}'s range, but graded ${b.code} on the unrounded ${c.score}`
+    : null;
   return {
     input: x,
     unrounded: c.score,
@@ -81,6 +93,7 @@ export function grade(x: number, p: PolicyConfig): GradeResult {
     grade: b ? { code: b.code, label: b.label, color: b.color } : null,
     gradedOn: p.scoring.gradeOn,
     band: b ? { from: b.minScore, to: i === 0 ? p.scoring.maxScore : p.grading.bands[i - 1].minScore, toInclusive: i === 0 } : null,
+    displayNote,
   };
 }
 
