@@ -5,7 +5,7 @@
 - No production system was connected, read or changed.
 - DPMS is not deployed.
 - No production adapter, KPI formula or scorecard exists.
-- The Task 03 and Task 04A changes are in the same working tree and are **not committed yet**.
+- **Corrected (Task 04B review item A11):** the Task 02 review, Task 03 and Task 04A changes were committed together and pushed as root-sales-crm commit **`d38a1fa`** (17 Dec 2026, 92 files). That is the final verified Task 04A commit. An earlier version of this line said "not committed yet". The corrections made in Task 04B are in [TASK-004A-CORRECTION-REPORT.md](TASK-004A-CORRECTION-REPORT.md).
 
 Every result here comes from an automated check against a throwaway database and a stand-in source on 127.0.0.1, or from the screens running locally on invented sample data. Anything not built or not verified is marked so. The approved source-system discovery report is in the review package, not in the repository, because it describes each system's authentication.
 
@@ -139,11 +139,11 @@ There are 37 endpoints under `/api/v1/dpms/data`. Each one's permission and body
 | Cross-company isolation and scoped reading: a department reader sees their department (a transferred employee's past, not present); a company admin sees only their company's values and sources; others "not found"; no data.view means nothing | **Pass** | §16 |
 | Impersonation read-only; every action audited; observations, batches, exceptions, rates and sources can't be rewritten or deleted | **Pass** | §17 |
 | Schedule, freshness, overview; role upgrade only for unedited roles | **Pass** | §18 |
-| Task 01, 02 and 03 regressions | **Pass** | §7 below |
+| Task 01, 02 and 03 regressions | **No new regressions** (34 of 36 suites pass; the 2 failing suites fail identically before DPMS, DEP-09) | §7 below |
 
 ## 7. Existing DPMS regression results
 
-All 36 Root check suites were run on the final code: the Task 03 and Task 04A changes together, the four DPMS suites included. Each suite used its own throwaway database.
+*(Corrected under A11: the result is "no new regressions", not "all pass".)* All 36 Root check suites were run on the final code, commit `d38a1fa`: the Task 03 and Task 04A changes together, the four DPMS suites included. Each suite used its own throwaway database.
 
 | Result | Suites |
 |---|---|

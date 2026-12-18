@@ -1,0 +1,44 @@
+DPMS Task 04B scale evidence (100,000 observations), 18 Dec 2026 11:51 +04. Scratch database; stand-in source on 127.0.0.1; Apple silicon laptop, local mongod.
+
+Scale test: 100,000 observations, 200 people, 2 companies
+  ⏱  collect and commit 100,000 observations: 20644 ms (1,000 a page)
+  ✓ collected, reconciled, READY, committed
+  ⏱  official total (aggregation in the database): 2326 ms
+  ✓ aggregation is exact over every row
+  ⏱  official totals by company: 2263 ms
+  ✓ company totals add up to the whole
+  ⏱  official totals by month: 2236 ms
+  ✓ …and so do the months
+  ⏱  official rows for later tasks (no limit): 3537 ms
+  ✓ every official row is returned, none truncated
+  ⏱  walk every row with cursor pagination (500 a page): 31490 ms
+  ✓ pagination reaches every row exactly once
+  ⏱  a company reader's total (scope as a database filter): 850 ms
+  ✓ isolation: a Co B reader's total covers Co B rows only
+Concurrent sync
+  ⏱  a second source (50,000, overlapping events) while official reads run: 11178 ms
+  ✓ a second collection of the same source at the same time is refused
+  ✓ cross-source duplicates: each business event counted once, from the source of truth
+  ✓ concurrent official reads saw only whole states (5 reads, 1 distinct)
+Historical revisions, interrupted promotion, recovery
+  ⏱  a 20,000-correction batch that crashes during promotion: 5186 ms
+  ✓ after the crash, readers still see the previous state exactly
+  ⏱  recovery: 1818 ms
+  ✓ after recovery, every correction is visible at once
+  ✓ the earlier snapshot reads the same total as before
+  ✓ revisions are kept: corrected records have two rows
+Deleted records and cursor recovery
+  ⏱  an authoritative full snapshot with 1% of records deleted at the source: 8795 ms
+  ✓ exactly the deleted records are withdrawn
+  ✓ a batch that can't be ready leaves the cursor where it was
+  ⏱  the next incremental collection re-reads what didn't count: 47 ms
+  ✓ …and nothing is lost
+Integrity
+  ✓ one visible row per record
+  ✓ nothing staged, unauthorised or incomplete is visible
+  ✓ the official row count equals the distinct business events visible
+Results
+  stored rows (all revisions, both sources): 171,003; collection 211 MB data, 27 MB indexes
+  process memory grew by 76 MB during the run
+  TIMINGS_JSON {"n":100000,"rows":171003,"dataMB":211,"indexMB":27,"timings":[["collect and commit 100,000 observations",20644,"1,000 a page"],["official total (aggregation in the database)",2326,""],["official totals by company",2263,""],["official totals by month",2236,""],["official rows for later tasks (no limit)",3537,""],["walk every row with cursor pagination (500 a page)",31490,""],["a company reader's total (scope as a database filter)",850,""],["a second source (50,000, overlapping events) while official reads run",11178,""],["a 20,000-correction batch that crashes during promotion",5186,""],["recovery",1818,""],["an authoritative full snapshot with 1% of records deleted at the source",8795,""],["the next incremental collection re-reads what didn't count",47,""]]}
+All 20 checks passed

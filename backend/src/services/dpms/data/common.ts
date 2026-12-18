@@ -14,7 +14,7 @@ export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const startOfDubaiDay = (day: string) => new Date(`${day}T00:00:00+04:00`);
 export const dubaiToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai" }).format(new Date());
 
-export type DataEntity = "data_source" | "metric" | "mapping" | "currency" | "batch" | "data_exception";
+export type DataEntity = "data_source" | "metric" | "mapping" | "currency" | "batch" | "data_exception" | "alert_rule";
 
 /** Every change in the data source engine is audited, like the rest of DPMS. */
 export async function dataAudit(acc: Access | null, action: string, entityType: DataEntity, entityId: string, before: Record<string, unknown> | null, after: Record<string, unknown> | null, reason = "", correlationId = "") {

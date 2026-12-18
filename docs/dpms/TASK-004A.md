@@ -1,5 +1,15 @@
 # DPMS Task 04A: Centralized Data Source Engine, foundation (implementation documentation)
 
+> **Status (updated in Task 04B, review item A11).**
+> - Task 04A was committed and pushed as root-sales-crm commit **`d38a1fa`** (17 Dec 2026), together with the Task 02 review and Task 03.
+> - Regressions at that commit: 34 of 36 suites pass; 2 suites fail identically on code from before DPMS (DEP-09). No new regressions.
+> - Task 04B corrected parts of this design:
+>   - promotion to CURRENT is replaced by commit sequences (A3);
+>   - the 2,000-row in-memory reads are replaced by database filtering, pagination and aggregation (A1);
+>   - the cursor moves only on commit (A4);
+>   - coverage is separate from readiness (A5).
+> - See [TASK-004A-CORRECTION-REPORT.md](TASK-004A-CORRECTION-REPORT.md) and [TASK-004B.md](TASK-004B.md). Statements below that these replace are kept as the 04A record.
+
 Task 04A builds the engine through which every future KPI will get its data. It covers:
 
 - one registry of sources;

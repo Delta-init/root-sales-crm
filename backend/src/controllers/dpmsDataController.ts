@@ -12,6 +12,8 @@ import * as reg from "../services/dpms/data/registry.js";
 import * as maps from "../services/dpms/data/mappings.js";
 import * as sync from "../services/dpms/data/sync.js";
 import * as q from "../services/dpms/data/query.js";
+import * as alerts from "../services/dpms/data/alerts.js";
+import * as ready from "../services/dpms/data/readiness.js";
 
 const accOf = (req: AuthenticatedRequest): Access => (req as DpmsRequest).dpms!;
 const body = (req: AuthenticatedRequest) => (req.body ?? {}) as Record<string, unknown>;
@@ -41,7 +43,7 @@ export const sourceStatusH = handle("Status changed", (req) => reg.setSourceStat
 export const credentialH = handle("Credential reference saved", (req) => reg.setCredentialRef(accOf(req), req.params.id, body(req)));
 export const testConnectionH = handle("Connection tested", (req) => reg.testConnection(accOf(req), req.params.id));
 export const collectH = handle("Collection started", (req) => sync.startCollection(accOf(req), req.params.id, {
-  mode: body(req).mode as "INCREMENTAL" | "FULL" | "BACKFILL" | undefined, from: body(req).from as string | undefined, to: body(req).to as string | undefined, trigger: "MANUAL",
+  mode: body(req).mode as "INCREMENTAL" | "FULL" | "BACKFILL" | "REPLAY" | undefined, from: body(req).from as string | undefined, to: body(req).to as string | undefined, trigger: "MANUAL",
 }), 202);
 export const importH = handle("File imported", (req) => sync.importCsv(accOf(req), req.params.id, body(req)), 201);
 export const manualH = handle("Figures entered", (req) => sync.enterManual(accOf(req), req.params.id, body(req)), 201);
@@ -77,3 +79,24 @@ export const addCurrencyH = handle("Currency added", (req) => reg.addCurrency(ac
 export const addRateH = handle("Exchange rate added", (req) => reg.addRate(accOf(req), body(req)), 201);
 export const withdrawRateH = handle("Exchange rate withdrawn", (req) => reg.withdrawRate(accOf(req), req.params.id, body(req).reason));
 export const weekendH = handle("Working week saved", (req) => reg.setWeekend(accOf(req), body(req)));
+
+/* ── Task 04B ─────────────────────────────────────────────────────────────── */
+
+export const verifyCurrencyH = handle("Currency verified", (req) => reg.verifyCurrency(accOf(req), req.params.code, body(req).reason));
+export const excelH = handle("Workbook imported", (req) => sync.importExcel(accOf(req), req.params.id, body(req)), 201);
+export const previewH = handle("Preview (nothing stored)", (req) => sync.previewSource(accOf(req), req.params.id, body(req)));
+export const reattributeH = handle("Re-attribution started", (req) => sync.reattribute(accOf(req), req.params.id, body(req)), 201);
+export const acceptCoverageH = handle("Coverage accepted", (req) => sync.acceptCoverage(accOf(req), req.params.id, req.params.metric, body(req).reason));
+export const lineageH = handle("Data lineage", (req) => q.lineage(accOf(req), req.params.id));
+export const aggregateH = handle("Totals", (req) => {
+  const x = req.query as Record<string, string>;
+  return q.aggregate(accOf(req), { metric: String(x.metric ?? ""), groupBy: x.groupBy, official: x.official === "true", from: x.from, to: x.to, company: x.company, source: x.source, asOfSeq: x.asOfSeq ? Number(x.asOfSeq) : undefined });
+});
+export const coverageH = handle("Source coverage", (req) => q.coverage(accOf(req)));
+export const snapshotH = handle("Data snapshot", () => q.snapshot());
+export const readinessH = handle("Integration readiness", (req) => ready.integrationReadiness(accOf(req)));
+export const marketingReadinessH = handle("Marketing data readiness", (req) => ready.marketingReadiness(accOf(req), req.query as Record<string, unknown>));
+export const listAlertRulesH = handle("Alert rules", (req) => alerts.listAlertRules(accOf(req)));
+export const createAlertRuleH = handle("Alert rule saved", (req) => alerts.saveAlertRule(accOf(req), null, body(req)), 201);
+export const updateAlertRuleH = handle("Alert rule saved", (req) => alerts.saveAlertRule(accOf(req), req.params.id, body(req)));
+export const listAlertsH = handle("Alerts", (req) => alerts.listAlerts(accOf(req), req.query as Record<string, unknown>));

@@ -108,5 +108,21 @@ router.post("/data/currency/currencies", need("datasource.manage"), data.addCurr
 router.post("/data/currency/rates", need("datasource.manage"), data.addRateH);
 router.post("/data/currency/rates/:id/withdraw", need("datasource.manage"), data.withdrawRateH);
 router.put("/data/currency/weekend", need("datasource.manage"), data.weekendH);
+// Task 04B
+router.post("/data/currency/currencies/:code/verify", need("datasource.manage"), data.verifyCurrencyH);
+router.post("/data/sources/:id/import-excel", need("datasource.sync"), data.excelH);
+router.post("/data/sources/:id/preview", need("datasource.sync"), data.previewH);
+router.post("/data/sources/:id/reattribute", need("data.approve"), data.reattributeH);
+router.post("/data/batches/:id/coverage/:metric/accept", need("data.approve"), data.acceptCoverageH);
+router.get("/data/observations/:id/lineage", need("data.view"), data.lineageH);
+router.get("/data/aggregate", need("data.view"), data.aggregateH);
+router.get("/data/coverage", need("datasource.view"), data.coverageH);
+router.get("/data/snapshot", need("data.view"), data.snapshotH);
+router.get("/data/readiness", need("datasource.view"), data.readinessH);
+router.get("/data/marketing-readiness", need("data.view"), data.marketingReadinessH);
+router.get("/data/alert-rules", need("datasource.view"), data.listAlertRulesH);
+router.post("/data/alert-rules", need("datasource.manage"), data.createAlertRuleH);
+router.put("/data/alert-rules/:id", need("datasource.manage"), data.updateAlertRuleH);
+router.get("/data/alerts", need("datasource.view"), data.listAlertsH);
 
 export default router;

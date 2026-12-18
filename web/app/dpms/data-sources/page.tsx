@@ -2,17 +2,18 @@
 
 import { Suspense, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { Database, FlaskConical, Plus, RefreshCw, Upload, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Database, FlaskConical, Plus, RefreshCw, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, apiErrorMessage } from "@/lib/axios";
+import { api } from "@/lib/axios";
 import { cn } from "@/lib/utils";
 import { EmptyState, Notice, PageHeader, QueryState, Stat, selectClass } from "@/components/dpms/parts";
 import { day, get, when, type EmployeeRow, type Facets, type Me, type Page } from "@/components/dpms/api";
+import { Field, FormCard, ReasonAction, post, put, useWrite } from "@/components/dpms/dataParts";
+import { AlertsTab, BatchCoverage, CoverageTab, ExplorerTab, ImportsTab, MarketingTab, ReadinessTab, SourceSettings } from "@/components/dpms/dataScreens";
 import {
   EXCEPTION_LABEL, FRESHNESS, QUALITY, READINESS, WEEKDAYS,
   type AdapterInfo, type Batch, type BatchDetail, type CurrencyView, type DataException, type DataOverview, type Mapping, type MetricGroup, type MetricVersion, type Source, type SourceVersion,
@@ -36,23 +37,14 @@ const TABS = [
   { key: "currency", label: "Currency" },
   { key: "batches", label: "Synchronization history" },
   { key: "exceptions", label: "Data quality exceptions" },
+  { key: "explorer", label: "Data explorer" },
+  { key: "coverage", label: "Source coverage" },
+  { key: "imports", label: "Imports & verification" },
+  { key: "marketing", label: "Marketing readiness" },
+  { key: "readiness", label: "Integration readiness" },
+  { key: "alerts", label: "Alerts" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
-
-/** A write, with the server's answer as a toast and the screens refreshed. */
-function useWrite<T = unknown>(fn: (x: T) => Promise<unknown>, ok: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: fn,
-    onSuccess: () => { toast.success(ok); qc.invalidateQueries({ queryKey: ["dpms", "data"] }); },
-    onError: (e) => {
-      const problems = (e as { response?: { data?: { problems?: string[] } } }).response?.data?.problems;
-      toast.error(problems?.length ? `${apiErrorMessage(e, "Refused")}: ${problems.join("; ")}` : apiErrorMessage(e, "Refused"));
-    },
-  });
-}
-const post = (path: string, body?: unknown) => api.post(`/dpms${path}`, body).then((r) => r.data);
-const put = (path: string, body?: unknown) => api.put(`/dpms${path}`, body).then((r) => r.data);
 
 function DataSources() {
   const router = useRouter();
@@ -63,10 +55,10 @@ function DataSources() {
   return (
     <div className="space-y-6">
       <PageHeader icon={Database} title="Data sources" description="Where DPMS's figures come from, how they are matched to people and units, and whether each collection can be trusted. Nothing here calculates a KPI: it prepares clean, traceable data for later.">
-        <Badge variant="outline">Task 04A · demonstration data only</Badge>
+        <Badge variant="outline">Task 04B · fixtures only</Badge>
       </PageHeader>
       <Notice icon={FlaskConical} title="No production system is connected" tone="warn">
-        The only collecting adapter is a demonstration one, refused on production servers. Uploads and hand entry need a second person&apos;s verification. Collection on schedule is off until approved.
+        The working adapters (HRMS attendance, Root lead traffic, Sales CRM leads, ad-platform spend, CSV, Excel, manual entry) are tested against isolated fixtures only. Nothing reads a production system, and collection on schedule is off until approved. Uploads and hand entry need a second person&apos;s verification.
       </Notice>
       <div className="flex flex-wrap gap-1 rounded-lg border p-1" role="tablist">
         {TABS.map((t) => (
@@ -85,42 +77,17 @@ function DataSources() {
       {tab === "currency" && <CurrencyTab perms={perms} />}
       {tab === "batches" && <BatchesTab perms={perms} />}
       {tab === "exceptions" && <ExceptionsTab perms={perms} />}
+      {tab === "explorer" && <ExplorerTab />}
+      {tab === "coverage" && <CoverageTab />}
+      {tab === "imports" && <ImportsTab perms={perms} />}
+      {tab === "marketing" && <MarketingTab />}
+      {tab === "readiness" && <ReadinessTab />}
+      {tab === "alerts" && <AlertsTab perms={perms} />}
     </div>
   );
 }
 
 /* ── Small parts ──────────────────────────────────────────────────────────── */
-
-function ReasonAction({ label, placeholder, onConfirm, tone = "default", busy }: { label: string; placeholder: string; onConfirm: (reason: string) => void; tone?: "default" | "destructive"; busy?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
-  if (!open) return <Button variant="ghost" size="sm" className={tone === "destructive" ? "text-destructive" : "text-primary"} onClick={() => setOpen(true)}>{label}</Button>;
-  return (
-    <div className="ml-auto flex w-64 flex-col gap-1.5 text-left">
-      <Input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder={placeholder} className="h-8 text-xs" />
-      <div className="flex justify-end gap-1">
-        <Button variant="ghost" size="sm" onClick={() => { setOpen(false); setReason(""); }}>Cancel</Button>
-        <Button variant={tone === "destructive" ? "destructive" : "default"} size="sm" disabled={busy || reason.trim().length < 5} onClick={() => { onConfirm(reason.trim()); setOpen(false); setReason(""); }}>{label}</Button>
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
-  return <label className={cn("block text-sm text-muted-foreground", className)}>{label}<div className="mt-1">{children}</div></label>;
-}
-
-function FormCard({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <Card className="border-primary/50">
-      <CardHeader className="flex flex-row items-center justify-between pb-2">
-        <CardTitle className="text-base">{title}</CardTitle>
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></Button>
-      </CardHeader>
-      <CardContent className="grid gap-3 text-sm md:grid-cols-2">{children}</CardContent>
-    </Card>
-  );
-}
 
 function useFacets() { return useQuery({ queryKey: ["dpms", "facets", "today"], queryFn: () => get<Facets>("/facets") }); }
 
@@ -157,8 +124,8 @@ function OverviewTab() {
             <Stat label="Sources" value={d.sources.total} hint={Object.entries(d.sources.byStatus).map(([k, v]) => `${v} ${k}`).join(" · ") || "None yet"} />
             <Stat label="Fresh sources" value={d.sources.fresh} hint={`${d.sources.stale.length} stale or never collected`} tone={d.sources.stale.length ? "warn" : undefined} />
             <Stat label="Metrics in force" value={d.metricsInForce} />
-            <Stat label="Values that count" value={d.observations.official} hint="Current, from READY batches, valid or genuine zero" />
-            <Stat label="Waiting" value={d.observations.staged} hint="Staged in batches that aren't ready" tone={d.observations.staged ? "warn" : undefined} />
+            <Stat label="Visible values" value={d.observations.visible} hint={`${d.observations.officialQuality} valid or genuine zero · at commit ${d.asOfSeq}`} />
+            <Stat label="Waiting" value={d.observations.staged} hint={`Staged in batches that haven't counted${d.batchesWithCoverageGaps ? ` · ${d.batchesWithCoverageGaps} batches with coverage gaps` : ""}`} tone={d.observations.staged || d.batchesWithCoverageGaps ? "warn" : undefined} />
             <Stat label="Open exceptions" value={Object.values(d.openExceptions).reduce((a, b) => a + b, 0)} hint={`${d.identitiesWaiting} identity mappings to verify`} tone={Object.keys(d.openExceptions).length ? "warn" : undefined} />
           </div>
           <div className="grid gap-6 lg:grid-cols-2">
@@ -182,11 +149,10 @@ function OverviewTab() {
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-base">Values by data quality</CardTitle></CardHeader>
               <CardContent className="space-y-1.5 text-sm">
-                {Object.entries(d.observations.byQuality).sort().map(([k, n]) => {
-                  const [state, quality] = k.split(":");
-                  return <div key={k} className="flex items-center justify-between gap-2"><span className="flex items-center gap-2"><Badge variant={QUALITY[quality]?.variant ?? "outline"}>{QUALITY[quality]?.label ?? quality}</Badge><span className="text-xs text-muted-foreground">{state.toLowerCase()}</span></span><span className="tabular-nums">{n}</span></div>;
-                })}
-                <p className="pt-2 text-xs text-muted-foreground">Missing values stay missing: nothing is turned into zero.</p>
+                {Object.entries(d.observations.byQuality).sort().map(([quality, n]) => (
+                  <div key={quality} className="flex items-center justify-between gap-2"><Badge variant={QUALITY[quality]?.variant ?? "outline"} title={QUALITY[quality]?.hint}>{QUALITY[quality]?.label ?? quality}</Badge><span className="tabular-nums">{n}</span></div>
+                ))}
+                <p className="pt-2 text-xs text-muted-foreground">Visible values at commit {d.asOfSeq}. Missing values stay missing: nothing is turned into zero. A value counts officially only if its quality is valid or a genuine zero, its batch&apos;s coverage of the metric is complete or accepted, and no more trusted source has the same event.</p>
               </CardContent>
             </Card>
             <Card>
@@ -194,7 +160,7 @@ function OverviewTab() {
               <CardContent className="space-y-3 text-sm">
                 {d.adapters.map((a) => (
                   <div key={a.key}>
-                    <div className="flex flex-wrap items-center gap-2 font-medium">{a.label} <span className="font-mono text-xs text-muted-foreground">{a.key}</span>{!a.productionAllowed && <Badge variant="warning">Not on production</Badge>}</div>
+                    <div className="flex flex-wrap items-center gap-2 font-medium">{a.label} <span className="font-mono text-xs text-muted-foreground">{a.key}{a.contractVersion ? ` · contract v${a.contractVersion}` : ""}</span>{!a.productionAllowed && <Badge variant="warning">Not on production</Badge>}{a.authoritativeSnapshot && <Badge variant="outline">Full snapshots withdraw deletions</Badge>}</div>
                     <p className="text-xs text-muted-foreground">{a.description}</p>
                   </div>
                 ))}
@@ -245,7 +211,8 @@ function SourcesTab({ perms }: { perms: Set<string> }) {
 
 function SourceRow({ s, perms, expanded, onToggle }: { s: Source; perms: Set<string>; expanded: boolean; onToggle: () => void }) {
   const test = useWrite(() => post(`/data/sources/${s._id}/test`), "Connection tested");
-  const collect = useWrite((mode: string) => post(`/data/sources/${s._id}/collect`, { mode }), "Collection started: see Synchronization history");
+  const collect = useWrite((x: { mode: string; from?: string }) => post(`/data/sources/${s._id}/collect`, x), "Collection started: see Synchronization history");
+  const [replayFrom, setReplayFrom] = useState<string | null>(null);
   const status = useWrite((x: { status: string; reason: string }) => post(`/data/sources/${s._id}/status`, x), "Status changed");
   return (
     <>
@@ -263,9 +230,13 @@ function SourceRow({ s, perms, expanded, onToggle }: { s: Source; perms: Set<str
         <td className="whitespace-nowrap py-2.5 text-right">
           {perms.has("datasource.manage") && s.pullable && <Button variant="ghost" size="sm" onClick={() => test.mutate(undefined)} disabled={test.isPending}>Test</Button>}
           {perms.has("datasource.sync") && s.pullable && s.status === "active" && (
-            <select className={cn(selectClass, "h-8 text-xs")} value="" onChange={(e) => e.target.value && collect.mutate(e.target.value)} aria-label="Collect">
-              <option value="">Collect…</option><option value="INCREMENTAL">Changes since last</option><option value="FULL">Everything</option>
-            </select>
+            replayFrom === null ? (
+              <select className={cn(selectClass, "h-8 text-xs")} value="" onChange={(e) => { if (e.target.value === "REPLAY") setReplayFrom(""); else if (e.target.value) collect.mutate({ mode: e.target.value }); }} aria-label="Collect">
+                <option value="">Collect…</option><option value="INCREMENTAL">Changes since last</option><option value="FULL">Everything</option><option value="REPLAY">Replay changes since a day…</option>
+              </select>
+            ) : (
+              <span className="inline-flex items-center gap-1"><input type="date" className={cn(selectClass, "h-8 text-xs")} value={replayFrom} onChange={(e) => setReplayFrom(e.target.value)} aria-label="Replay from" /><Button size="sm" variant="outline" disabled={!replayFrom} onClick={() => { collect.mutate({ mode: "REPLAY", from: replayFrom }); setReplayFrom(null); }}>Replay</Button><Button size="sm" variant="ghost" onClick={() => setReplayFrom(null)}>Cancel</Button></span>
+            )
           )}
           {perms.has("datasource.manage") && s.status === "draft" && <ReasonAction label="Activate" placeholder="Why is it ready?" onConfirm={(reason) => status.mutate({ status: "active", reason })} />}
           {perms.has("datasource.manage") && s.status === "active" && <ReasonAction label="Pause" placeholder="Why pause it?" onConfirm={(reason) => status.mutate({ status: "paused", reason })} />}
@@ -277,6 +248,7 @@ function SourceRow({ s, perms, expanded, onToggle }: { s: Source; perms: Set<str
 }
 
 function SourceDetail({ s, perms }: { s: Source; perms: Set<string> }) {
+  const adapters = useQuery({ queryKey: ["dpms", "data", "overview"], queryFn: () => get<DataOverview>("/data/overview") });
   const detail = useQuery({ queryKey: ["dpms", "data", "source", s._id], queryFn: () => get<{ source: Source; versions: SourceVersion[] }>(`/data/sources/${s._id}`) });
   const [ref, setRef] = useState(s.credentialRef ?? "");
   const [refReason, setRefReason] = useState("");
@@ -294,7 +266,8 @@ function SourceDetail({ s, perms }: { s: Source; perms: Set<string> }) {
         <p className="text-muted-foreground">Collection: {s.sync.schedule === "daily" ? `daily at ${s.sync.time} (Dubai)` : "when started"} · {s.sync.pageSize} per page · at most {s.sync.rateLimitPerMinute} requests a minute · {s.sync.maxRetries} retries · fresh within {s.sync.freshnessHours} h · backfill up to {s.sync.backfillMaxDays} days</p>
         <p className="text-muted-foreground">Settings: <span className="font-mono text-xs">{JSON.stringify(s.config)}</span></p>
         <p className="text-muted-foreground">Connection: {s.connection.status}{s.connection.checkedAt ? ` (${when(s.connection.checkedAt)})` : ""} {s.connection.detail}</p>
-        <p className="text-muted-foreground">Incremental collection resumes after: {s.cursor.since ? when(s.cursor.since) : "the beginning"}</p>
+        <p className="text-muted-foreground">Incremental collection resumes after: {s.cursor.since ? when(s.cursor.since) : "the beginning"} (moves only when a batch counts)</p>
+        <SourceSettings s={s} adapter={adapters.data?.adapters.find((a) => a.key === s.adapterKey)} perms={perms} />
         {perms.has("datasource.credentials") && (
           <div className="space-y-2 rounded-md border p-3">
             <p className="font-medium">Credential reference</p>
@@ -726,8 +699,8 @@ function BatchRow({ b, perms, expanded, onToggle }: { b: Batch; perms: Set<strin
         <td className="py-2.5 pr-3 text-xs text-muted-foreground">{b.mode.toLowerCase()} · {b.trigger.toLowerCase()}<div>{when(b.startedAt)} · {b.startedByEmail}</div>{b.fileName && <div>{b.fileName}</div>}</td>
         <td className="py-2.5 pr-3"><Badge variant={b.status === "COMPLETE" ? "success" : b.status === "RUNNING" ? "outline" : "warning"}>{b.status.toLowerCase()}</Badge>
           <div className="mt-1 text-xs text-muted-foreground">{b.counts.pages} page{b.counts.pages === 1 ? "" : "s"}{b.counts.retries ? ` · ${b.counts.retries} retries` : ""}{b.reconciliation.supported ? ` · ${b.reconciliation.matched === null ? "not counted" : b.reconciliation.matched ? "reconciled" : "doesn't reconcile"}` : ""}</div>{b.error && <div className="text-xs text-destructive">{b.error}</div>}</td>
-        <td className="py-2.5 pr-3 text-xs text-muted-foreground tabular-nums">{b.counts.fetched} fetched · {b.counts.staged} new · {b.counts.corrected} corrected · {b.counts.unchanged} unchanged · {b.counts.duplicates} duplicates · {b.counts.quarantined} set aside · {b.counts.missing} missing · {b.counts.invalid} invalid</td>
-        <td className="py-2.5 pr-3"><Badge variant={READINESS[b.readiness].variant}>{READINESS[b.readiness].label}</Badge>{b.readinessReasons.map((r) => <div key={r} className="mt-1 text-xs text-muted-foreground">{r}</div>)}{b.verifiedByEmail && <div className="text-xs text-muted-foreground">verified by {b.verifiedByEmail}</div>}</td>
+        <td className="py-2.5 pr-3 text-xs text-muted-foreground tabular-nums">{b.counts.fetched} fetched · {b.counts.staged} new · {b.counts.corrected} corrected · {b.counts.unchanged} unchanged · {b.counts.duplicates} duplicates · {b.counts.quarantined} set aside · {b.counts.missing} missing · {b.counts.invalid} invalid{b.counts.withdrawn ? ` · ${b.counts.withdrawn} withdrawn` : ""}</td>
+        <td className="py-2.5 pr-3"><Badge variant={READINESS[b.readiness].variant}>{READINESS[b.readiness].label}</Badge>{b.commitSeq ? <span className="ml-1 text-xs text-muted-foreground">commit {b.commitSeq}</span> : null}{(b.metricCoverage ?? []).some((c) => c.status === "INCOMPLETE") && <div className="mt-1"><Badge variant="warning">Coverage gaps</Badge></div>}{b.readinessReasons.map((r) => <div key={r} className="mt-1 text-xs text-muted-foreground">{r}</div>)}{b.verifiedByEmail && <div className="text-xs text-muted-foreground">verified by {b.verifiedByEmail}</div>}</td>
       </tr>
       {expanded && <tr className="border-b"><td colSpan={5} className="bg-muted/20 p-4"><BatchDetailView id={b._id} perms={perms} /></td></tr>}
     </>
@@ -758,6 +731,7 @@ function BatchDetailView({ id, perms }: { id: string; perms: Set<string> }) {
               <ul className="space-y-1">{d.data!.exceptions.map((x) => <li key={x._id} className="flex flex-wrap gap-2 text-xs"><Badge variant={x.status === "OPEN" ? "warning" : "secondary"}>{x.status.toLowerCase()}</Badge><span className="font-mono">{x.sourceRecordId}</span><span>{EXCEPTION_LABEL[x.kind] ?? x.kind}: {x.message}</span>{x.resolution && <span className="text-muted-foreground">— {x.resolution}</span>}</li>)}</ul>
             </div>
           )}
+          <BatchCoverage batch={b} perms={perms} />
           <ObservationTable rows={d.data!.observations} hidden={d.data!.hiddenObservations} />
         </>
       )}

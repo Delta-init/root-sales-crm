@@ -1,0 +1,369 @@
+DPMS Task 04B test evidence, 18 Dec 2026 11:51 +04. Scratch databases and stand-in sources on 127.0.0.1 only.
+
+=== check:dpms-data04b (new) ===
+A1. No in-memory limit: database filtering, pagination and aggregation
+  ✓ a 2,600-record collection is READY and committed
+  ✓ the official total is exact over every row (more than the old 2,000-row limit)
+  ✓ official rows for later tasks: all 2,600, no limit
+  ✓ cursor pagination walks every row once, 500 a page
+  ✓ scope is a database filter: a Bangalore reader's total covers Bangalore's rows only
+  ✓ grouped totals add up to the whole
+A3. Atomic visibility: interrupted promotion, recovery, concurrent reads
+  ✓ …the failure is the simulated crash, reported to the caller
+  ✓ a crash part-way through promotion leaves the batch committed but not yet materialised
+  ✓ …and official readers still see exactly the previous data
+  ✓ …the half-written rows are invisible (above the watermark)
+  ✓ recovery finishes the commit: everything becomes visible at once
+  ✓ recovery is idempotent
+  ✓ concurrent official reads during a 2,000-row commit see the old or the new total, never a mix (36 reads)
+  ✓ claims are pruned once visible
+A6. Snapshot contract: a sequence reads the same rows forever
+  ✓ a later correction changes the current total
+  ✓ …but reading at the earlier sequence gives the earlier total, exactly
+  ✓ the snapshot reference names the sequence and when it was taken
+A2. Withdrawals: tombstones and authoritative full snapshots
+  ✓ three records count
+  ✓ a tombstone withdraws the record as a new revision
+  ✓ …the old revision is kept, superseded; the new one says WITHDRAWN
+  ✓ an incomplete FULL collection is never read as deletion
+  ✓ a complete, reconciled FULL snapshot withdraws what the source no longer has (W3)
+  ✓ an incremental collection never withdraws by absence
+A4. Cursor: no loss from unresolved, rejected or interrupted batches; replay
+  ✓ a READY batch moves the cursor to what it committed
+  ✓ a batch with unresolved exceptions doesn't move it
+  ✓ a rejected batch doesn't move it either
+  ✓ …and rejecting it closes its open exceptions with the reason (nothing left to decide)
+  ✓ …so the next collection reads C2 again, and this time it counts
+  ✓ an interrupted collection is closed by recovery; the cursor stays
+  ✓ REPLAY from a date re-reads from there (C0 arrived late, before the cursor) and is safe to repeat
+A5. Readiness is not coverage; ignoring is not completeness
+  ✓ ignoring the exception makes the batch READY, but SALES_COUNT coverage stays INCOMPLETE
+  ✓ …so none of the batch's SALES_COUNT values is official
+  ✓ the batch's starter can't accept the gap
+  ✓ once an approver accepts it, with a reason, the values count
+  ✓ the coverage view lists sources with their excluded counts
+A7. Leases: heartbeat, fencing, long collections
+  ✓ a living collection running longer than the stale limit keeps its lock (2946 ms vs 700 ms stale; scaled-down 15 min)
+  ✓ a collection whose heartbeat stopped is taken over
+  ✓ …and the old worker is fenced: its token no longer matches, its writes change nothing
+A8. Credentials bound to source, destination and adapter contract
+  ✓ binding records the adapter contract and the destination
+  ✓ a bound credential is used
+  ✓ changing where the settings point requires rebinding
+  ✓ …and until then the credential is not sent anywhere
+  ✓ one credential, one source
+  ✓ rebinding by the credentials holder restores collection
+  ✓ managing a source isn't binding its credential
+A9. Cross-source business events and source-of-truth precedence
+  ✓ the same payment in two systems counts once, from the source of truth (Finance)
+  ✓ …the total is 2 payments, not 3, and the duplicate removed is reported
+  ✓ lineage says why the CRM copy isn't official
+A10. Mappings: concurrent creation, overlapping dates, historical corrections
+  ✓ six people mapping the same id at once: exactly one wins
+  ✓ overlapping dates are refused; adjoining ones are fine
+  ✓ before the correction, March is Ali's
+  ✓ re-attribution places the values with the corrected mapping, as new revisions
+  ✓ …and the earlier snapshot still says Ali (A6)
+Currencies: unverified currencies are quarantined
+  ✓ an amount in a currency nobody verified yet is set aside
+  ✓ whoever added the currency can't verify it
+Files: CSV column mapping, Excel, preview without storing
+  ✓ a preview shows what each row would become, with the column mapping and Excel dates
+  ✓ …and stores nothing
+  ✓ coverage: a metric whose only batch hasn't counted is not eligible (nothing is 'accepted' by default)
+  ✓ coverage: a rejected batch is reported apart and never counts
+  ✓ a formula is never evaluated: its cell is set aside as an invalid value
+  ✓ …once decided, the workbook waits for a second person
+  ✓ the importer can't verify their own upload
+  ✓ a second person verifies it, and it commits
+  ✓ a bad column mapping is refused in the settings
+Manual observations with independent verification
+  ✓ hand-entered figures wait for verification and count for nothing until then
+  ✓ …verified by another person, they count
+HRMS attendance (fixture HRMS with HMAC signing)
+  ✓ signed requests are accepted by the HRMS fixture
+  ✓ present counts 1 day, with worked minutes
+  ✓ no record on a work day is MISSING — never derived as absent
+  ✓ approved leave doesn't apply
+  ✓ an HRMS 'absent' is kept but INCOMPLETE (HRMS exposes no holidays to confirm it)
+  ✓ a holiday doesn't apply
+  ✓ a wrong secret is refused by the HRMS; the batch fails and counts nothing
+Marketing: lead traffic, CRMs, spend, ownership, qualification
+  ✓ Bangalore can't be put in the Marketing scope
+  ✓ traffic: Bangalore, the cold-database sheet and organic leads are out of scope (7 of 10 read)
+  ✓ …and the adapter never reads personal fields it didn't declare
+  ✓ leads received per campaign: 6 for facebook/summer sale (invalid and duplicate included), 1 for instagram/reels
+  ✓ unique ad leads: the same phone through two sheets counts once
+  ✓ invalid and duplicate leads are counted as such
+  ✓ Follow Up or MIA can never be configured to qualify a lead
+  ✓ Delta: closed/very_interested qualify; followup and MIA stay PENDING; lost is UNQUALIFIED; repeated is DUPLICATE; the cold-DB lead is out
+  ✓ Remote: a meeting scheduled isn't a qualification by itself
+  ✓ Bangalore: excluded by its scope rule — nothing read
+  ✓ the original acquisition day is kept (not the hand-over day)
+  ✓ Marketing ownership comes from the campaign; the Sales assignee is kept apart
+  ✓ the same qualified phone in Delta and Draw counts once
+  ✓ a lead that later qualifies gets a new revision, still in its original cohort
+  ✓ the quarantined row holds the batch until a person decides
+  ✓ …after that, AD_SPEND_DELIVERED coverage is INCOMPLETE: nothing official yet
+  ✓ facebook delivery spend counts (1,000.50 AED)
+  ✓ Google's spend, labelled USD whatever the account, is quarantined
+  ✓ CPL inputs for facebook/summer sale: delivered spend and unique leads are official → READY
+  ✓ the same phone through two sheets is reported as a duplicate removed, not as missing data
+  ✓ CPQL is PROVISIONAL while leads are still pending qualification
+  ✓ instagram/reels uses verified manual spend as the fallback
+  ✓ google/search brand isn't ready: its spend is quarantined
+  ✓ nothing is divided or scored: no CPL or CPQL value anywhere
+  ✓ Finance top-ups and funding requests are never delivered spend
+Alerts: freshness and exceptions, recipients and thresholds, fixture transport
+  ✓ a rule needs valid recipients
+  ✓ breached rules raise alerts to their recipients
+  ✓ …once per cool-down
+  ✓ a failed delivery is recorded, not lost
+Readiness, lineage and the API
+  ✓ integration readiness: nothing is connected to production
+  ✓ …16 systems, each with its stage
+  ✓ GET /data/readiness answers
+  ✓ GET /data/coverage answers
+  ✓ GET /data/snapshot answers
+  ✓ GET /data/aggregate answers
+  ✓ GET /data/marketing-readiness answers
+  ✓ GET /data/alert-rules answers
+  ✓ GET /data/alerts answers
+  ✓ verifying a currency needs another person, through the API too
+  ✓ …and works for them
+  ✓ a Bangalore reader sees readiness, but not the group-wide sources in it
+Timings (ms): {"collect 2,600 records":734,"recover an interrupted commit":33}; whole run 6467 ms
+All 114 checks passed
+
+=== check:dpms-data (Task 04A suite, updated) ===
+1. Normalization: exact decimals, money and days
+  ✓ decimals are canonical strings
+  ✓ words, blanks, NaN and Infinity aren't numbers
+  ✓ amounts become integer minor units exactly
+  ✓ more precision than a currency has is refused, not rounded
+  ✓ converting multiplies by reporting-currency units per unit: 1,000 INR at 0.044 = 44.00 AED
+  ✓ the finance example: 1,200 USD at 3.6724201248 AED per USD = 4,406.90 AED (not 327)
+  ✓ rounding is half away from zero, both ways
+  ✓ different minor units are respected (JPY 0 places → KWD 3 places)
+  ✓ a ratio is exact to 6 places; a zero denominator gives none
+  ✓ an instant's day depends on the company's time zone
+  ✓ working days follow the weekend definition
+  ✓ money for people keeps every minor digit and groups thousands
+  ✓ a month's bounds, leap years included
+2. The adapter framework's guards
+  ✓ only allowlisted origins may be called
+  ✓ no file:, no credentials in a URL
+  ✓ a request to a host off the allowlist is refused before anything is sent
+  ✓ …and nothing reached that host
+  ✓ a redirect isn't followed (it could leave the allowlist)
+  ✓ …and the redirect's target was never contacted
+  ✓ a read-only query refuses $where
+  ✓ a read-only query refuses $out
+  ✓ a read-only query refuses $merge
+  ✓ a read-only query refuses $lookup
+  ✓ a read-only query refuses $function
+  ✓ a declared collection reads only the declared fields
+  ✓ an undeclared collection is refused
+  ✓ credentials come only from DPMS_CRED_* server variables
+  ✓ errors are cleaned of query strings and secrets
+  ✓ the demonstration adapter never runs on a production server
+3. Source registry
+  ✓ a group source is registered as a draft
+  ✓ a source code is never reused
+  ✓ a secret can't be put in the settings
+  ✓ an address off the allowlist is refused in the settings
+  ✓ webhook sources are for later
+  ✓ somebody with no grant can't register a source
+  ✓ a company admin can't register a group source
+  ✓ each change is a new version, with a reason
+  ✓ a stale edit is refused (reload)
+  ✓ …and a change needs a reason
+  ✓ the version history keeps every state and why
+  ✓ a draft becomes active
+4. Credentials: references only, never values
+  ✓ the credential value itself is never accepted
+  ✓ a reference must name a DPMS_CRED_ variable
+  ✓ managing sources isn't managing credentials
+  ✓ the credentials holder names the variable; DPMS reports it is set
+  ✓ no answer ever contains the credential's value
+  ✓ the connection test reaches the stand-in source
+  ✓ …sending the credential in the request only
+5. Metric registry
+  ✓ ratios can't be summed
+  ✓ a ratio names its numerator and denominator
+  ✓ money is measured in money, the currency on each value
+  ✓ percentages can't be added up
+  ✓ valid metrics are drafted; only sums are additive
+  ✓ one draft per metric
+  ✓ metric definitions are group-wide: a company admin can't draft one
+  ✓ a published version can't be changed
+  ✓ a new version starts from the last one
+  ✓ a new version can't start before the one in force
+  ✓ each date reads the version in force then
+6. Currency configuration
+  ✓ …as configured
+  ✓ a rate is added in the one direction DPMS uses
+  ✓ a rate given the other way (1 AED = 0.2723 USD) is turned round once, exactly
+  ✓ one rate per currency per start day
+  ✓ the reporting currency has no rate
+  ✓ a currency that isn't set up can't have a rate
+  ✓ rates must be above zero
+  ✓ currency settings are group-wide: a company admin can't add a rate
+  ✓ a currency can be added (EUR, 2 decimal places), group-wide only
+  ✓ …added unverified; whoever added it can't verify it
+  ✓ …a second person verifies it
+  ✓ the rate in force follows the day
+7. Identity, organization and campaign mappings
+  ✓ a verified identity mapping: CRM user → HRMS employee
+  ✓ one id can't point at two people on the same days
+  ✓ effective-dated: the same id may map to someone else afterwards
+  ✓ nobody maps an id to themselves
+  ✓ a company's mapper maps that company's people
+  ✓ …but not another company's
+  ✓ a derived team can't be used to attribute data (DEP-02)
+  ✓ a team with a permanent id can
+  ✓ a branch is mapped to its company, with a name
+  ✓ …a branch needs its company
+  ✓ a whole advertising account is owned by a department
+  ✓ one campaign in it is owned by a person
+  ✓ the campaign's own owner wins over the account's
+  ✓ a company admin without mapping rights can't map
+  ✓ mappings can't be rewritten or deleted
+8. Collecting: placing every record, or setting it aside
+  ✓ every record was fetched, 12 pages of 3
+  ✓ pages were rate-limited (600 a minute: ~100 ms apart, measured on arrival)
+  ✓ the source's count reconciles with what was collected
+  ✓ a value is stored exactly, with its employee, assignment, company, department and permanent team
+  ✓ a genuine zero is ZERO, not missing
+  ✓ a missing value stays missing: no zero is invented
+  ✓ a value that isn't a number is INVALID, stored without a value, and set aside
+  ✓ an unknown id with one matching email is proposed for a person to verify, never used yet
+  ✓ an email shared by two employees matches nobody
+  ✓ an id nobody can place is unmatched (never matched by name)
+  ✓ a figure in different units is set aside, never combined
+  ✓ the organization is the one on the event day: Eve in Academy in May, Bangalore in July
+  ✓ the day is the company's: 19:00 UTC is the 10th in Dubai and the 11th in Kolkata
+  ✓ …with each company's time zone recorded
+  ✓ a Saturday isn't a working day (default weekend Saturday–Sunday)
+  ✓ what the source says doesn't apply is NOT_APPLICABLE
+  ✓ no date: set aside
+  ✓ an employee with no assignment that day can't be placed
+  ✓ no metric version in force on the date: set aside
+  ✓ an unknown metric: set aside
+  ✓ a figure the source computed long before is STALE
+  ✓ a figure the source says isn't final is INCOMPLETE
+  ✓ money keeps its native amount and converts with the rate of its day (31 May at 0.044)
+  ✓ …and the next day's rate from 1 June (0.045)
+  ✓ a campaign's results go to its owner: the person's for camp-ali, the department's for the rest
+  ✓ reporting-currency money needs no rate
+  ✓ a campaign with no owner is set aside
+  ✓ an unknown currency is set aside, never treated as AED
+  ✓ no rate in force on the day: set aside, never converted at another day's rate
+  ✓ more precision than the currency has is INVALID
+  ✓ a ratio keeps its numerator and denominator
+  ✓ 0 of 0 is not a ratio of zero: NOT_APPLICABLE
+  ✓ a missing denominator is MISSING
+  ✓ a mapped branch's figure goes to its company, with the branch named
+  ✓ an unmapped branch is set aside
+  ✓ a mapped brand is carried on the figure
+  ✓ with records set aside, the batch isn't ready
+  ✓ …and nothing from it counts officially yet
+  ✓ its rows are staged, not committed
+9. Resolving exceptions, readiness and promotion
+  ✓ a proposed identity is verified by a person with mapping rights
+  ✓ reprocessing places what the new mappings now explain (L6, S4)
+  ✓ a record that fails again for a new reason gets a new exception saying so; the old one is closed with a note
+  ✓ invalid values aren't reprocessed: a person decides
+  ✓ ignoring needs the approval permission
+  ✓ with every exception resolved or ignored, the batch is READY and promoted
+  ✓ A5: the batch counts as a collection, but LEAD_COUNT had records excluded, so it isn't official yet
+  ✓ …the excluded counts and reasons are recorded per metric
+  ✓ whoever collected it can't accept the gap
+  ✓ an approver accepts it, with a reason
+  ✓ …only that metric's coverage changes; the others keep theirs
+  ✓ official data holds only VALID and genuine ZERO values
+  ✓ …never missing, invalid, stale, incomplete or not-applicable ones
+10. Repeats, duplicates and corrections
+  ✓ collecting the same data again counts nothing twice
+  ✓ …every placeable record is recognised as unchanged
+  ✓ an incremental collection fetches only what changed since the last complete one
+  ✓ a correction is a new revision; the old one is kept, superseded at the correction's commit
+  ✓ the correction history is readable
+  ✓ an identical repeat in one batch is a duplicate; two different versions are set aside
+  ✓ one visible row per record, always
+11. Failures, retries and reconciliation
+  ✓ A4: a batch that never became ready doesn't move the cursor
+  ✓ a page that fails twice is retried (up to 2 retries) and the batch completes
+  ✓ A4: …and b4's records weren't lost: the replay brought D1 and D2 in, and the cursor moved past them
+  ✓ a source that keeps failing: the batch FAILED and is REJECTED
+  ✓ …its error says what happened, without the credential
+  ✓ …and incremental collection will start again from where it was
+  ✓ a failure after the first page: PARTIAL, not ready
+  ✓ …and its correction counts for nothing: L3 is still missing, as before
+  ✓ a partial batch can be rejected by an approver; its staged rows are discarded
+  ✓ …they are DISCARDED, not deleted
+  ✓ a count that doesn't reconcile keeps the batch from counting
+  ✓ a READY batch can't be rejected (corrections come as new batches)
+  ✓ a source that redirects fails, and the redirect's target is never contacted
+12. One collection at a time
+  ✓ two at once: one collects, the other is refused
+  ✓ a lock abandoned for over 15 minutes is closed as failed, and collection goes on
+13. Historical backfill
+  ✓ a backfill needs its dates
+  ✓ …and stays within the source's limit
+  ✓ a backfill fetches only its window
+  ✓ …and doesn't move incremental collection
+14. CSV import: a second person verifies
+  ✓ a file not in the template is refused
+  ✓ an upload is read, and its formula-looking value is INVALID, never evaluated
+  ✓ uploaded data waits for a second person
+  ✓ …while waiting, its rows are AWAITING_VERIFICATION
+  ✓ whoever uploaded it can't verify it
+  ✓ somebody whose own figures are in it can't verify it either
+  ✓ an independent approver verifies it: READY
+  ✓ …and its rows take their own quality: 1,250.50 AED exactly
+15. Hand entry
+  ✓ figures typed in wait for approval
+  ✓ a company source refuses a figure for another company (out of scope)
+  ✓ an approver approves the typed-in figures
+16. Reading collected data, cut to each reader's access
+  ✓ a Sales reader sees Sales figures only (no Bangalore), filtered in the database
+  ✓ …Eve's May figure (in Sales then) but not her July one (Bangalore)
+  ✓ Bangalore's admin sees Bangalore's figures only
+  ✓ somebody without data.view sees nothing
+  ✓ official=true shows only what counts
+  ✓ a company admin sees only their company's sources
+  ✓ another company's source is 'not found'
+  ✓ a batch's detail needs datasource.view
+  ✓ …and another company's batch is 'not found'
+17. Security: impersonation, audit and immutability
+  ✓ while viewing as somebody else, sources can be read
+  ✓ …but nothing collected, changed or imported
+  ✓ "source.created" is audited
+  ✓ "source.updated" is audited
+  ✓ "source.status_changed" is audited
+  ✓ "source.credential_changed" is audited
+  ✓ "source.connection_tested" is audited
+  ✓ "metric.published" is audited
+  ✓ "mapping.verified" is audited
+  ✓ "mapping.proposed" is audited
+  ✓ "rate.added" is audited
+  ✓ "batch.started" is audited
+  ✓ "batch.finished" is audited
+  ✓ "batch.uploaded" is audited
+  ✓ "batch.verified" is audited
+  ✓ "batch.rejected" is audited
+  ✓ "batch.reprocessed" is audited
+  ✓ "exception.ignored" is audited
+  ✓ the credential's value appears nowhere in the audit or the database
+  ✓ observations can't be rewritten or deleted
+  ✓ an observation's value can't be edited
+  ✓ batches, exceptions, rates and sources can't be deleted
+18. Schedule, freshness and roles
+  ✓ a daily source is due once its time has passed today
+  ✓ …and not again the same day
+  ✓ collection on schedule is off unless switched on
+  ✓ a source that delivered a ready batch recently is fresh
+  ✓ the overview counts sources and metrics in force
+  ✓ unedited starting roles gain the new permissions; edited ones are only reported
+All 212 checks passed

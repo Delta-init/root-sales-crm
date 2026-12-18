@@ -1,6 +1,6 @@
 # DPMS technical dependency register
 
-**Status at Task 04A delivery (17 Dec 2026).** Every item below is **open**: none is resolved by Task 01, 02, 03 or 04A. Progress on DEP-02, DEP-06 and DEP-07 is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
+**Status at Task 04B delivery (18 Dec 2026).** One item is resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes. Every other item is **open**. Progress on DEP-02, DEP-06 and DEP-07 is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
 
 **Severity:**
 - **Blocker:** must be resolved before official KPI calculations or production use.
@@ -49,7 +49,33 @@
 | DEP-23 | **Excel import** | CSV import exists. Excel needs a spreadsheet library, which isn't installed; adding one needs approval. | Uploads must be CSV until then. | DPMS (Root) | Medium | Excel uploads |
 | DEP-24 | **Scheduled collection, alerts and scale** | Scheduling is built but off (`DPMS_DATA_WORKER`). There are no freshness or exception alerts. Reads filter in memory (up to 2,000 rows), and a full collection doesn't flag records that disappeared at the source. | Collection must be started by a person. Staleness is visible only on screen. Volumes at production scale are unverified. | DPMS (Task 04B) | Medium | Daily operation |
 
+### Added with Task 04B (adapters, corrections, readiness)
+
+| ID | Dependency | Current state | Effect on DPMS | Owner | Severity | Needed before |
+|---|---|---|---|---|---|---|
+| DEP-25 | **Media ERP spend endpoint and Google currency** | Media ERP fetches Meta and Google daily campaign spend into `marketing_data`, but has no service read endpoint. Its Google fetcher labels all spend USD whatever the account currency. Whether its connectors run in production is unverified. | The `media-erp-marketing` adapter is fixture-tested only. Google spend is quarantined (`currencyUnverified`). | Media ERP owner | **Blocker** | Spend-based Marketing KPIs |
+| DEP-26 | **Finance event-level feed and FX direction defect** | Finance exposes aggregates only. Its revenue analysis multiplies by foreign-per-AED rates where it should divide (defect report and reproduction tests in the review package). | `finance-expenses` is blocked. No revenue metric can be defined. Reconciliation of spend waits. | Finance | **Blocker** | Revenue KPIs; spend reconciliation |
+| DEP-27 | **HRMS holidays and a DPMS-specific integration client** | No integration route exposes holidays. One HMAC client is shared by every integration. | Absence is never derived; HRMS "absent" is INCOMPLETE. DPMS can't be given its own revocable HRMS credential. | HRMS team | High | Attendance-based KPIs |
+| DEP-28 | **Marketing qualification rules and CRM precedence** | Draft rules (`MKT-QUAL-DRAFT-1`) are used in the demo. Draw and Bangalore compute no qualification today. No source of truth is agreed when one phone is in several CRMs. Campaigns are joined by name only. | Qualified-lead figures are demonstration only. CPQL readiness stays provisional or unready. | Marketing | **Blocker** | Qualified-lead and CPQL KPIs |
+| DEP-29 | **IT department data** | Bugs, incidents, uptime and deployments are recorded nowhere in the estate. The helpdesk ("it" category) and security audits have user-session routes only. Root backups are the one ready source. | No IT metric beyond backups can be collected. | IT, HRMS team | High | IT KPIs |
+| DEP-30 | **Notification transport for alerts** | Alert rules, evaluation and the transport interface are built and tested with a fixture transport. The default keeps alerts in DPMS (outbox); no mail is sent. | People see alerts only on the Alerts screen. | Management (approve), then operations | Medium | Unattended daily operation |
+| DEP-31 | **Read-only database users for the CRMs** | Root's CRM connection strings exist; whether their users are read-only is not verified. Some are subject to pending credential rotation in the private security workstream. | `crm-leads` is fixture-tested only; it must get dedicated read-only users, bound per source. | CRM owners, operations | **Blocker** | Any CRM data in DPMS |
+
 ### Progress notes (items still open)
+
+- **DEP-23, Excel import: RESOLVED (Task 04B, 18 Dec 2026).**
+  - A dependency-free .xlsx reader (zip and XML with the runtime's zlib; limited to 5 MB, 50 MB unpacked and 5,000 rows) was built without adding a library.
+  - Formulas are refused, never evaluated. Serial dates are converted. Column mapping is supported.
+  - Evidence: `TASK-004B-TEST-EVIDENCE.txt`, section "Files": preview with mapping and dates; nothing stored; formula set aside; second-person verification.
+- **DEP-24, scheduled collection, alerts and scale (Task 04B).** It stays open, for two reasons: the worker is still off pending approval, and mail delivery is DEP-30. What changed:
+  - In-memory reads are gone (A1).
+  - Freshness and exception alerts exist.
+  - 100,000 observations were verified (`TASK-004B-SCALE-EVIDENCE.txt`).
+- **DEP-06, validated snapshots (Task 04B).** Collected data now has an exact snapshot contract: commit sequences, where reading at a sequence is repeatable (A6). The HRMS organization sync still has no frozen snapshot per period, so this stays open.
+- **DEP-11, scorecards cite versions (Task 04B).** Scorecards must also record the data commit sequence they read at. The mechanism exists (`asOfSeq`). It stays open until scorecards exist.
+- **DEP-18, production adapters (Task 04B).** Five adapters are built and fixture-tested (HRMS attendance, Root lead traffic, Sales CRM leads, Media ERP spend, Finance expense lines), plus CSV, Excel and manual entry. None is connected to production. Stays open; see `PRODUCTION-INTEGRATION-READINESS.md`.
+- **DEP-20, exchange-rate policy (Task 04B).** Currencies now need a second person's verification. Unverified currency labels are quarantined. The Finance defect is DEP-26. Stays open.
+- **DEP-21, secrets and network configuration (Task 04B).** Credentials are now bound to source, destination and adapter contract (A8). A database allowlist (`DPMS_SOURCE_DB_ALLOWLIST`) was added. Operations provisioning is still needed. Stays open.
 
 - **DEP-02, team master IDs (Task 04A).** Data attribution follows the same rule as access: a derived team is never recorded on a figure, and can't be mapped. The department carries it.
 - **DEP-06, sync atomicity and validated snapshots (Task 04A).** Collected *data* now comes in validated batches with an explicit readiness state; only READY batches count. The HRMS *organization* sync still has no frozen, validated snapshot per assessment period, so this stays open.

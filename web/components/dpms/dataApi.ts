@@ -1,7 +1,7 @@
-/* What the Data Sources screens read and send (DPMS Task 04A). Every decision is the server's. */
+/* What the Data Sources screens read and send (DPMS Tasks 04A, 04B). Every decision is the server's. */
 
 export interface ConfigField { key: string; label: string; type: "string" | "url" | "number" | "enum"; options?: string[]; required?: boolean; help?: string }
-export interface AdapterInfo { key: string; label: string; description: string; connectionTypes: string[]; pullable: boolean; reconcilable: boolean; productionAllowed: boolean; configFields: ConfigField[] }
+export interface AdapterInfo { key: string; label: string; description: string; connectionTypes: string[]; pullable: boolean; reconcilable: boolean; productionAllowed: boolean; configFields: ConfigField[]; contractVersion?: number; authoritativeSnapshot?: boolean }
 
 export interface DataOverview {
   sources: { total: number; byStatus: Record<string, number>; fresh: number; stale: { code: string; name: string; freshness: string; lastReadyAt: string | null }[] };
@@ -9,16 +9,19 @@ export interface DataOverview {
   openExceptions: Record<string, number>;
   metricsInForce: number;
   identitiesWaiting: number;
-  observations: { official: number; staged: number; byQuality: Record<string, number> };
+  batchesWithCoverageGaps: number;
+  observations: { visible: number; officialQuality: number; staged: number; byQuality: Record<string, number> };
+  asOfSeq: number;
   adapters: AdapterInfo[];
 }
 
-export interface SyncConfig { schedule: "manual" | "daily"; time: string; defaultMode: "INCREMENTAL" | "FULL"; pageSize: number; rateLimitPerMinute: number; maxRetries: number; retryBaseMs: number; freshnessHours: number; backfillMaxDays: number }
+export interface SyncConfig { schedule: "manual" | "daily"; time: string; defaultMode: "INCREMENTAL" | "FULL"; pageSize: number; rateLimitPerMinute: number; maxRetries: number; retryBaseMs: number; freshnessHours: number; backfillMaxDays: number; lookbackMinutes?: number }
 
 export interface Source {
   _id: string; code: string; name: string; description: string; owner: string; connectionType: string; adapterKey: string; adapterLabel: string;
   sourceSystem: string; authorizedScopeType: "COMPANY" | "GROUP"; authorizedScope: string; status: "draft" | "active" | "paused" | "retired";
   config: Record<string, unknown>; credentialRef: string | null; credentialSet: boolean; sync: SyncConfig;
+  credentialBinding?: { adapterKey: string; contractVersion: number; origins: string[]; status: "NONE" | "BOUND" | "REBIND_REQUIRED"; boundByEmail: string; boundAt: string | null };
   connection: { status: string; checkedAt: string | null; detail: string }; cursor: { since: string | null };
   version: number; revision: number; pullable: boolean; lastReadyAt: string | null; freshness: string; openExceptions: number; running: boolean; updatedAt: string;
 }
@@ -55,10 +58,12 @@ export interface Batch {
   window: { since: string | null; from: string | null; to: string | null };
   status: "RUNNING" | "COMPLETE" | "PARTIAL" | "FAILED"; readiness: "NOT_READY" | "AWAITING_VERIFICATION" | "READY" | "REJECTED"; readinessReasons: string[];
   needsVerification: boolean;
-  counts: { fetched: number; staged: number; unchanged: number; corrected: number; duplicates: number; quarantined: number; missing: number; invalid: number; pages: number; retries: number };
+  counts: { fetched: number; staged: number; unchanged: number; corrected: number; duplicates: number; quarantined: number; missing: number; invalid: number; pages: number; retries: number; withdrawn?: number };
+  commitSeq?: number | null; committedAt?: string | null; metricCoverage?: MetricCoverage[];
   reconciliation: { supported: boolean; sourceCount: number | null; collectedCount: number | null; matched: boolean | null; detail: string };
   error: string; startedAt: string; finishedAt: string | null; startedByEmail: string; verifiedByEmail: string; verifiedAt: string | null; promotedAt: string | null; fileName: string;
 }
+export interface MetricCoverage { metric: string; received: number; placed: number; excluded: number; reasons?: Record<string, number>; status: "COMPLETE" | "INCOMPLETE" | "ACCEPTED"; acceptedByEmail: string; acceptReason: string }
 export interface DataException {
   _id: string; batch: string; batchId: string | null; batchReadiness: string | null; source: string; sourceCode: string; sourceRecordId: string; metric: string;
   kind: string; message: string; record: Record<string, unknown> | null; status: "OPEN" | "RESOLVED" | "IGNORED"; resolvedByEmail: string; resolution: string; createdAt: string;
@@ -69,9 +74,63 @@ export interface Observation {
   value: string | null; numerator: string | null; denominator: string | null; unit: string; nativeText: string | null; baseText: string | null;
   base: { rate: string; rateDay: string; direction: string } | null;
   quality: string; qualityNote: string; state: string; revision: number; batchId: string | null; batchReadiness: string | null; official: boolean; evidence: string;
-  dimensions: { branch: string; brand: string; businessUnit: string; adAccountId: string; campaignId: string };
+  dimensions: { branch: string; brand: string; businessUnit: string; adAccountId: string; campaignId: string; platform?: string; salesOwner?: string };
+  commitSeq?: number | null; supersededAtSeq?: number | null; businessKey?: string | null;
+  visible?: boolean; coverage?: string; shadowedBy?: string | null; whyNotOfficial?: string | null;
 }
-export interface BatchDetail { batch: Batch; exceptions: DataException[]; observations: Observation[]; hiddenObservations: number }
+export interface BatchDetail { batch: Batch; exceptions: DataException[]; observations: Observation[]; observationTotal?: number; hiddenObservations: number }
+
+/* ── Task 04B ─────────────────────────────────────────────────────────────── */
+
+export interface ObservationPage { items: Observation[]; total: number | null; nextCursor: string | null; asOfSeq: number; shadowedOnPage?: number }
+export interface Totals {
+  metric: string; aggregation: string; unit: string; official: boolean; asOfSeq: number; rowsRead: number;
+  groups: { key: string | null; value: string | null; rows: number; withValue: number; missing: number; copiesRemoved: number }[];
+}
+export interface Lineage {
+  observation: Observation; asOfSeq: number;
+  batch: { batchId: string; mode: string; trigger: string; startedByEmail: string; startedAt: string; verifiedByEmail: string; verifiedAt: string | null; readiness: string; commitSeq: number | null; committedAt: string | null; metricCoverage: MetricCoverage[]; reconciliation: Batch["reconciliation"] } | null;
+  source: { code: string; name: string; sourceSystem: string } | null;
+  sourceVersion: { version: number; changedByEmail: string; reason: string; at: string } | null;
+  metricVersion: MetricVersion | null;
+  mapping: { externalId: string; hrmsId: string; verifiedByEmail: string; validFrom: string; validTo: string | null } | null;
+  assignment: { validFrom: string; validTo: string | null } | null;
+  rate: Rate | null;
+  revisions: Observation[];
+  sameEventElsewhere: { _id: string; sourceCode: string; sourceRecordId: string; day: string; quality: string }[];
+}
+export interface CoverageRow {
+  source: { _id: string; code: string; name: string; status: string }; lastCommittedAt: string | null; fresh: boolean;
+  metrics: { metric: string; received: number; placed: number; excluded: number; reasons: Record<string, number>; batches: number; incomplete: string[]; accepted: number; waiting: number; rejected: number; eligibility: string }[];
+}
+export interface Snapshot { visibleSeq: number; lastSeq: number; pendingCommits: number; contract: string }
+export interface Readiness {
+  productionConnected: boolean; note: string;
+  systems: { system: string; adapter: string | null; stage: "WORKING_FIXTURE_TESTED" | "CONTRACT_ONLY" | "BLOCKED"; reads: string; blockers: string[]; contractVersion: number | null; productionConnected: boolean; sources: { code: string; name: string; status: string; credential: string; lastReadyAt: string | null }[] }[];
+}
+export interface MarketingReadiness {
+  from: string; to: string; note: string; metricsDefined: Record<string, boolean>;
+  campaigns: {
+    key: string; platform: string; account: string; campaign: string;
+    spend: { delivered: string | null; manualVerified: string | null; used: "PLATFORM_DELIVERED" | "MANUAL_VERIFIED" | null; financePayments: string | null };
+    leads: Record<"received" | "unique" | "invalid" | "duplicate" | "qualified" | "pending" | "unqualified" | "duplicateInCrm", string | null>;
+    excluded: Record<string, number>; duplicatesRemoved: Record<string, number>;
+    cpl: { readiness: "READY" | "NOT_READY"; reasons: string[] }; cpql: { readiness: "READY" | "PROVISIONAL" | "NOT_READY"; reasons: string[] };
+  }[];
+}
+export interface AlertRule { _id: string; name: string; kind: "FRESHNESS" | "OPEN_EXCEPTIONS" | "BATCH_NOT_READY" | "COVERAGE_INCOMPLETE"; source: string | null; sourceCode: string | null; threshold: number; recipients: string[]; cooldownHours: number; active: boolean; revision: number }
+export interface RaisedAlert { _id: string; kind: string; sourceCode: string; message: string; recipients: string[]; transport: string; delivered: boolean; deliveryError: string; raisedAt: string }
+export const ALERT_KIND: Record<AlertRule["kind"], { label: string; threshold: string }> = {
+  FRESHNESS: { label: "No ready data for too long", threshold: "hours" },
+  OPEN_EXCEPTIONS: { label: "Too many open exceptions", threshold: "exceptions" },
+  BATCH_NOT_READY: { label: "A batch stays not ready", threshold: "hours" },
+  COVERAGE_INCOMPLETE: { label: "Coverage gaps left unaccepted", threshold: "hours" },
+};
+export const STAGE: Record<Readiness["systems"][number]["stage"], { label: string; variant: Tone }> = {
+  WORKING_FIXTURE_TESTED: { label: "Working adapter · fixture-tested", variant: "success" },
+  CONTRACT_ONLY: { label: "Contract only", variant: "outline" },
+  BLOCKED: { label: "Blocked", variant: "warning" },
+};
 
 export type Tone = "success" | "secondary" | "outline" | "warning" | "destructive";
 export const READINESS: Record<Batch["readiness"], { label: string; variant: Tone }> = {
@@ -90,6 +149,7 @@ export const QUALITY: Record<string, { label: string; variant: Tone; hint: strin
   INCOMPLETE: { label: "Incomplete", variant: "warning", hint: "The source says it isn't final" },
   NOT_APPLICABLE: { label: "Not applicable", variant: "secondary", hint: "Doesn't apply" },
   AWAITING_VERIFICATION: { label: "Awaiting verification", variant: "warning", hint: "Uploaded or typed in; waits for a second person" },
+  WITHDRAWN: { label: "Withdrawn", variant: "secondary", hint: "The source deleted or no longer has this record" },
 };
 export const FRESHNESS: Record<string, { label: string; variant: Tone }> = {
   fresh: { label: "Fresh", variant: "success" },

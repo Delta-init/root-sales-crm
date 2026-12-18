@@ -14,7 +14,7 @@
 import mongoose from "mongoose";
 import { DpmsEmployee } from "../../../models/dpms/peopleModels.js";
 import { DpmsOrgUnit } from "../../../models/dpms/orgModels.js";
-import { DpmsSourceIdentity, DpmsSourceOrgMap, DpmsCampaignOwner, ORG_MAP_KINDS, type IDpmsSourceIdentity, type IDpmsSourceOrgMap, type IDpmsCampaignOwner } from "../../../models/dpms/dataModels.js";
+import { DpmsMappingLock, DpmsSourceIdentity, DpmsSourceOrgMap, DpmsCampaignOwner, ORG_MAP_KINDS, type IDpmsSourceIdentity, type IDpmsSourceOrgMap, type IDpmsCampaignOwner } from "../../../models/dpms/dataModels.js";
 import type { Access } from "../authz/engine.js";
 import { denied } from "../authz/admin.js";
 import { DAY, dataAudit, httpError, isId, oid, reasonOf, requireCompany, startOfDubaiDay, tenant } from "./common.js";
@@ -36,6 +36,21 @@ const overlapFilter = (validFrom: Date, validTo: Date | null) => ({
   $and: [{ $or: [{ validTo: null }, { validTo: { $gt: validFrom } }] }, ...(validTo ? [{ validFrom: { $lt: validTo } }] : [])],
 });
 const inForce = (at: Date) => ({ validFrom: { $lte: at }, $or: [{ validTo: null }, { validTo: { $gt: at } }] });
+
+/**
+ * One change at a time per mapping key (A10): the overlap check and the write happen under a short lock, so two
+ * people mapping the same id for overlapping dates at the same moment can't both succeed. The lock expires by
+ * itself (60 s) if a server dies holding it.
+ */
+export async function withMappingLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const id = `mapping:${tenant()}:${key}`;
+  try { await DpmsMappingLock.create({ _id: id, createdAt: new Date() }); }
+  catch (e) {
+    if ((e as { code?: number }).code === 11000) throw httpError("Somebody is changing this mapping at the same moment. Try again.", 409);
+    throw e;
+  }
+  try { return await fn(); } finally { await DpmsMappingLock.collection.deleteOne({ _id: id } as never); }
+}
 
 /** The company a unit belongs to (itself, for a company), by its parent chain today. */
 export async function companyOfUnit(acc: Access, unitId: string): Promise<string | null> {
@@ -59,6 +74,7 @@ export async function createIdentity(acc: Access, input: Record<string, unknown>
   await requireCompany(acc, "mapping.manage", await acc.employeeCompanyNow(String(emp._id)), "identity mapping");
   const reason = reasonOf(input.reason);
   const { validFrom, validTo } = dates(input);
+  return withMappingLock(`identity:${sourceSystem}:${externalId}`, async () => {
   const clash = await DpmsSourceIdentity.findOne({ tenant: tenant(), sourceSystem, externalId, live: true, ...overlapFilter(validFrom, validTo) }).lean();
   if (clash) throw httpError(`${sourceSystem} ${externalId} is already mapped for some of those dates. End or remove that mapping first.`, 409);
   try {
@@ -74,6 +90,7 @@ export async function createIdentity(acc: Access, input: Record<string, unknown>
     if ((e as { code?: number }).code === 11000) throw httpError("That mapping was just made by somebody else", 409);
     throw e;
   }
+  });
 }
 
 /** What an id means on a day: a verified employee, a proposal waiting for a person, or nothing. */
@@ -142,6 +159,7 @@ export async function createOrgMap(acc: Access, input: Record<string, unknown>) 
   await requireCompany(acc, "mapping.manage", company, "organization mapping");
   const reason = reasonOf(input.reason);
   const { validFrom, validTo } = dates(input);
+  return withMappingLock(`org:${sourceSystem}:${kind}:${externalValue}`, async () => {
   if (await DpmsSourceOrgMap.exists({ tenant: tenant(), sourceSystem, kind, externalValue, live: true, ...overlapFilter(validFrom, validTo) })) {
     throw httpError(`${sourceSystem} ${kind.toLowerCase()} "${externalValue}" is already mapped for some of those dates`, 409);
   }
@@ -157,6 +175,7 @@ export async function createOrgMap(acc: Access, input: Record<string, unknown>) 
     if ((e as { code?: number }).code === 11000) throw httpError("That mapping was just made by somebody else", 409);
     throw e;
   }
+  });
 }
 
 export async function resolveOrg(sourceSystem: string, kind: string, value: string, at: Date): Promise<IDpmsSourceOrgMap | null> {
@@ -193,6 +212,7 @@ export async function createCampaignOwner(acc: Access, input: Record<string, unk
   await requireCompany(acc, "mapping.manage", company, "campaign ownership");
   const reason = reasonOf(input.reason);
   const { validFrom, validTo } = dates(input);
+  return withMappingLock(`campaign:${sourceSystem}:${adAccountId}:${campaignId}`, async () => {
   if (await DpmsCampaignOwner.exists({ tenant: tenant(), sourceSystem, adAccountId, campaignId, live: true, ...overlapFilter(validFrom, validTo) })) {
     throw httpError(`That ${campaignId ? "campaign" : "account"} already has an owner for some of those dates`, 409);
   }
@@ -208,6 +228,7 @@ export async function createCampaignOwner(acc: Access, input: Record<string, unk
     if ((e as { code?: number }).code === 11000) throw httpError("That ownership was just recorded by somebody else", 409);
     throw e;
   }
+  });
 }
 
 /** Who owns a campaign's results on a day: the campaign's own mapping, else the whole account's. */
@@ -236,12 +257,15 @@ export async function verifyMapping(acc: Access, kind: MappingKind, id: string, 
   }
   await requireCompany(acc, "mapping.manage", await companyOfMapping(acc, kind, m), "mapping");
   const why = reasonOf(reason);
-  if (kind === "identity") {
-    const clash = await DpmsSourceIdentity.findOne({ tenant: tenant(), _id: { $ne: m._id }, sourceSystem: m.sourceSystem, externalId: m.externalId, status: "VERIFIED", live: true, ...overlapFilter(m.validFrom, m.validTo) }).lean();
-    if (clash) throw httpError("Another verified mapping covers those dates", 409);
-  }
-  const res = await MODEL[kind].updateOne({ _id: m._id, status: "PROPOSED" }, { $set: { status: "VERIFIED", verifiedBy: oid(acc.principal.adminId), verifiedByEmail: acc.principal.email, verifiedAt: new Date(), reason: why } });
-  if (!res.modifiedCount) throw httpError("Somebody changed this mapping at the same moment", 409);
+  const lockKey = kind === "identity" ? `identity:${m.sourceSystem}:${m.externalId}` : kind === "org" ? `org:${m.sourceSystem}:${m.kind}:${m.externalValue}` : `campaign:${m.sourceSystem}:${m.adAccountId}:${m.campaignId}`;
+  await withMappingLock(lockKey, async () => {
+    if (kind === "identity") {
+      const clash = await DpmsSourceIdentity.findOne({ tenant: tenant(), _id: { $ne: m._id }, sourceSystem: m.sourceSystem, externalId: m.externalId, status: "VERIFIED", live: true, ...overlapFilter(m.validFrom, m.validTo) }).lean();
+      if (clash) throw httpError("Another verified mapping covers those dates", 409);
+    }
+    const res = await MODEL[kind].updateOne({ _id: m._id, status: "PROPOSED" }, { $set: { status: "VERIFIED", verifiedBy: oid(acc.principal.adminId), verifiedByEmail: acc.principal.email, verifiedAt: new Date(), reason: why } });
+    if (!res.modifiedCount) throw httpError("Somebody changed this mapping at the same moment", 409);
+  });
   await dataAudit(acc, "mapping.verified", "mapping", id, { status: "PROPOSED" }, { status: "VERIFIED", kind }, why);
   return { verified: id };
 }

@@ -39,6 +39,8 @@ export interface SyncConfig {
   retryBaseMs: number;
   freshnessHours: number;
   backfillMaxDays: number;
+  /** Incremental collection re-reads this many minutes before its cursor (records sharing a timestamp; clock skew). */
+  lookbackMinutes: number;
 }
 
 export interface IDpmsDataSource {
@@ -61,6 +63,12 @@ export interface IDpmsDataSource {
   config: Record<string, unknown>;
   /** The NAME of a server variable (DPMS_CRED_…) holding the secret. Never the value. */
   credentialRef: string | null;
+  /**
+   * What the credential was approved for (Task 04B, A8): this source, this adapter contract, these destinations. A
+   * request carries the credential only while all three still match; changing the source's settings to point
+   * elsewhere needs the credentials holder to bind it again.
+   */
+  credentialBinding: { adapterKey: string; contractVersion: number; origins: string[]; boundAt: Date | null; boundByEmail: string; status: "NONE" | "BOUND" | "REBIND_REQUIRED" };
   sync: SyncConfig;
   connection: { status: "unknown" | "ok" | "failing" | "disabled"; checkedAt: Date | null; detail: string };
   /** Incremental collection resumes from here; moved only by a batch that fetched everything. */
@@ -83,6 +91,7 @@ const syncConfigSchema = new Schema<SyncConfig>({
   retryBaseMs: { type: Number, default: 1000, min: 0, max: 60000 },
   freshnessHours: { type: Number, default: 26, min: 1, max: 24 * 90 },
   backfillMaxDays: { type: Number, default: 366, min: 1, max: 3660 },
+  lookbackMinutes: { type: Number, default: 60, min: 0, max: 7 * 24 * 60 },
 }, { _id: false });
 
 const dataSourceSchema = new Schema<IDpmsDataSource>(
@@ -100,6 +109,11 @@ const dataSourceSchema = new Schema<IDpmsDataSource>(
     status: { type: String, enum: SOURCE_STATUSES, default: "draft" },
     config: { type: Schema.Types.Mixed, default: {} },
     credentialRef: { type: String, default: null, match: /^DPMS_CRED_[A-Z0-9_]{2,60}$/ },
+    credentialBinding: {
+      adapterKey: { type: String, default: "" }, contractVersion: { type: Number, default: 0 }, origins: { type: [String], default: [] },
+      boundAt: { type: Date, default: null }, boundByEmail: { type: String, default: "" },
+      status: { type: String, enum: ["NONE", "BOUND", "REBIND_REQUIRED"], default: "NONE" },
+    },
     sync: { type: syncConfigSchema, default: () => ({}) },
     connection: {
       status: { type: String, enum: ["unknown", "ok", "failing", "disabled"], default: "unknown" },
@@ -116,6 +130,8 @@ const dataSourceSchema = new Schema<IDpmsDataSource>(
 );
 dataSourceSchema.index({ tenant: 1, code: 1 }, { unique: true });
 dataSourceSchema.index({ tenant: 1, status: 1 });
+// One credential, one source: another source can't reuse it to send it somewhere else.
+dataSourceSchema.index({ tenant: 1, credentialRef: 1 }, { unique: true, partialFilterExpression: { credentialRef: { $type: "string" } }, name: "one_source_per_credential" });
 noDeletes(dataSourceSchema, "Data sources are retired, never deleted.");
 export const DpmsDataSource = mongoose.model<IDpmsDataSource>("DpmsDataSource", dataSourceSchema);
 
@@ -176,6 +192,8 @@ export interface IDpmsMetricVersion {
   /** The source system it comes from (a source's sourceSystem), and the field there. */
   sourceSystem: string;
   sourceField: string;
+  /** Source of truth (Task 04B, A9): when sources report the same business event, the first source listed wins. */
+  sourcePrecedence: string[];
   dataType: (typeof METRIC_DATA_TYPES)[number];
   /** count, hours, minutes, days, percent, or "money" (the currency is on each observation). */
   unit: string;
@@ -214,6 +232,7 @@ const metricSchema = new Schema<IDpmsMetricVersion>(
     description: { type: String, trim: true, maxlength: 600, default: "" },
     sourceSystem: { type: String, required: true, match: /^[A-Z][A-Z0-9_]{1,40}$/ },
     sourceField: { type: String, required: true, trim: true, maxlength: 120 },
+    sourcePrecedence: { type: [String], default: [] },
     dataType: { type: String, enum: METRIC_DATA_TYPES, required: true },
     unit: { type: String, required: true, trim: true, maxlength: 20 },
     aggregation: { type: String, enum: AGGREGATIONS, required: true },
@@ -385,7 +404,7 @@ export const DpmsCampaignOwner = mongoose.model<IDpmsCampaignOwner>("DpmsCampaig
 
 /* ── Currency and calendar ────────────────────────────────────────────────── */
 
-export interface IDpmsCurrency { _id: Types.ObjectId; tenant: string; code: string; name: string; exponent: number; active: boolean }
+export interface IDpmsCurrency { _id: Types.ObjectId; tenant: string; code: string; name: string; exponent: number; active: boolean; verified: boolean; addedByEmail: string; verifiedByEmail: string }
 const currencySchema = new Schema<IDpmsCurrency>(
   {
     tenant: { type: String, required: true },
@@ -394,6 +413,10 @@ const currencySchema = new Schema<IDpmsCurrency>(
     /** Digits after the decimal point in the currency's minor unit: AED 2, JPY 0, KWD 3. */
     exponent: { type: Number, required: true, min: 0, max: 4 },
     active: { type: Boolean, default: true },
+    /** A currency added by a person counts only after a second person verifies it (code and minor units). */
+    verified: { type: Boolean, default: false },
+    addedByEmail: { type: String, default: "" },
+    verifiedByEmail: { type: String, default: "" },
   },
   { versionKey: false, collection: "dpms_currencies" }
 );
@@ -490,14 +513,14 @@ export interface IDpmsCollectionBatch {
   source: Types.ObjectId;
   sourceCode: string;
   sourceVersion: number;
-  mode: "INCREMENTAL" | "FULL" | "BACKFILL" | "IMPORT" | "MANUAL";
+  mode: "INCREMENTAL" | "FULL" | "BACKFILL" | "IMPORT" | "MANUAL" | "REPLAY" | "REATTRIBUTE";
   trigger: "MANUAL" | "SCHEDULE" | "UPLOAD" | "ENTRY";
   window: { since: Date | null; from: Date | null; to: Date | null };
   status: (typeof BATCH_STATUSES)[number];
   readiness: (typeof READINESS)[number];
   readinessReasons: string[];
   needsVerification: boolean;
-  counts: { fetched: number; staged: number; unchanged: number; corrected: number; duplicates: number; quarantined: number; missing: number; invalid: number; pages: number; retries: number };
+  counts: { fetched: number; staged: number; unchanged: number; corrected: number; duplicates: number; quarantined: number; missing: number; invalid: number; pages: number; retries: number; withdrawn: number };
   reconciliation: { supported: boolean; sourceCount: number | null; collectedCount: number | null; matched: boolean | null; detail: string };
   maxSourceUpdatedAt: Date | null;
   error: string;
@@ -510,6 +533,29 @@ export interface IDpmsCollectionBatch {
   verifiedAt: Date | null;
   promotedAt: Date | null;
   fileName: string;
+  /** Fencing (A7): only the worker holding this token may write to the batch. */
+  lockToken: string;
+  /** Commit (A3): the sequence at which the batch's rows became visible together; null until committed. */
+  commitSeq: number | null;
+  committedAt: Date | null;
+  /** Coverage per metric (A5): what arrived, what was placed, what was excluded and why, and whether that is accepted. */
+  metricCoverage: MetricCoverage[];
+  /** Candidate incremental cursor (A4): moved onto the source only when this batch commits. */
+  cursorCandidate: Date | null;
+  /** Per metric: records received and placed in this batch (for coverage). */
+  metricCounts: Record<string, { received: number; placed: number }>;
+}
+
+export interface MetricCoverage {
+  metric: string;
+  received: number;
+  placed: number;
+  excluded: number;
+  reasons: Record<string, number>;
+  /** COMPLETE: nothing excluded. INCOMPLETE: something excluded; not eligible until accepted. ACCEPTED: a person accepted the gap. */
+  status: "COMPLETE" | "INCOMPLETE" | "ACCEPTED";
+  acceptedByEmail: string;
+  acceptReason: string;
 }
 const batchSchema = new Schema<IDpmsCollectionBatch>(
   {
@@ -518,7 +564,7 @@ const batchSchema = new Schema<IDpmsCollectionBatch>(
     source: { type: Schema.Types.ObjectId, required: true },
     sourceCode: { type: String, required: true },
     sourceVersion: { type: Number, required: true },
-    mode: { type: String, enum: ["INCREMENTAL", "FULL", "BACKFILL", "IMPORT", "MANUAL"], required: true },
+    mode: { type: String, enum: ["INCREMENTAL", "FULL", "BACKFILL", "IMPORT", "MANUAL", "REPLAY", "REATTRIBUTE"], required: true },
     trigger: { type: String, enum: ["MANUAL", "SCHEDULE", "UPLOAD", "ENTRY"], required: true },
     window: { since: { type: Date, default: null }, from: { type: Date, default: null }, to: { type: Date, default: null } },
     status: { type: String, enum: BATCH_STATUSES, default: "RUNNING" },
@@ -529,6 +575,7 @@ const batchSchema = new Schema<IDpmsCollectionBatch>(
       fetched: { type: Number, default: 0 }, staged: { type: Number, default: 0 }, unchanged: { type: Number, default: 0 },
       corrected: { type: Number, default: 0 }, duplicates: { type: Number, default: 0 }, quarantined: { type: Number, default: 0 },
       missing: { type: Number, default: 0 }, invalid: { type: Number, default: 0 }, pages: { type: Number, default: 0 }, retries: { type: Number, default: 0 },
+      withdrawn: { type: Number, default: 0 },
     },
     reconciliation: {
       supported: { type: Boolean, default: false }, sourceCount: { type: Number, default: null },
@@ -544,6 +591,16 @@ const batchSchema = new Schema<IDpmsCollectionBatch>(
     verifiedByEmail: { type: String, default: "" },
     verifiedAt: { type: Date, default: null },
     promotedAt: { type: Date, default: null },
+    lockToken: { type: String, default: "" },
+    commitSeq: { type: Number, default: null },
+    committedAt: { type: Date, default: null },
+    metricCoverage: {
+      type: [{ metric: String, received: Number, placed: Number, excluded: Number, reasons: { type: Schema.Types.Mixed, default: {} },
+        status: { type: String, enum: ["COMPLETE", "INCOMPLETE", "ACCEPTED"] }, acceptedByEmail: { type: String, default: "" }, acceptReason: { type: String, default: "" }, _id: false }],
+      default: [],
+    },
+    cursorCandidate: { type: Date, default: null },
+    metricCounts: { type: Schema.Types.Mixed, default: {} },
     fileName: { type: String, default: "", maxlength: 200 },
   },
   { versionKey: false, collection: "dpms_collection_batches" }
@@ -553,10 +610,11 @@ batchSchema.index({ tenant: 1, batchId: 1 }, { unique: true });
 batchSchema.index({ tenant: 1, source: 1 }, { unique: true, partialFilterExpression: { status: "RUNNING" }, name: "one_running_batch_per_source" });
 batchSchema.index({ tenant: 1, source: 1, startedAt: -1 });
 batchSchema.index({ tenant: 1, readiness: 1 });
+batchSchema.index({ tenant: 1, commitSeq: 1 }, { unique: true, partialFilterExpression: { commitSeq: { $type: "number" } }, name: "one_batch_per_commit" });
 noDeletes(batchSchema, "Collection batches are history: never deleted.", true);
 export const DpmsCollectionBatch = mongoose.model<IDpmsCollectionBatch>("DpmsCollectionBatch", batchSchema);
 
-export const QUALITY = ["VALID", "ZERO", "MISSING", "INVALID", "DUPLICATE", "STALE", "INCOMPLETE", "NOT_APPLICABLE", "AWAITING_VERIFICATION"] as const;
+export const QUALITY = ["VALID", "ZERO", "MISSING", "INVALID", "DUPLICATE", "STALE", "INCOMPLETE", "NOT_APPLICABLE", "AWAITING_VERIFICATION", "WITHDRAWN"] as const;
 export type Quality = (typeof QUALITY)[number];
 /** Only these qualities, in a READY batch and the current revision, count officially. */
 export const OFFICIAL_QUALITIES: Quality[] = ["VALID", "ZERO"];
@@ -587,7 +645,7 @@ export interface IDpmsObservation {
   department: Types.ObjectId | null;
   /** Only a team with a permanent id: derived teams are never used for official attribution (DEP-02). */
   team: Types.ObjectId | null;
-  dimensions: { branch: string; brand: string; businessUnit: string; adAccountId: string; campaignId: string };
+  dimensions: { branch: string; brand: string; businessUnit: string; adAccountId: string; campaignId: string; platform: string; salesOwner: string };
   observedAt: Date;
   /** YYYY-MM-DD in the company's time zone; for PERIOD metrics, the first day of the period. */
   day: string;
@@ -609,7 +667,17 @@ export interface IDpmsObservation {
   evidence: string;
   contentHash: string;
   revision: number;
-  state: "STAGED" | "CURRENT" | "SUPERSEDED" | "DISCARDED";
+  /**
+   * STAGED: in a batch not committed (counts for nothing). COMMITTED: visible from commitSeq until supersededAtSeq.
+   * DISCARDED: its batch was rejected or failed. (CURRENT and SUPERSEDED are Task 04A's names, moved by the migration.)
+   */
+  state: "STAGED" | "COMMITTED" | "DISCARDED" | "CURRENT" | "SUPERSEDED";
+  commitSeq: number | null;
+  supersededAtSeq: number | null;
+  /** The business event across sources (A9): the same lead, payment or spend line reported by two systems. Hashed. */
+  businessKey: string | null;
+  /** The reduced record it came from (subject, date), so a corrected mapping can re-attribute it (A10). */
+  subject: Record<string, unknown> | null;
   supersedes: Types.ObjectId | null;
   supersededBy: Types.ObjectId | null;
   supersededAt: Date | null;
@@ -634,6 +702,7 @@ const observationSchema = new Schema<IDpmsObservation>(
     dimensions: {
       branch: { type: String, default: "" }, brand: { type: String, default: "" }, businessUnit: { type: String, default: "" },
       adAccountId: { type: String, default: "" }, campaignId: { type: String, default: "" },
+      platform: { type: String, default: "" }, salesOwner: { type: String, default: "" },
     },
     observedAt: { type: Date, required: true },
     day: { type: String, required: true },
@@ -657,15 +726,23 @@ const observationSchema = new Schema<IDpmsObservation>(
     evidence: { type: String, default: "", maxlength: 500 },
     contentHash: { type: String, required: true },
     revision: { type: Number, required: true, min: 1 },
-    state: { type: String, enum: ["STAGED", "CURRENT", "SUPERSEDED", "DISCARDED"], default: "STAGED" },
+    state: { type: String, enum: ["STAGED", "COMMITTED", "DISCARDED", "CURRENT", "SUPERSEDED"], default: "STAGED" },
+    commitSeq: { type: Number, default: null },
+    supersededAtSeq: { type: Number, default: null },
+    businessKey: { type: String, default: null },
+    subject: { type: Schema.Types.Mixed, default: null },
     supersedes: { type: Schema.Types.ObjectId, default: null },
     supersededBy: { type: Schema.Types.ObjectId, default: null },
     supersededAt: { type: Date, default: null },
   },
   { versionKey: false, collection: "dpms_observations" }
 );
-// One current value per source record and metric: a repeated collection can never count something twice.
-observationSchema.index({ tenant: 1, source: 1, metric: 1, sourceRecordId: 1 }, { unique: true, partialFilterExpression: { state: "CURRENT" }, name: "one_current_per_record" });
+// Visibility by commit sequence (A3): what a reader at sequence S sees is commitSeq <= S and not superseded by S.
+observationSchema.index({ tenant: 1, metric: 1, day: 1, commitSeq: 1, supersededAtSeq: 1 }, { name: "visible_by_metric_day" });
+observationSchema.index({ tenant: 1, company: 1, metric: 1, day: 1, commitSeq: 1 }, { name: "visible_by_company" });
+observationSchema.index({ tenant: 1, department: 1, metric: 1, day: 1 }, { name: "by_department" });
+observationSchema.index({ tenant: 1, source: 1, metric: 1, sourceRecordId: 1, commitSeq: -1 }, { name: "record_history" });
+observationSchema.index({ tenant: 1, businessKey: 1, metric: 1 }, { partialFilterExpression: { businessKey: { $type: "string" } }, name: "business_event" });
 observationSchema.index({ tenant: 1, batch: 1, state: 1 });
 observationSchema.index({ tenant: 1, metric: 1, day: 1, state: 1 });
 observationSchema.index({ tenant: 1, company: 1, metric: 1, day: 1 });
@@ -673,7 +750,7 @@ observationSchema.index({ tenant: 1, entity: 1, metric: 1, day: 1 });
 observationSchema.index({ tenant: 1, source: 1, metric: 1, sourceRecordId: 1, revision: 1 });
 noDeletes(observationSchema, "Observations are superseded or discarded, never deleted or rewritten.", true);
 /** A saved observation keeps its facts; only its state may move on. */
-const OBS_STATE_FIELDS = new Set(["state", "supersededBy", "supersededAt", "quality", "qualityNote"]);
+const OBS_STATE_FIELDS = new Set(["state", "supersededBy", "supersededAt", "quality", "qualityNote", "commitSeq", "supersededAtSeq"]);
 observationSchema.pre("save", function (next) {
   if (this.isNew) return next();
   const changed = this.modifiedPaths().filter((p) => !OBS_STATE_FIELDS.has(p));
@@ -733,7 +810,79 @@ exceptionSchema.index({ tenant: 1, batch: 1, status: 1 });
 noDeletes(exceptionSchema, "Data exceptions are resolved or ignored, never deleted.", true);
 export const DpmsDataException = mongoose.model<IDpmsDataException>("DpmsDataException", exceptionSchema);
 
+/** The commit counter and the visibility watermark (A3). One per tenant. */
+/**
+ * claims: each sequence number taken and the batch it was taken for, written in the same atomic update that takes
+ * it, so the watermark never passes a number whose batch hasn't been stamped yet (pruned once visible).
+ */
+export interface IDpmsCommitState { _id: Types.ObjectId; tenant: string; lastSeq: number; visibleSeq: number; claims: { seq: number; batch: Types.ObjectId }[]; updatedAt: Date }
+const commitStateSchema = new Schema<IDpmsCommitState>(
+  {
+    tenant: { type: String, required: true }, lastSeq: { type: Number, default: 0 }, visibleSeq: { type: Number, default: 0 },
+    claims: { type: [{ _id: false, seq: Number, batch: Schema.Types.ObjectId }], default: [] }, updatedAt: { type: Date, default: () => new Date() },
+  },
+  { versionKey: false, collection: "dpms_commit_state" }
+);
+commitStateSchema.index({ tenant: 1 }, { unique: true });
+noDeletes(commitStateSchema, "The commit state is never deleted.");
+export const DpmsCommitState = mongoose.model<IDpmsCommitState>("DpmsCommitState", commitStateSchema);
+
+/** A short lock around one mapping key while it is checked and changed (A10). Expires by itself. */
+export interface IDpmsMappingLock { _id: string; createdAt: Date }
+const mappingLockSchema = new Schema<IDpmsMappingLock>({ _id: { type: String }, createdAt: { type: Date, default: () => new Date() } }, { versionKey: false, collection: "dpms_mapping_locks" });
+mappingLockSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 });
+export const DpmsMappingLock = mongoose.model<IDpmsMappingLock>("DpmsMappingLock", mappingLockSchema);
+
+/* ── Alerts (Task 04B, D) ─────────────────────────────────────────────────── */
+
+export const ALERT_KINDS = ["FRESHNESS", "OPEN_EXCEPTIONS", "BATCH_NOT_READY", "COVERAGE_INCOMPLETE"] as const;
+export interface IDpmsAlertRule {
+  _id: Types.ObjectId; tenant: string; name: string; kind: (typeof ALERT_KINDS)[number];
+  /** null: every source the rule's scope covers. */
+  source: Types.ObjectId | null;
+  /** Hours for FRESHNESS; a count for OPEN_EXCEPTIONS; hours a batch may wait for the others. */
+  threshold: number;
+  recipients: string[];
+  cooldownHours: number;
+  active: boolean;
+  createdByEmail: string;
+  revision: number;
+  createdAt: Date;
+}
+const alertRuleSchema = new Schema<IDpmsAlertRule>(
+  {
+    tenant: { type: String, required: true }, name: { type: String, required: true, maxlength: 120 },
+    kind: { type: String, enum: ALERT_KINDS, required: true }, source: { type: Schema.Types.ObjectId, default: null },
+    threshold: { type: Number, required: true, min: 0 }, recipients: { type: [String], default: [] },
+    cooldownHours: { type: Number, default: 24, min: 0 }, active: { type: Boolean, default: true },
+    createdByEmail: { type: String, default: "" }, revision: { type: Number, default: 1 },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, versionKey: false, collection: "dpms_alert_rules" }
+);
+alertRuleSchema.index({ tenant: 1, active: 1 });
+noDeletes(alertRuleSchema, "Alert rules are switched off, never deleted.");
+export const DpmsAlertRule = mongoose.model<IDpmsAlertRule>("DpmsAlertRule", alertRuleSchema);
+
+/** An alert raised, and the notification sent for it (through the configured transport; a fixture in the checks). */
+export interface IDpmsAlert {
+  _id: Types.ObjectId; tenant: string; rule: Types.ObjectId; kind: string; source: Types.ObjectId | null; sourceCode: string;
+  message: string; recipients: string[]; transport: string; delivered: boolean; deliveryError: string; raisedAt: Date;
+}
+const alertSchema = new Schema<IDpmsAlert>(
+  {
+    tenant: { type: String, required: true }, rule: { type: Schema.Types.ObjectId, required: true }, kind: { type: String, required: true },
+    source: { type: Schema.Types.ObjectId, default: null }, sourceCode: { type: String, default: "" }, message: { type: String, required: true, maxlength: 500 },
+    recipients: { type: [String], default: [] }, transport: { type: String, default: "" }, delivered: { type: Boolean, default: false },
+    deliveryError: { type: String, default: "" }, raisedAt: { type: Date, required: true },
+  },
+  { versionKey: false, collection: "dpms_alerts" }
+);
+alertSchema.index({ tenant: 1, rule: 1, source: 1, raisedAt: -1 });
+noDeletes(alertSchema, "Raised alerts are history: never deleted.", true);
+export const DpmsAlert = mongoose.model<IDpmsAlert>("DpmsAlert", alertSchema);
+
 export const DATA_MODELS = [
   DpmsDataSource, DpmsDataSourceVersion, DpmsMetricVersion, DpmsSourceIdentity, DpmsSourceOrgMap, DpmsCampaignOwner,
   DpmsCurrency, DpmsExchangeRate, DpmsDataSettings, DpmsCollectionBatch, DpmsObservation, DpmsDataException,
+  DpmsCommitState, DpmsMappingLock, DpmsAlertRule, DpmsAlert,
 ] as const;

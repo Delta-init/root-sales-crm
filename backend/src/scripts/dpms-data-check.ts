@@ -198,7 +198,7 @@ eq("the demonstration adapter never runs on a production server", A.adapterAllow
 process.env.NODE_ENV = prodEnv;
 
 step("3. Source registry");
-const newSource = (who: string, b: Record<string, unknown>) => call(who, "POST", "/data/sources", { reason: "Registered for the check", sync: { pageSize: 3, rateLimitPerMinute: 600, maxRetries: 2, retryBaseMs: 10 }, ...b });
+const newSource = (who: string, b: Record<string, unknown>) => call(who, "POST", "/data/sources", { reason: "Registered for the check", sync: { pageSize: 3, rateLimitPerMinute: 600, maxRetries: 2, retryBaseMs: 10, lookbackMinutes: 0 }, ...b });
 type Src = { _id: string; code: string; version: number; revision: number; status: string; credentialSet: boolean; credentialRef: string | null; connection: { status: string } };
 const mk = await newSource("dsadmin", { name: "Demo CRM over HTTP", code: "DEMO-HTTP", adapterKey: "demo-sales-crm", connectionType: "INTERNAL_API", sourceSystem: "DEMO_CRM", authorizedScopeType: "GROUP", config: { dataset: "http", baseUrl: STANDIN }, owner: "Sales operations" });
 eq("a group source is registered as a draft", [mk.status, data<Src>(mk)?.code, data<Src>(mk)?.status], [201, "SRC-DEMO-HTTP", "draft"]);
@@ -267,6 +267,8 @@ eq("a currency that isn't set up can't have a rate", (await call("dsadmin", "POS
 eq("rates must be above zero", (await call("dsadmin", "POST", "/data/currency/rates", rateBody({ currency: "USD", basePerUnit: "0", effectiveFrom: "2026-02-01" }))).status, 422);
 eq("currency settings are group-wide: a company admin can't add a rate", (await call("coadmina", "POST", "/data/currency/rates", rateBody({ currency: "USD", basePerUnit: "3.7", effectiveFrom: "2026-03-01" }))).status, 403);
 eq("a currency can be added (EUR, 2 decimal places), group-wide only", [(await call("dsadmin", "POST", "/data/currency/currencies", { code: "EUR", name: "Euro", exponent: 2, reason: "Agency invoices in euros" })).status, (await call("coadmina", "POST", "/data/currency/currencies", { code: "GBP", exponent: 2, reason: "Mine" })).status], [201, 403]);
+eq("…added unverified; whoever added it can't verify it", (await call("dsadmin", "POST", "/data/currency/currencies/EUR/verify", { reason: "Checked ISO 4217" })).status, 403);
+eq("…a second person verifies it", (await call("sec", "POST", "/data/currency/currencies/EUR/verify", { reason: "Checked ISO 4217: EUR, 2 places" })).status, 200);
 eq("the rate in force follows the day", [(await R.rateOn("INR", "AED", "2026-05-31"))?.basePerUnit, (await R.rateOn("INR", "AED", "2026-06-01"))?.basePerUnit, await R.rateOn("INR", "AED", "2025-12-31")], ["0.044", "0.045", null]);
 
 step("7. Identity, organization and campaign mappings");
@@ -379,7 +381,7 @@ eq("an unmapped branch is set aside", await x("F2"), "UNMAPPED_ORG");
 eq("a mapped brand is carried on the figure", (await obs("L21"))?.dimensions.brand, "Delta Kids");
 eq("with records set aside, the batch isn't ready", [b1.readiness, b1.readinessReasons.some((r) => /set aside/.test(r))], ["NOT_READY", true]);
 eq("…and nothing from it counts officially yet", (await Q.officialObservations({ metric: "LEAD_COUNT", from: "2026-01-01", to: "2026-12-31" })).length, 0);
-eq("its rows are staged, not current", await M.DpmsObservation.countDocuments({ batch: b1._id, state: "CURRENT" }), 0);
+eq("its rows are staged, not committed", await M.DpmsObservation.countDocuments({ batch: b1._id, commitSeq: { $ne: null } }), 0);
 
 step("9. Resolving exceptions, readiness and promotion");
 const proposed = (await M.DpmsSourceIdentity.findOne({ externalId: "u-new" }).lean())!;
@@ -395,6 +397,11 @@ const open = await M.DpmsDataException.find({ batch: b1._id, status: "OPEN" }).l
 for (const o of open) await call("approver", "POST", `/data/exceptions/${o._id}/ignore`, { reason: "Checked: excluded from this batch" });
 const b1r = (await M.DpmsCollectionBatch.findById(b1._id).lean())!;
 eq("with every exception resolved or ignored, the batch is READY and promoted", [b1r.readiness, !!b1r.promotedAt], ["READY", true]);
+eq("A5: the batch counts as a collection, but LEAD_COUNT had records excluded, so it isn't official yet", [b1r.metricCoverage.find((c) => c.metric === "LEAD_COUNT")?.status, (await Q.officialObservations({ metric: "LEAD_COUNT", from: "2026-01-01", to: "2026-12-31" })).length], ["INCOMPLETE", 0]);
+check("…the excluded counts and reasons are recorded per metric", (b1r.metricCoverage.find((c) => c.metric === "LEAD_COUNT")?.excluded ?? 0) > 0 && Object.keys(b1r.metricCoverage.find((c) => c.metric === "LEAD_COUNT")?.reasons ?? {}).length > 0);
+eq("whoever collected it can't accept the gap", (await call("dsadmin", "POST", `/data/batches/${b1._id}/coverage/LEAD_COUNT/accept`, { reason: "Good enough for me" })).status, 403);
+eq("an approver accepts it, with a reason", (await call("approver", "POST", `/data/batches/${b1._id}/coverage/LEAD_COUNT/accept`, { reason: "Excluded rows checked: test users and bad source rows" })).status, 200);
+eq("…only that metric's coverage changes; the others keep theirs", (await M.DpmsCollectionBatch.findById(b1._id).lean())!.metricCoverage.map((c) => [c.metric, c.status]), b1r.metricCoverage.map((c) => [c.metric, c.metric === "LEAD_COUNT" ? "ACCEPTED" : c.status]));
 const official = await Q.officialObservations({ metric: "LEAD_COUNT", from: "2026-01-01", to: "2026-12-31" });
 eq("official data holds only VALID and genuine ZERO values", [...new Set(official.map((o) => o.quality))].sort(), ["VALID", "ZERO"]);
 check("…never missing, invalid, stale, incomplete or not-applicable ones", !official.some((o) => ["L3", "L5", "L14", "L19", "L20"].includes(o.sourceRecordId)));
@@ -409,21 +416,27 @@ for (const o of await M.DpmsDataException.find({ status: "OPEN" }).lean()) await
 const b3 = await S.collect(await accOf(dsAdmin), src._id, { mode: "INCREMENTAL" });
 eq("an incremental collection fetches only what changed since the last complete one", [b3.counts.fetched, b3.counts.corrected], [1, 1]);
 const l1 = await M.DpmsObservation.find({ sourceRecordId: "L1" }).sort({ revision: 1 }).lean();
-eq("a correction is a new revision; the old one is kept, superseded", l1.map((o) => [o.revision, o.value, o.state]), [[1, "7", "SUPERSEDED"], [2, "9", "CURRENT"]]);
+eq("a correction is a new revision; the old one is kept, superseded at the correction's commit", l1.map((o) => [o.revision, o.value, o.supersededAtSeq === l1[1].commitSeq, o.supersededAtSeq]), [[1, "7", true, l1[1].commitSeq], [2, "9", false, null]]);
 const histL1 = data<{ revision: number }[]>(await call("dsadmin", "GET", `/data/observations/${l1[1]._id}/history`));
 eq("the correction history is readable", histL1?.map((h) => h.revision), [1, 2]);
 standin.records.push(rec("D1", "LEAD_COUNT", "2026-03-25", U("u-ali"), { value: 2, sourceUpdatedAt: "2026-11-02T00:00:00Z" }), rec("D1", "LEAD_COUNT", "2026-03-25", U("u-ali"), { value: 2, sourceUpdatedAt: "2026-11-02T00:00:00Z" }));
 standin.records.push(rec("D2", "LEAD_COUNT", "2026-03-26", U("u-ali"), { value: 2, sourceUpdatedAt: "2026-11-02T00:00:00Z" }), rec("D2", "LEAD_COUNT", "2026-03-26", U("u-ali"), { value: 5, sourceUpdatedAt: "2026-11-02T00:00:00Z" }));
 const b4 = await S.collect(await accOf(dsAdmin), src._id, { mode: "INCREMENTAL" });
 eq("an identical repeat in one batch is a duplicate; two different versions are set aside", [b4.counts.duplicates, await x("D2")], [1, "DUPLICATE_CONFLICT"]);
-check("one current row per record, always", (await M.DpmsObservation.aggregate([{ $match: { state: "CURRENT" } }, { $group: { _id: { s: "$source", m: "$metric", r: "$sourceRecordId" }, n: { $sum: 1 } } }, { $match: { n: { $gt: 1 } } }])).length === 0);
+const { visibleAt, visibleSeq } = await import("../services/dpms/data/commit.js");
+check("one visible row per record, always", (await M.DpmsObservation.aggregate([{ $match: visibleAt(await visibleSeq()) }, { $group: { _id: { s: "$source", m: "$metric", r: "$sourceRecordId" }, n: { $sum: 1 } } }, { $match: { n: { $gt: 1 } } }])).length === 0);
 
 step("11. Failures, retries and reconciliation");
 for (const o of await M.DpmsDataException.find({ status: "OPEN" }).lean()) await call("approver", "POST", `/data/exceptions/${o._id}/ignore`, { reason: "Excluded" });
 standin.records.push(rec("N1", "LEAD_COUNT", "2026-03-27", U("u-ali"), { value: 1, sourceUpdatedAt: "2026-11-03T00:00:00Z" }));
+// A4: b4 didn't reconcile (the source counted its repeated row), so it never counted, and the cursor stayed before it.
+eq("A4: a batch that never became ready doesn't move the cursor", [(await M.DpmsCollectionBatch.findById(b4._id).lean())!.readiness, (await M.DpmsDataSource.findById(src._id).lean())!.cursor.since?.toISOString()], ["NOT_READY", "2026-11-01T00:00:00.000Z"]);
+// The source fixes its repeated rows; the next incremental collection reads b4's records again, with N1.
+standin.records = standin.records.filter((r, i, all) => !["D1", "D2"].includes(r.sourceRecordId) || all.findIndex((x) => x.sourceRecordId === r.sourceRecordId) === i);
 standin.failNext = 2;
 const b5 = await S.collect(await accOf(dsAdmin), src._id, { mode: "INCREMENTAL" });
 eq("a page that fails twice is retried (up to 2 retries) and the batch completes", [b5.status, b5.counts.retries, b5.readiness], ["COMPLETE", 2, "READY"]);
+eq("A4: …and b4's records weren't lost: the replay brought D1 and D2 in, and the cursor moved past them", [b5.counts.fetched, !!(await obs("D1")), (await M.DpmsDataSource.findById(src._id).lean())!.cursor.since?.toISOString()], [3, true, "2026-11-03T00:00:00.000Z"]);
 const cursorBefore = (await M.DpmsDataSource.findById(src._id).lean())!.cursor.since;
 standin.records.push(rec("N2", "LEAD_COUNT", "2026-03-28", U("u-ali"), { value: 8, sourceUpdatedAt: "2026-11-04T00:00:00Z" }));
 standin.failNext = 3;
@@ -436,7 +449,7 @@ standin.records = standin.records.map((r) => (r.sourceRecordId === "L3" ? { ...r
 standin.failAtCursor = "3";
 const b7 = await S.collect(await accOf(dsAdmin), src._id, { mode: "FULL" });
 eq("a failure after the first page: PARTIAL, not ready", [b7.status, b7.readiness], ["PARTIAL", "NOT_READY"]);
-eq("…and its correction counts for nothing: L3 is still missing, as before", [(await M.DpmsObservation.findOne({ sourceRecordId: "L3", state: "CURRENT" }).lean())?.quality, await M.DpmsObservation.countDocuments({ sourceRecordId: "L3", state: "STAGED" })], ["MISSING", 1]);
+eq("…and its correction counts for nothing: L3 is still missing, as before", [(await M.DpmsObservation.findOne({ sourceRecordId: "L3", ...visibleAt(await visibleSeq()) }).lean())?.quality, await M.DpmsObservation.countDocuments({ sourceRecordId: "L3", state: "STAGED" })], ["MISSING", 1]);
 standin.failAtCursor = null;
 eq("a partial batch can be rejected by an approver; its staged rows are discarded", (await call("approver", "POST", `/data/batches/${b7._id}/reject`, { reason: "Incomplete collection" })).status, 200);
 eq("…they are DISCARDED, not deleted", await M.DpmsObservation.countDocuments({ batch: b7._id, state: "DISCARDED" }) > 0, true);
@@ -485,7 +498,7 @@ eq("whoever uploaded it can't verify it", (await call("dsadmin", "POST", `/data/
 eq("somebody whose own figures are in it can't verify it either", (await call("aliuser", "POST", `/data/batches/${impB._id}/verify`, { reason: "Looks right" })).status, 403);
 const ver = await call("approver", "POST", `/data/batches/${impB._id}/verify`, { reason: "Matches the June invoices" });
 eq("an independent approver verifies it: READY", [ver.status, data<Batch>(ver)?.readiness], [200, "READY"]);
-eq("…and its rows take their own quality: 1,250.50 AED exactly", await obs("C1").then((o) => [o?.quality, o?.base?.amountMinor, o?.state]), ["VALID", 125050, "CURRENT"]);
+eq("…and its rows take their own quality: 1,250.50 AED exactly", await obs("C1").then((o) => [o?.quality, o?.base?.amountMinor, o?.state]), ["VALID", 125050, "COMMITTED"]);
 
 step("15. Hand entry");
 const manSrc = data<Src>(await newSource("dsadmin", { name: "Branch footfall sheet", code: "FOOTFALL-HAND", adapterKey: "manual-entry", connectionType: "MANUAL", sourceSystem: "DEMO_CRM", authorizedScopeType: "COMPANY", authorizedScope: String(coA._id), config: {} }));
@@ -498,10 +511,11 @@ void ent2;
 eq("an approver approves the typed-in figures", data<Batch>(await call("approver", "POST", `/data/batches/${data<Batch>(ent)._id}/verify`, { reason: "Counted at the door" }))?.readiness, "READY");
 
 step("16. Reading collected data, cut to each reader's access");
-type ObsList = { items: { sourceRecordId: string; companyName: string; official: boolean }[]; hidden: number };
+type ObsList = { items: { sourceRecordId: string; companyName: string; official: boolean }[]; total: number };
 const seen = async (who: string, qs = "") => data<ObsList>(await call(who, "GET", `/data/observations?metric=LEAD_COUNT${qs}`));
 const forSales = await seen("salesreader");
-check("a Sales reader sees Sales figures only (no Bangalore)", forSales.items.length > 0 && forSales.items.every((i) => i.companyName === "Academy") && forSales.hidden > 0, JSON.stringify(forSales.items.map((i) => i.sourceRecordId)));
+const forAll = await seen("approver");
+check("a Sales reader sees Sales figures only (no Bangalore), filtered in the database", forSales.items.length > 0 && forSales.items.every((i) => i.companyName === "Academy") && forSales.total < forAll.total, JSON.stringify(forSales.items.map((i) => i.sourceRecordId)));
 eq("…Eve's May figure (in Sales then) but not her July one (Bangalore)", [forSales.items.some((i) => i.sourceRecordId === "L10"), forSales.items.some((i) => i.sourceRecordId === "L11")], [true, false]);
 const forB = await seen("coadminb");
 check("Bangalore's admin sees Bangalore's figures only", forB.items.length > 0 && forB.items.every((i) => i.companyName === "Bangalore"), JSON.stringify(forB.items.map((i) => i.sourceRecordId)));
@@ -523,7 +537,7 @@ const acts = new Set(trail.map((a) => a.action));
 for (const a of ["source.created", "source.updated", "source.status_changed", "source.credential_changed", "source.connection_tested", "metric.published", "mapping.verified", "mapping.proposed", "rate.added", "batch.started", "batch.finished", "batch.uploaded", "batch.verified", "batch.rejected", "batch.reprocessed", "exception.ignored"]) check(`"${a}" is audited`, acts.has(a));
 check("the credential's value appears nowhere in the audit or the database", !JSON.stringify(await M.DpmsAudit.find({}).lean()).includes("s3cr3t") && !JSON.stringify(await M.DpmsDataSource.find({}).lean()).includes("s3cr3t") && !JSON.stringify(await M.DpmsCollectionBatch.find({}).lean()).includes("s3cr3t"));
 check("observations can't be rewritten or deleted", await (async () => { try { await M.DpmsObservation.updateMany({}, { $set: { value: "0" } }); return false; } catch { /* refused */ } try { await M.DpmsObservation.deleteMany({}); return false; } catch { return true; } })());
-check("an observation's value can't be edited", await (async () => { const o = await M.DpmsObservation.findOne({ state: "CURRENT" }); o!.value = "999"; try { await o!.save(); return false; } catch (e) { return (e as { statusCode?: number }).statusCode === 409; } })());
+check("an observation's value can't be edited", await (async () => { const o = await M.DpmsObservation.findOne({ state: "COMMITTED" }); o!.value = "999"; try { await o!.save(); return false; } catch (e) { return (e as { statusCode?: number }).statusCode === 409; } })());
 check("batches, exceptions, rates and sources can't be deleted", await (async () => { for (const m of [M.DpmsCollectionBatch, M.DpmsDataException, M.DpmsExchangeRate, M.DpmsDataSource] as unknown as mongoose.Model<unknown>[]) { try { await m.deleteMany({}); return false; } catch { /* refused */ } } return true; })());
 
 step("18. Schedule, freshness and roles");

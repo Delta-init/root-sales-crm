@@ -19,7 +19,9 @@
     "seed:local": "bun src/scripts/seed-local.ts",
     "build": "bun build src/index.ts --outdir dist --target bun",
     "dpms:set-authz-mode": "bun src/scripts/dpms-set-authz-mode.ts",
-    "check:dpms-data": "./scripts/dpms-data-check.sh"
+    "check:dpms-data": "./scripts/dpms-data-check.sh",
+    "check:dpms-data04b": "./scripts/dpms-data04b-check.sh",
+    "check:dpms-data-scale": "./scripts/dpms-data-scale-check.sh"
   },
   "dependencies": {
     "axios": "^1.18.1",

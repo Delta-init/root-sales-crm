@@ -25,7 +25,7 @@ import { canonicalDecimal, compareDecimal, decimalPlaces, ratioDecimal } from ".
 
 /* ── Sources ──────────────────────────────────────────────────────────────── */
 
-const SYNC_KEYS: (keyof SyncConfig)[] = ["schedule", "time", "defaultMode", "pageSize", "rateLimitPerMinute", "maxRetries", "retryBaseMs", "freshnessHours", "backfillMaxDays"];
+const SYNC_KEYS: (keyof SyncConfig)[] = ["schedule", "time", "defaultMode", "pageSize", "rateLimitPerMinute", "maxRetries", "retryBaseMs", "freshnessHours", "backfillMaxDays", "lookbackMinutes"];
 
 function cleanSync(input: unknown, current?: SyncConfig): Partial<SyncConfig> {
   const s = (input ?? {}) as Record<string, unknown>;
@@ -135,6 +135,12 @@ export async function updateSource(acc: Access, id: string, input: Record<string
   }
   if (input.credentialRef !== undefined) throw httpError("Credential references are changed separately, with the credentials permission", 403);
   const reason = reasonOf(input.reason);
+  // A8: settings that move where requests go unbind the credential: only the credentials holder can bind it again.
+  if (set.config && src.credentialRef && src.credentialBinding?.status === "BOUND") {
+    const a = adapterFor(src.adapterKey)!;
+    const now = (a.destinations?.(set.config as Record<string, unknown>) ?? []).slice().sort();
+    if (JSON.stringify(now) !== JSON.stringify([...src.credentialBinding.origins].sort())) set["credentialBinding.status"] = "REBIND_REQUIRED";
+  }
   const res = await DpmsDataSource.updateOne({ _id: src._id, revision: src.revision }, { $set: { ...set, version: src.version + 1, revision: src.revision + 1, updatedByEmail: acc.principal.email } });
   if (!res.modifiedCount) throw httpError("Somebody changed this source at the same moment. Reload it.", 409);
   const next = (await DpmsDataSource.findById(src._id).lean())!;
@@ -167,11 +173,22 @@ export async function setCredentialRef(acc: Access, id: string, input: Record<st
   const ref = input.credentialRef === null || input.credentialRef === "" ? null : String(input.credentialRef).trim();
   if (ref !== null && !CREDENTIAL_REF.test(ref)) throw httpError("A credential reference is the name of a server variable starting DPMS_CRED_");
   const why = reasonOf(input.reason);
-  const res = await DpmsDataSource.updateOne({ _id: src._id, revision: src.revision }, { $set: { credentialRef: ref, version: src.version + 1, revision: src.revision + 1, updatedByEmail: acc.principal.email } });
+  // A8: the credential is bound to this source, its adapter contract and the destinations its settings point at now.
+  const adapter = adapterFor(src.adapterKey)!;
+  const binding = ref
+    ? { adapterKey: adapter.key, contractVersion: adapter.contractVersion, origins: adapter.destinations?.(src.config) ?? [], boundAt: new Date(), boundByEmail: acc.principal.email, status: "BOUND" as const }
+    : { adapterKey: "", contractVersion: 0, origins: [], boundAt: null, boundByEmail: "", status: "NONE" as const };
+  let res;
+  try {
+    res = await DpmsDataSource.updateOne({ _id: src._id, revision: src.revision }, { $set: { credentialRef: ref, credentialBinding: binding, version: src.version + 1, revision: src.revision + 1, updatedByEmail: acc.principal.email } });
+  } catch (e) {
+    if ((e as { code?: number }).code === 11000) throw httpError("That credential is already used by another source: one credential, one source", 409);
+    throw e;
+  }
   if (!res.modifiedCount) throw httpError("Somebody changed this source at the same moment", 409);
   await snapshot((await DpmsDataSource.findById(src._id).lean())!, acc.principal.email, why);
-  await dataAudit(acc, "source.credential_changed", "data_source", id, { credentialRef: src.credentialRef }, { credentialRef: ref, credentialSet: credentialIsSet(ref) }, why);
-  return { credentialRef: ref, credentialSet: credentialIsSet(ref) };
+  await dataAudit(acc, "source.credential_changed", "data_source", id, { credentialRef: src.credentialRef, destinations: (src.credentialBinding?.origins ?? []).join(", ") }, { credentialRef: ref, credentialSet: credentialIsSet(ref), destinations: binding.origins.join(", "), adapter: `${binding.adapterKey} v${binding.contractVersion}` }, why);
+  return { credentialRef: ref, credentialSet: credentialIsSet(ref), binding };
 }
 
 export async function testConnection(acc: Access, id: string) {
@@ -264,11 +281,15 @@ export function metricProblems(m: Partial<IDpmsMetricVersion>): string[] {
   return p;
 }
 
-const METRIC_FIELDS = ["name", "description", "sourceSystem", "sourceField", "dataType", "unit", "aggregation", "numeratorLabel", "denominatorLabel", "attribution", "levels", "dateBasis", "periodGranularity", "freshnessHours", "validation"] as const;
+const METRIC_FIELDS = ["name", "description", "sourceSystem", "sourceField", "sourcePrecedence", "dataType", "unit", "aggregation", "numeratorLabel", "denominatorLabel", "attribution", "levels", "dateBasis", "periodGranularity", "freshnessHours", "validation"] as const;
 function pickMetric(input: Record<string, unknown>, base: Partial<IDpmsMetricVersion> = {}) {
   const out: Record<string, unknown> = { ...base };
   for (const k of METRIC_FIELDS) if (input[k] !== undefined) out[k] = input[k];
   if (typeof out.sourceSystem === "string") out.sourceSystem = out.sourceSystem.toUpperCase();
+  if (out.sourcePrecedence !== undefined) {
+    if (!Array.isArray(out.sourcePrecedence) || out.sourcePrecedence.some((x) => !/^SRC-[A-Z0-9-]{2,40}$/.test(String(x)))) throw httpError("Source precedence is a list of source codes (SRC-…), most trusted first");
+    out.sourcePrecedence = [...new Set((out.sourcePrecedence as string[]).map((x) => String(x).toUpperCase()))];
+  }
   out.additive = out.aggregation === "SUM";
   const v = (out.validation ?? {}) as Record<string, unknown>;
   out.validation = {
@@ -403,7 +424,10 @@ const DEFAULT_CURRENCIES = [
 export async function ensureDataDefaults() {
   const base = (process.env.DPMS_BASE_CURRENCY || "AED").toUpperCase();
   await DpmsDataSettings.updateOne({ tenant: tenant() }, { $setOnInsert: { tenant: tenant(), baseCurrency: base, defaultWeekend: [0, 6], companyWeekends: [], revision: 1, updatedByEmail: "migration" } }, { upsert: true });
-  for (const c of DEFAULT_CURRENCIES) await DpmsCurrency.updateOne({ tenant: tenant(), code: c.code }, { $setOnInsert: { tenant: tenant(), ...c, active: true } }, { upsert: true });
+  for (const c of DEFAULT_CURRENCIES) await DpmsCurrency.updateOne({ tenant: tenant(), code: c.code }, { $setOnInsert: { tenant: tenant(), ...c, active: true, verified: true, addedByEmail: "migration", verifiedByEmail: "migration (ISO 4217 default)" } }, { upsert: true });
+  // Task 04A's currencies had no verification yet; those it seeded are standard, and are marked so.
+  await DpmsCurrency.collection.updateMany({ tenant: tenant(), verified: { $exists: false }, code: { $in: DEFAULT_CURRENCIES.map((c) => c.code) } }, { $set: { verified: true, addedByEmail: "migration", verifiedByEmail: "migration (ISO 4217 default)" } });
+  await DpmsCurrency.collection.updateMany({ tenant: tenant(), verified: { $exists: false } }, { $set: { verified: false, addedByEmail: "", verifiedByEmail: "" } });
 }
 
 export async function dataSettings() {
@@ -425,9 +449,26 @@ export async function addCurrency(acc: Access, input: Record<string, unknown>) {
   if (!/^[A-Z]{3}$/.test(code)) throw httpError("A currency code is three letters (ISO 4217)");
   if (!Number.isInteger(exponent) || exponent < 0 || exponent > 4) throw httpError("Its minor unit has 0 to 4 decimal places");
   if (await DpmsCurrency.exists({ tenant: tenant(), code })) throw httpError(`${code} is already set up`, 409);
-  const c = await DpmsCurrency.create({ tenant: tenant(), code, name: String(input.name ?? code).slice(0, 60), exponent, active: true });
-  await dataAudit(acc, "currency.added", "currency", String(c._id), null, { code, exponent }, reasonOf(input.reason));
+  // Added unverified: amounts in it are set aside until a second person checks the code and its minor units.
+  const c = await DpmsCurrency.create({ tenant: tenant(), code, name: String(input.name ?? code).slice(0, 60), exponent, active: true, verified: false, addedByEmail: acc.principal.email });
+  await dataAudit(acc, "currency.added", "currency", String(c._id), null, { code, exponent, verified: false }, reasonOf(input.reason));
   return c.toObject();
+}
+
+/** A second person confirms a currency's code and minor units; only then do amounts in it count. */
+export async function verifyCurrency(acc: Access, code: string, reason: unknown) {
+  await requireGroupCurrency(acc);
+  const c = await DpmsCurrency.findOne({ tenant: tenant(), code: String(code).toUpperCase() }).lean();
+  if (!c) throw httpError("Currency not found", 404);
+  if (c.verified) throw httpError("Already verified", 409);
+  if (c.addedByEmail === acc.principal.email) {
+    await denied(acc, "data.self_verify_currency", { code: c.code });
+    throw httpError("Whoever added a currency can't verify it. Another person must.", 403);
+  }
+  const why = reasonOf(reason);
+  await DpmsCurrency.updateOne({ _id: c._id, verified: false }, { $set: { verified: true, verifiedByEmail: acc.principal.email } });
+  await dataAudit(acc, "currency.verified", "currency", String(c._id), { verified: false }, { code: c.code, exponent: c.exponent, verified: true }, why);
+  return { verified: c.code };
 }
 
 /**

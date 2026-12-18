@@ -117,5 +117,10 @@ if (up.edited.length) console.log(`Left as their editors made them (add by hand 
 // invented: rates are entered by a person, with their source.
 const { ensureDataDefaults } = await import("../services/dpms/data/registry.js");
 await ensureDataDefaults();
+// Task 04B: Task 04A's row states become commit sequences (atomic visibility); idempotent.
+const { migrateLegacyObservations, recoverCommits } = await import("../services/dpms/data/commit.js");
+const moved = await migrateLegacyObservations();
+if (moved.batches || moved.rows) console.log(`Moved ${moved.rows} collected value(s) in ${moved.batches} batch(es) to commit sequences.`);
+await recoverCommits();
 console.log(`Done. Group "${group.name}" is ready; the first sync fills in the companies, departments and people.`);
 await mongoose.disconnect();
