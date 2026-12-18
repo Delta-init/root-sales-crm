@@ -17,6 +17,7 @@ import callRoutes from "./callRoutes.js";
 import cseRoutes from "./cseRoutes.js";
 import commissionPlanRoutes from "./commissionPlanRoutes.js";
 import backupRoutes from "./backupRoutes.js";
+import emailLogRoutes from "./emailLogRoutes.js";
 import salesTvRoutes from "./salesTvRoutes.js";
 import managerTvRoutes from "./managerTvRoutes.js";
 import tvHideRoutes from "./tvHideRoutes.js";
@@ -61,6 +62,7 @@ router.use("/meetings-booked", bookedMeetingsRoutes);
 router.use("/commission-plans", commissionPlanRoutes);
 // Every portal's database, into R2 twice a day (2026-10-16).
 router.use("/backups", backupRoutes);
+router.use("/email-logs", emailLogRoutes);
 // Sales TV: Dubai Sales, Draw and Remote on one screen (2026-10-20) — root admins here,
 // and the open copy for the office TVs under /public (no sign-in, no emails).
 router.use("/sales-tv", salesTvRoutes);

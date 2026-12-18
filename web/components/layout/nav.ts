@@ -8,7 +8,7 @@
  */
 import type { LucideIcon } from "lucide-react";
 import {
-  ArrowRightLeft, BarChart3, CalendarDays, ClipboardCheck, ClipboardList, Coins, Columns2, DatabaseBackup, FileBarChart, Gauge, Gift, GraduationCap, Headset, Images, Inbox, LayoutGrid, Mic, Phone, MonitorPlay, MonitorUp, Shuffle, Tv, Users2,
+  ArrowRightLeft, BarChart3, CalendarDays, ClipboardCheck, ClipboardList, Coins, Columns2, DatabaseBackup, FileBarChart, Gauge, Gift, GraduationCap, Headset, Images, Inbox, LayoutGrid, Mail, Mic, Phone, MonitorPlay, MonitorUp, Shuffle, Tv, Users2,
   WalletCards,
 } from "lucide-react";
 
@@ -100,6 +100,8 @@ export const NAV: NavItem[] = [
   { href: "/users", label: "Users", icon: Users2, rootOnly: true },
   // Every portal's database into R2, twice a day (2026-10-16). Root admins only.
   { href: "/backups", label: "Backups", icon: DatabaseBackup, rootOnly: true },
+  // The Root portal's own sent mail: sign-in codes and backup alerts (2026-12-18). Root admins only.
+  { href: "/email-logs", label: "Email logs", icon: Mail, rootOnly: true },
   /* Not root-only. It began that way, on the reasoning that a staff timetable
      is nobody's business by default — booking changed that. The people who
      need an hour with a mentor are the people doing the work, and a calendar

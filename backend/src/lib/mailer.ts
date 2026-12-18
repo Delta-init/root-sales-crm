@@ -1,5 +1,6 @@
 import nodemailer, { type Transporter } from "nodemailer";
 import { env } from "../config/env.js";
+import { EmailLog, type IEmailLog } from "../models/EmailLog.js";
 
 /**
  * The portal's mail: sign-in codes, and a backup that did not happen.
@@ -36,6 +37,27 @@ const get = (): Transporter => {
 /** Falls back to the authenticating user when no From header is configured. */
 const from = (): string => env.SMTP_EMAIL_FROM || env.SMTP_USER;
 
+/**
+ * Sends and records (2026-12-18): every message Root sends is logged, sent or failed. A failure to write the log
+ * never stops the mail, and the send's own error is still thrown to the caller as before.
+ */
+async function sendLogged(kind: IEmailLog["kind"], msg: { to: string[]; subject: string; text: string; html?: string }, logged: { subject: string; body: string }) {
+  const started = Date.now();
+  const entry = { kind, to: msg.to, from: from(), subject: logged.subject, body: logged.body, at: new Date() };
+  if (!isConfigured()) {
+    await EmailLog.create({ ...entry, status: "NOT_CONFIGURED", error: "SMTP isn't configured on this server" }).catch(() => undefined);
+    throw new Error("SMTP isn't configured");
+  }
+  try {
+    const info = await get().sendMail({ from: from(), to: msg.to.join(", "), subject: msg.subject, text: msg.text, ...(msg.html ? { html: msg.html } : {}) });
+    await EmailLog.create({ ...entry, status: "SENT", messageId: String(info?.messageId ?? ""), durationMs: Date.now() - started }).catch(() => undefined);
+  } catch (e) {
+    const error = String((e as Error)?.message ?? e).replace(String(env.SMTP_PASS || "\u0000"), "…").slice(0, 500);
+    await EmailLog.create({ ...entry, status: "FAILED", error, durationMs: Date.now() - started }).catch(() => undefined);
+    throw e;
+  }
+}
+
 export const mailer = {
   isConfigured,
 
@@ -47,9 +69,9 @@ export const mailer = {
    * message to find six digits is a worse version of the same thing.
    */
   async sendLoginCode(to: string, code: string, minutes: number): Promise<void> {
-    await get().sendMail({
-      from: from(),
-      to,
+    // The code is a secret: the log keeps the subject with it masked, and no body.
+    await sendLogged("LOGIN_CODE", {
+      to: [to],
       subject: `${code} is your Root portal sign-in code`,
       text: [
         `Your sign-in code is ${code}.`,
@@ -70,11 +92,11 @@ export const mailer = {
           </p>
         </div>
       `,
-    });
+    }, { subject: "•••••• is your Root portal sign-in code", body: "" });
   },
 
   /** A portal's backup failed or could not run (2026-10-16). Plain text: it is read on a phone. */
   async sendBackupAlert(to: string[], subject: string, text: string): Promise<void> {
-    await get().sendMail({ from: from(), to: to.join(", "), subject, text });
+    await sendLogged("BACKUP_ALERT", { to, subject, text }, { subject, body: text });
   },
 };
