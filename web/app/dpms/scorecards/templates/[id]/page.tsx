@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Notice, PageHeader, QueryState, selectClass } from "@/components/dpms/parts";
 import { dubaiToday, get, showValue, when, type AuditEvent, type Me } from "@/components/dpms/api";
 import { AuditList } from "@/components/dpms/AuditList";
+import { Pager, type Paged } from "@/components/dpms/Pager";
 import { Field, post } from "@/components/dpms/dataParts";
 import { api } from "@/lib/axios";
 import { TemplateBuilder } from "@/components/dpms/scorecardBuilder";
@@ -27,7 +28,8 @@ export default function TemplatePage() {
   const perms = new Set(me.data?.permissions ?? []);
   const mine = (me.data?.principal.email ?? "").toLowerCase();
   const q = useQuery({ queryKey: ["dpms", "sc", "template", id], queryFn: () => get<TemplateDetail>(`/scorecards/templates/${id}`) });
-  const audit = useQuery({ queryKey: ["dpms", "sc", "template", id, "audit"], queryFn: () => get<AuditEvent[]>(`/scorecards/templates/${id}/audit`), enabled: perms.has("template.history") });
+  const [auditPage, setAuditPage] = useState(1);
+  const audit = useQuery({ queryKey: ["dpms", "sc", "template", id, "audit", auditPage], queryFn: () => get<Paged<AuditEvent>>(`/scorecards/templates/${id}/audit`, { page: String(auditPage) }), enabled: perms.has("template.history") });
   const [note, setNote] = useState("");
   const [pub, setPub] = useState({ effectiveFrom: dubaiToday(), reason: "", approvalRef: "", readinessAck: "", historicalApprovalId: "" });
   const [cloneCode, setCloneCode] = useState("");
@@ -127,7 +129,7 @@ export default function TemplatePage() {
       )}
 
       {perms.has("template.history") && audit.data && (
-        <Card><CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-base"><History className="h-4 w-4" />Audit</CardTitle></CardHeader><CardContent><AuditList items={audit.data} compact /></CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-base"><History className="h-4 w-4" />Audit</CardTitle></CardHeader><CardContent><AuditList items={audit.data.items} compact /><Pager data={audit.data} onPage={setAuditPage} /></CardContent></Card>
       )}
     </div>
   );

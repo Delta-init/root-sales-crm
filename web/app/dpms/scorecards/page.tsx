@@ -11,11 +11,12 @@ import { Input } from "@/components/ui/input";
 import { EmptyState, Notice, PageHeader, QueryState, Stat, selectClass } from "@/components/dpms/parts";
 import { dubaiToday, get, when, type AuditEvent, type Me } from "@/components/dpms/api";
 import { AuditList } from "@/components/dpms/AuditList";
+import { Pager } from "@/components/dpms/Pager";
 import { Field, FormCard, post } from "@/components/dpms/dataParts";
 import { cn } from "@/lib/utils";
 import {
   STATE_LABEL, STATE_VARIANT, TEMPLATE_STATUS_VARIANT, dubaiDay, lastDay, targetText, useScWrite,
-  type Assignment, type BulkPreview, type Coverage, type CoverageRow, type Options, type Override, type PlanState, type TemplateRow,
+  type Assignment, type BulkPreview, type Coverage, type CoverageRow, type Options, type Override, type Paged, type PlanState, type TemplateRow,
 } from "@/components/dpms/scorecardApi";
 
 /*
@@ -143,14 +144,15 @@ function LibraryTab({ perms }: { perms: Set<string> }) {
 
 function AssignTab({ perms, email }: { perms: Set<string>; email: string }) {
   const [status, setStatus] = useState("open");
-  const rules = useQuery({ queryKey: ["dpms", "sc", "assignments", status], queryFn: () => get<Assignment[]>("/scorecards/assignments", status === "open" ? {} : { all: "1" }) });
+  const [page, setPage] = useState(1);
+  const rules = useQuery({ queryKey: ["dpms", "sc", "assignments", status, page], queryFn: () => get<Paged<Assignment>>("/scorecards/assignments", status === "open" ? { page: String(page) } : { all: "1", page: String(page) }) });
   const options = useQuery({ queryKey: ["dpms", "sc", "options"], queryFn: () => get<Options>("/scorecards/options") });
   const lib = useQuery({ queryKey: ["dpms", "sc", "templates"], queryFn: () => get<TemplateRow[]>("/scorecards/templates") });
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ templateCode: "", targetType: "DEPARTMENT", targets: "", company: "", role: "PRIMARY", allocationPercent: "", validFrom: dubaiToday(), validTo: "", reason: "", historicalApprovalId: "" });
   const [preview, setPreview] = useState<BulkPreview | null>(null);
   const body = () => ({ ...f, targets: f.targetType === "GROUP" ? [null] : f.targets.split(/[\s,]+/).filter(Boolean), validTo: f.validTo || undefined, company: f.company || undefined, allocationPercent: f.allocationPercent || undefined, historicalApprovalId: f.historicalApprovalId || undefined });
-  const runPreview = useScWrite(async () => { const r = await post("/scorecards/assignments/bulk/preview", body()); setPreview(r.data); return r; }, "Preview ready: nothing has been written");
+  const runPreview = useScWrite(async (changesPage?: number) => { const r = await post("/scorecards/assignments/bulk/preview", { ...body(), changesPage: { page: changesPage ?? 1 } }); setPreview(r.data); return r; }, "Preview ready: nothing has been written");
   const commit = useScWrite(() => post("/scorecards/assignments/bulk", { ...body(), token: preview?.token }), "Assignments recorded", () => { setPreview(null); setOpen(false); rules.refetch(); });
   const [note, setNote] = useState<Record<string, string>>({});
   const decide = useScWrite((x: { id: string; decision: string }) => post(`/scorecards/assignments/${x.id}/decide`, { decision: x.decision, note: note[x.id] ?? "" }), "Decision recorded", () => rules.refetch());
@@ -177,7 +179,7 @@ function AssignTab({ perms, email }: { perms: Set<string>; email: string }) {
           </div>
           <div className="mt-3 flex gap-2"><Button size="sm" variant="outline" disabled={runPreview.isPending} onClick={() => runPreview.mutate(undefined)}>Preview who it reaches</Button>
             {preview && <Button size="sm" disabled={commit.isPending || preview.refused.length > 0 || preview.conflicts.length > 0} onClick={() => commit.mutate(undefined)}>Record {preview.willCreate} assignment{preview.willCreate === 1 ? "" : "s"}</Button>}</div>
-          {preview && <BulkPreviewView p={preview} />}
+          {preview && <BulkPreviewView p={preview} onPage={(n) => runPreview.mutate(n)} />}
         </div>
         </FormCard>
       )}
@@ -187,11 +189,11 @@ function AssignTab({ perms, email }: { perms: Set<string>; email: string }) {
             {perms.has("assignment.assign") && <Button size="sm" onClick={() => setOpen(true)}>Assign</Button>}</div></CardHeader>
         <CardContent>
           <QueryState query={rules} what="the assignment rules" retry={() => rules.refetch()} />
-          {rules.data && !rules.data.length && <EmptyState title="No assignment rules">Assign a published template to a person, team, designation, department, company or the group.</EmptyState>}
-          {rules.data && rules.data.length > 0 && (
+          {rules.data && !rules.data.items.length && <EmptyState title="No assignment rules">Assign a published template to a person, team, designation, department, company or the group.</EmptyState>}
+          {rules.data && rules.data.items.length > 0 && (
             <div className="overflow-x-auto"><table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="py-2 pr-3 font-normal">Rule</th><th className="py-2 pr-3 font-normal">Target</th><th className="py-2 pr-3 font-normal">Template</th><th className="py-2 pr-3 font-normal">Days</th><th className="py-2 pr-3 font-normal">Recorded · approved</th><th className="py-2 pr-3 font-normal">Status</th></tr></thead>
-              <tbody>{rules.data.map((a) => (
+              <tbody>{rules.data.items.map((a) => (
                 <tr key={a._id} className="border-b align-top last:border-0">
                   <td className="py-2 pr-3"><span className="font-mono text-xs">{a.versionId}</span><div className="text-xs text-muted-foreground">{a.mode.toLowerCase()}{a.bulkId && ` · ${a.bulkId}`}</div></td>
                   <td className="py-2 pr-3 text-xs">{a.targetType.toLowerCase()}: {a.targetLabel}</td>
@@ -209,13 +211,14 @@ function AssignTab({ perms, email }: { perms: Set<string>; email: string }) {
                 </tr>))}</tbody>
             </table></div>
           )}
+          <Pager data={rules.data} onPage={setPage} />
         </CardContent>
       </Card>
     </div>
   );
 }
 
-function BulkPreviewView({ p }: { p: BulkPreview }) {
+function BulkPreviewView({ p, onPage }: { p: BulkPreview; onPage: (page: number) => void }) {
   return (
     <div className="mt-4 space-y-3 border-t pt-3">
       <div className="flex flex-wrap gap-2 text-xs">
@@ -227,20 +230,22 @@ function BulkPreviewView({ p }: { p: BulkPreview }) {
       {p.conflicts.length > 0 && <div className="text-xs text-destructive">{p.conflicts.map((c, i) => <div key={i}>{c.label} already has {c.existing} ({c.templateCode})</div>)}</div>}
       <div className="max-h-72 overflow-auto"><table className="w-full text-xs">
         <thead><tr className="border-b text-left text-muted-foreground"><th className="py-1 font-normal">Person</th><th className="py-1 font-normal">Before</th><th className="py-1 font-normal">After</th><th className="py-1 font-normal">Why</th></tr></thead>
-        <tbody>{p.changes.slice(0, 300).map((c) => <tr key={c.employee} className="border-b last:border-0"><td className="py-1">{c.name} <span className="text-muted-foreground">{c.code}</span></td><td className="py-1"><Badge variant={STATE_VARIANT[c.before]}>{STATE_LABEL[c.before]}</Badge> {c.templateBefore}</td><td className="py-1"><Badge variant={STATE_VARIANT[c.after]}>{STATE_LABEL[c.after]}</Badge> {c.templateAfter}</td><td className="py-1 text-muted-foreground">{c.reasons.join("; ")}</td></tr>)}</tbody>
-      </table>{p.changes.length > 300 && <p className="pt-1 text-xs text-muted-foreground">Showing 300 of {p.changes.length}.</p>}</div>
+        <tbody>{p.changes.items.map((c) => <tr key={c.employee} className="border-b last:border-0"><td className="py-1">{c.name} <span className="text-muted-foreground">{c.code}</span></td><td className="py-1"><Badge variant={STATE_VARIANT[c.before]}>{STATE_LABEL[c.before]}</Badge> {c.templateBefore}</td><td className="py-1"><Badge variant={STATE_VARIANT[c.after]}>{STATE_LABEL[c.after]}</Badge> {c.templateAfter}</td><td className="py-1 text-muted-foreground">{c.reasons.join("; ")}</td></tr>)}</tbody>
+      </table><Pager data={p.changes} onPage={onPage} /></div>
     </div>
   );
 }
 
+const LIST_STATE = { conflicts: "CONFLICT", unassigned: "UNASSIGNED", blocked: "BLOCKED", excluded: "EXCLUDED", provisional: "PROVISIONAL" } as const;
 function CoverageTab({ period }: { period: { from: string; to: string } }) {
-  const cov = useCoverage(period);
   const [which, setWhich] = useState<"conflicts" | "unassigned" | "blocked" | "excluded" | "provisional">("conflicts");
-  const rows: CoverageRow[] = cov.data?.[which] ?? [];
+  const [page, setPage] = useState(1);
+  const cov = useQuery({ queryKey: ["dpms", "sc", "coverage", period, which, page], queryFn: () => get<Coverage>("/scorecards/coverage", { ...period, state: LIST_STATE[which], page: String(page) }) });
+  const rows: CoverageRow[] = cov.data?.[which].items ?? [];
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between pb-2"><CardTitle className="text-base">People who need action</CardTitle>
-        <select className={selectClass} value={which} onChange={(e) => setWhich(e.target.value as typeof which)} aria-label="List">{(["conflicts", "unassigned", "blocked", "excluded", "provisional"] as const).map((w) => <option key={w} value={w}>{w} ({cov.data?.[w].length ?? 0})</option>)}</select></CardHeader>
+        <select className={selectClass} value={which} onChange={(e) => { setWhich(e.target.value as typeof which); setPage(1); }} aria-label="List">{(["conflicts", "unassigned", "blocked", "excluded", "provisional"] as const).map((w) => <option key={w} value={w}>{w} ({cov.data?.[w].total ?? 0})</option>)}</select></CardHeader>
       <CardContent>
         <QueryState query={cov} what="coverage" retry={() => cov.refetch()} />
         {cov.data && !rows.length && <EmptyState title={`No ${which}`}>Nobody in this period is {which === "conflicts" ? "in conflict" : which}.</EmptyState>}
@@ -256,13 +261,15 @@ function CoverageTab({ period }: { period: { from: string; to: string } }) {
               </tr>))}</tbody>
           </table></div>
         )}
+        <Pager data={cov.data?.[which]} onPage={setPage} />
       </CardContent>
     </Card>
   );
 }
 
 function OverridesTab({ perms, email }: { perms: Set<string>; email: string }) {
-  const list = useQuery({ queryKey: ["dpms", "sc", "overrides"], queryFn: () => get<Override[]>("/scorecards/overrides") });
+  const [page, setPage] = useState(1);
+  const list = useQuery({ queryKey: ["dpms", "sc", "overrides", page], queryFn: () => get<Paged<Override>>("/scorecards/overrides", { page: String(page) }) });
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ layer: "EMPLOYEE", target: "", templateCode: "", kind: "TARGET", kpi: "", type: "FIXED", value: "", cats: "", items: "", validFrom: dubaiToday(), validTo: "", reason: "" });
   const request = useScWrite(() => {
@@ -307,11 +314,11 @@ function OverridesTab({ perms, email }: { perms: Set<string>; email: string }) {
         <CardHeader className="flex-row items-center justify-between pb-2"><CardTitle className="text-base">Target and weight overrides</CardTitle>{perms.has("override.manage") && <Button size="sm" onClick={() => setOpen(true)}>Request an override</Button>}</CardHeader>
         <CardContent>
           <QueryState query={list} what="the overrides" retry={() => list.refetch()} />
-          {list.data && !list.data.length && <EmptyState title="No overrides">Plans use the template&apos;s and the KPI&apos;s published values.</EmptyState>}
-          {list.data && list.data.length > 0 && (
+          {list.data && !list.data.items.length && <EmptyState title="No overrides">Plans use the template&apos;s and the KPI&apos;s published values.</EmptyState>}
+          {list.data && list.data.items.length > 0 && (
             <div className="overflow-x-auto"><table className="w-full text-sm">
               <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="py-2 pr-3 font-normal">Override</th><th className="py-2 pr-3 font-normal">For</th><th className="py-2 pr-3 font-normal">Changes</th><th className="py-2 pr-3 font-normal">Days</th><th className="py-2 pr-3 font-normal">Requested · approved</th><th className="py-2 pr-3 font-normal">Status</th></tr></thead>
-              <tbody>{list.data.map((o) => (
+              <tbody>{list.data.items.map((o) => (
                 <tr key={o._id} className="border-b align-top last:border-0">
                   <td className="py-2 pr-3 font-mono text-xs">{o.versionId}</td>
                   <td className="py-2 pr-3 text-xs">{o.layer.toLowerCase()}: {o.targetLabel}<div className="font-mono text-muted-foreground">{o.templateCode}</div></td>
@@ -326,6 +333,7 @@ function OverridesTab({ perms, email }: { perms: Set<string>; email: string }) {
                 </tr>))}</tbody>
             </table></div>
           )}
+          <Pager data={list.data} onPage={setPage} />
         </CardContent>
       </Card>
     </div>
@@ -352,11 +360,12 @@ function ReviewTab() {
 }
 
 function HistoryTab({ perms }: { perms: Set<string> }) {
-  const audit = useQuery({ queryKey: ["dpms", "sc", "audit"], queryFn: () => get<AuditEvent[]>("/scorecards/audit"), enabled: perms.has("template.history") });
+  const [page, setPage] = useState(1);
+  const audit = useQuery({ queryKey: ["dpms", "sc", "audit", page], queryFn: () => get<Paged<AuditEvent>>("/scorecards/audit", { page: String(page) }), enabled: perms.has("template.history") });
   if (!perms.has("template.history")) return <EmptyState title="Plan history needs its permission">Ask for template history access.</EmptyState>;
   return (
     <Card><CardHeader className="pb-2"><CardTitle className="text-base">Templates, assignments, overrides and frozen plans: audit</CardTitle></CardHeader>
-      <CardContent><QueryState query={audit} what="the history" retry={() => audit.refetch()} />{audit.data && <AuditList items={audit.data} />}</CardContent>
+      <CardContent><QueryState query={audit} what="the history" retry={() => audit.refetch()} />{audit.data && <><AuditList items={audit.data.items} /><Pager data={audit.data} onPage={setPage} /></>}</CardContent>
     </Card>
   );
 }

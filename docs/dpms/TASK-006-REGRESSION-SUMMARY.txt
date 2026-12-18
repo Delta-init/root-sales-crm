@@ -44,6 +44,6 @@ Type-checks: backend (bunx tsc --noEmit -p .) clean; web (npx tsc --noEmit -p .)
    traffic-lead-detail-check exit=0 47/47 passed
    tv-media-check exit=0 30/30 checks passed
 
-Result: 40 suites; 38 pass (4,735 checks). The 2 failures are the known pre-DPMS ones (DEP-09), unchanged since Task 01:
+Result: 40 suites; 38 pass. Corrected in the Task 06 review (A7): the per-suite lines above total 3,323 checks run, 3,320 passed, 3,114 in the 38 passing suites (the earlier "4,735 checks" was wrong). The 2 failures are the known pre-DPMS ones (DEP-09), unchanged since Task 01:
    commission-engine 165/167 and crm-commission 41/42 ("Banglore" fixture rows; code from before DPMS, commit 5360008).
 New this task: dpms-scorecard-check, 168/168. Every earlier DPMS suite is unchanged in count and passes (dpms 207, dpms-access 169, dpms-settings 206, dpms-data 212, dpms-data04b 114, dpms-data-scale 20, dpms-kpi 204).

@@ -10,7 +10,7 @@ import { DpmsAudit } from "../../../models/dpms/syncModels.js";
 import { DpmsPlanAssignment, DpmsPlanOverride, DpmsPlanSnapshot, DpmsTemplateVersion } from "../../../models/dpms/scorecardModels.js";
 import { DAY, httpError, isId, reasonOf, startOfDubaiDay, tenant } from "../data/common.js";
 import { consumeHistorical, releaseHistorical } from "../approvals.js";
-import { OrgAt, audit as auditOf, covers, oidOf, scopeQuery, todayStart, type ScopeRef } from "./common.js";
+import { OrgAt, audit as auditOf, covers, oidOf, pageOf, paged, scopeQuery, todayStart, type ScopeRef } from "./common.js";
 import { PlanContext, resolveEmployee, resolveUnit, PLAN_STATES, type Period, type ResolvedPlan } from "./resolve.js";
 
 export function periodOf(q: { from?: unknown; to?: unknown }): Period {
@@ -25,30 +25,64 @@ async function employeeScope(employee: string, at: Date): Promise<ScopeRef> {
   const a = await DpmsAssignment.findOne({ tenant: tenant(), employee: oidOf(employee), supersededAt: null, validFrom: { $lte: at } }).sort({ validFrom: -1 }).lean();
   return { company: a ? String(a.company) : null, department: a?.department ? String(a.department) : null, employee };
 }
-async function requirePlan(acc: Access, employee: string, at: Date) {
-  const scope = await employeeScope(employee, at);
-  if (await covers(acc, "plan.view", scope, at)) return scope;
-  await denied(acc, "plan.view", { employee }).catch(() => undefined);
+
+/**
+ * Historical permission (correction A6). A reader may see a person's plan for a period when they covered the person
+ * on some day of it: where the person sat then (company, department), at that date, not where they sit today. A
+ * transfer doesn't take a period away from the department it was spent in, nor give the new department the days
+ * before it. Self and employee-scoped grants cover the person throughout.
+ */
+interface Slice { from: Date; to: Date; company: string; department: string | null }
+async function slicesOf(employee: string, period: Period): Promise<Slice[]> {
+  const from = startOfDubaiDay(period.from), to = new Date(startOfDubaiDay(period.to).getTime() + 86_400_000);
+  const rows = await DpmsAssignment.find({ tenant: tenant(), employee: oidOf(employee), primary: true, supersededAt: null, validFrom: { $lt: to }, $or: [{ validTo: null }, { validTo: { $gt: from } }] }).sort({ validFrom: 1 }).lean();
+  return rows.map((r) => ({ from: r.validFrom < from ? from : r.validFrom, to: r.validTo && r.validTo < to ? r.validTo : to, company: String(r.company), department: r.department ? String(r.department) : null }));
+}
+const sliceCovered = (acc: Access, permission: string, employee: string, s: { from: Date; company: string | null; department: string | null }) =>
+  covers(acc, permission, { company: s.company, department: s.department, employee: null }, s.from).then(async (ok) => ok || (await covers(acc, permission, { company: null, department: null, employee }, s.from)));
+async function requirePlan(acc: Access, employee: string, period: Period, slices?: { from: Date; company: string | null; department: string | null }[]) {
+  const xs = slices ?? (await slicesOf(employee, period));
+  const covered: boolean[] = [];
+  for (const s of xs) covered.push(await sliceCovered(acc, "plan.view", employee, s));
+  if (covered.some(Boolean) || (!xs.length && (await covers(acc, "plan.view", await employeeScope(employee, startOfDubaiDay(period.from)), startOfDubaiDay(period.from))))) return;
+  await denied(acc, "plan.view", { employee, period: `${period.from} to ${period.to}` }).catch(() => undefined);
   throw httpError("Not found", 404);
 }
+/** Hides the segments of a plan spent outside the reader's scope; the hash still names the whole plan. */
+async function redact(acc: Access, plan: ResolvedPlan): Promise<ResolvedPlan & { redactedSegments: number }> {
+  if (acc.bypass || acc.hasGroup("plan.view")) return { ...plan, redactedSegments: 0 };
+  let n = 0;
+  const segments = [];
+  for (const sg of plan.segments) {
+    const ok = sg.org ? await sliceCovered(acc, "plan.view", plan.subject, { from: startOfDubaiDay(sg.from), company: sg.org.company, department: sg.org.department }) : true;
+    if (ok) { segments.push(sg); continue; }
+    n++;
+    segments.push({ ...sg, org: null, policyKey: null, candidates: [], shadowed: [], plans: [], reasons: ["Spent outside your scope: hidden"], redacted: true });
+  }
+  return { ...plan, segments, redactedSegments: n };
+}
 
-/** One person's plan for a period, with the rules, overrides and frozen plans behind it. */
+/** One person's plan for a period, with the rules, overrides and frozen plans behind it (each list paged, A5). */
 export async function employeePlan(acc: Access, employeeId: string, q: { from?: unknown; to?: unknown; knownAt?: unknown }) {
   if (!isId(employeeId)) throw httpError("Not found", 404);
   const period = periodOf(q);
-  await requirePlan(acc, employeeId, startOfDubaiDay(period.from));
+  await requirePlan(acc, employeeId, period);
   const emp = await DpmsEmployee.findOne({ _id: employeeId, tenant: tenant() }).lean();
   if (!emp) throw httpError("Not found", 404);
   const knownAt = q.knownAt ? new Date(String(q.knownAt)) : null;
   const ctx = await new PlanContext(period, { knownAt: knownAt && !Number.isNaN(knownAt.getTime()) ? knownAt : null }).load([employeeId]);
   const plan = await resolveEmployee(ctx, emp);
   const ruleIds = plan.references.assignmentRules;
-  const [rules, overrides, snapshots] = await Promise.all([
-    DpmsPlanAssignment.find({ tenant: tenant(), $or: [{ versionId: { $in: ruleIds } }, { targetType: "EMPLOYEE", target: emp._id }] }).sort({ recordedAt: -1 }).limit(100).lean(),
-    DpmsPlanOverride.find({ tenant: tenant(), $or: [{ versionId: { $in: plan.references.overrides } }, { layer: "EMPLOYEE", target: emp._id }] }).sort({ recordedAt: -1 }).limit(100).lean(),
-    DpmsPlanSnapshot.find({ tenant: tenant(), subject: emp._id }).sort({ createdAt: -1 }).limit(50).select("-plan").lean(),
+  const pg = pageOf(q as Record<string, unknown>, 20);
+  const rf = { tenant: tenant(), $or: [{ versionId: { $in: ruleIds } }, { targetType: "EMPLOYEE", target: emp._id }] };
+  const of = { tenant: tenant(), $or: [{ versionId: { $in: plan.references.overrides } }, { layer: "EMPLOYEE", target: emp._id }] };
+  const sf = { tenant: tenant(), subject: emp._id };
+  const [rules, rulesTotal, overrides, overridesTotal, snapshots, snapshotsTotal] = await Promise.all([
+    DpmsPlanAssignment.find(rf).sort({ recordedAt: -1 }).skip(pg.skip).limit(pg.pageSize).lean(), DpmsPlanAssignment.countDocuments(rf),
+    DpmsPlanOverride.find(of).sort({ recordedAt: -1 }).skip(pg.skip).limit(pg.pageSize).lean(), DpmsPlanOverride.countDocuments(of),
+    DpmsPlanSnapshot.find(sf).sort({ createdAt: -1 }).skip(pg.skip).limit(pg.pageSize).select("-plan").lean(), DpmsPlanSnapshot.countDocuments(sf),
   ]);
-  return { plan, rules, overrides, snapshots };
+  return { plan: await redact(acc, plan), rules: paged(rules, rulesTotal, pg), overrides: paged(overrides, overridesTotal, pg), snapshots: paged(snapshots, snapshotsTotal, pg) };
 }
 
 export async function unitPlan(acc: Access, unitId: string, q: { from?: unknown; to?: unknown }) {
@@ -66,7 +100,7 @@ export async function unitPlan(acc: Access, unitId: string, q: { from?: unknown;
  * Coverage over the reader's scope for a period: every person with an organization record in it, their plan state,
  * and the lists to act on (conflicts, unassigned, excluded, blocked, provisional). Filtered in the database by scope.
  */
-export async function coverage(acc: Access, q: { from?: unknown; to?: unknown; company?: unknown; department?: unknown; limit?: unknown }) {
+export async function coverage(acc: Access, q: { from?: unknown; to?: unknown; company?: unknown; department?: unknown; state?: unknown; page?: unknown; pageSize?: unknown }) {
   const started = Date.now();
   const period = periodOf(q);
   const org = await new OrgAt().load();
@@ -90,14 +124,18 @@ export async function coverage(acc: Access, q: { from?: unknown; to?: unknown; c
     c[p.state]++;
     byCompany.set(p.company ?? "", c);
   }
-  const limit = Math.min(Number(q.limit) || 200, 2000);
   const row = (p: ResolvedPlan) => ({
     employee: p.subject, name: p.subjectLabel, code: p.employeeCode, company: org.unit(p.company)?.name ?? null, department: org.unit(p.department)?.name ?? null, state: p.state,
     templates: [...new Set(p.segments.flatMap((s) => s.plans.map((x) => x.templateVersionId ?? x.templateCode)))],
     reasons: [...new Set([...p.reasons, ...p.lifecycle.flags, ...p.segments.flatMap((s) => s.reasons)])].slice(0, 8),
     candidates: p.segments.flatMap((s) => s.candidates).slice(0, 6),
   });
-  const list = (s: string) => plans.filter((p) => p.state === s).slice(0, limit).map(row);
+  // Each list a page at a time with its exact total (A5): ?state=CONFLICT&page=2 pages through one of them.
+  const list = (s: string) => {
+    const all = plans.filter((p) => p.state === s).sort((a, b) => a.subjectLabel.localeCompare(b.subjectLabel) || a.subject.localeCompare(b.subject));
+    const pg = pageOf(String(q.state ?? "") === s ? (q as Record<string, unknown>) : {});
+    return paged(all.slice(pg.skip, pg.skip + pg.pageSize).map(row), all.length, pg);
+  };
   const rules = await DpmsPlanAssignment.countDocuments({ tenant: tenant(), status: "ACTIVE", ...(await scopeQuery(acc, "assignment.view", org, { selfField: "target" })) });
   const pending = await DpmsPlanAssignment.countDocuments({ tenant: tenant(), status: "PENDING_APPROVAL", ...(await scopeQuery(acc, "assignment.view", org, { selfField: "target" })) });
   return {
@@ -153,6 +191,8 @@ export async function freezePlan(acc: Access, input: { employee?: unknown; from?
   try {
     const s = await DpmsPlanSnapshot.create({
       tenant: tenant(), snapshotId, subjectType: "EMPLOYEE", subject: emp._id, subjectLabel: emp.name, company: scope.company ? oidOf(scope.company) : null, department: scope.department ? oidOf(scope.department) : null,
+      scopeCompanies: [...new Set(plan.segments.map((g) => g.org?.company).filter((x): x is string => !!x))].map(oidOf),
+      scopeDepartments: [...new Set(plan.segments.map((g) => g.org?.department).filter((x): x is string => !!x))].map(oidOf),
       periodFrom: period.from, periodTo: period.to, plan, hash: plan.hash, state: plan.state, knownAt: new Date(plan.knownAt), current: true,
       supersedes: current?.snapshotId ?? "", reason, historicalApprovalId: hist, createdByEmail: acc.principal.email,
     });
@@ -166,18 +206,32 @@ export async function freezePlan(acc: Access, input: { employee?: unknown; from?
   }
 }
 
+/**
+ * A frozen plan is read by who covered the person where the frozen plan says they sat (A6): its own segments, as
+ * frozen, at their dates. A later transfer or reorganization doesn't change who may read an old frozen plan.
+ */
 async function loadSnapshot(acc: Access, id: string) {
   const s = isId(id) ? await DpmsPlanSnapshot.findOne({ _id: id, tenant: tenant() }).lean() : await DpmsPlanSnapshot.findOne({ tenant: tenant(), snapshotId: id }).lean();
   if (!s) throw httpError("Not found", 404);
-  await requirePlan(acc, String(s.subject), startOfDubaiDay(s.periodFrom));
+  const frozen = s.plan as ResolvedPlan;
+  const slices = frozen.segments.filter((g) => g.org).map((g) => ({ from: startOfDubaiDay(g.from), company: g.org!.company, department: g.org!.department }));
+  await requirePlan(acc, String(s.subject), { from: s.periodFrom, to: s.periodTo }, slices.length ? slices : undefined);
   return s;
 }
-export const getSnapshot = loadSnapshot;
+export async function getSnapshot(acc: Access, id: string) {
+  const s = await loadSnapshot(acc, id);
+  return { ...s, plan: await redact(acc, s.plan as ResolvedPlan) };
+}
 export async function listSnapshots(acc: Access, q: Record<string, unknown>) {
   const org = await new OrgAt().load();
-  const filter: Record<string, unknown> = { tenant: tenant(), ...(await scopeQuery(acc, "plan.view", org, { selfField: "subject" })) };
+  const filter: Record<string, unknown> = { tenant: tenant(), $and: [{ $or: [
+    await scopeQuery(acc, "plan.view", org, { selfField: "subject", companyField: "scopeCompanies", departmentField: "scopeDepartments", noGroupWide: true }),
+    await scopeQuery(acc, "plan.view", org, { selfField: "subject", noGroupWide: true }),
+  ] }] };
   if (isId(q.employee)) filter.subject = oidOf(String(q.employee));
-  return DpmsPlanSnapshot.find(filter).sort({ createdAt: -1 }).limit(500).select("-plan").lean();
+  const pg = pageOf(q);
+  const [items, total] = await Promise.all([DpmsPlanSnapshot.find(filter).sort({ createdAt: -1, _id: -1 }).skip(pg.skip).limit(pg.pageSize).select("-plan").lean(), DpmsPlanSnapshot.countDocuments(filter)]);
+  return paged(items, total, pg);
 }
 
 /**
@@ -216,9 +270,14 @@ export async function scorecardAudit(acc: Access, q: Record<string, unknown>) {
   const filter: Record<string, unknown> = { tenant: tenant(), entityType: { $in: ["template", "plan_assignment", "plan_override", "plan_snapshot"] } };
   if (q.entityType) filter.entityType = String(q.entityType);
   if (q.correlation) filter.correlationId = String(q.correlation);
-  const rows = await DpmsAudit.find(filter).sort({ at: -1 }).limit(Math.min(Number(q.limit) || 300, 1000)).lean();
-  if (acc.bypass || acc.hasGroup("template.history")) return rows;
-  // Company-scoped readers: only events whose record is in their scope.
+  const pg = pageOf(q);
+  const page = async (f: Record<string, unknown>) => {
+    const [items, total] = await Promise.all([DpmsAudit.find(f).sort({ at: -1, _id: -1 }).skip(pg.skip).limit(pg.pageSize).lean(), DpmsAudit.countDocuments(f)]);
+    return paged(items, total, pg);
+  };
+  if (acc.bypass || acc.hasGroup("template.history")) return page(filter);
+  // Company-scoped readers: only events whose record is in their scope, filtered in the database so the page and the
+  // total are exact (A5).
   const org = await new OrgAt().load();
   const scope = await scopeQuery(acc, "template.history", org);
   const [a, o, s] = await Promise.all([
@@ -227,5 +286,5 @@ export async function scorecardAudit(acc: Access, q: Record<string, unknown>) {
   const ok = new Set([...a, ...o, ...s].map(String));
   const tpl = await DpmsTemplateVersion.find({ tenant: tenant() }).select("_id ownerScopeType ownerScope").lean();
   for (const t of tpl) if (await covers(acc, "template.history", t.ownerScopeType === "GROUP" || !t.ownerScope ? { company: null, department: null } : t.ownerScopeType === "COMPANY" ? { company: String(t.ownerScope), department: null } : { company: null, department: String(t.ownerScope) })) ok.add(String(t._id));
-  return rows.filter((r) => ok.has(String(r.entityId)));
+  return page({ ...filter, entityId: { $in: [...ok] } });
 }

@@ -48,6 +48,7 @@ export default function EmployeePlanPage() {
           Joined {p.lifecycle.joiningDate ?? "unknown"} · status {p.lifecycle.employmentStatus ?? "unknown"} · organization records from {p.lifecycle.coverageFrom ?? "unknown"}. {[...p.reasons, ...p.lifecycle.flags].join(" · ")}
         </Notice>
       )}
+      {!!p?.redactedSegments && <Notice icon={UserRound} title="Part of this period is outside your scope">This person spent {p.redactedSegments} part(s) of the period in a company or department you don&apos;t cover. Those days are hidden; who covered them then sees them.</Notice>}
       {p?.segments.map((s, i) => (
         <Card key={i}>
           <CardHeader className="pb-2"><CardTitle className="flex flex-wrap items-center gap-2 text-base">{s.from} to {s.to} <span className="text-xs font-normal text-muted-foreground">{s.days} days{s.share && ` · share ${s.share}`}{s.belowMinimumDays && " · below the template's minimum days"} · policy {s.policyKey ?? "—"}</span><Badge variant={STATE_VARIANT[s.state]}>{STATE_LABEL[s.state]}</Badge></CardTitle></CardHeader>
@@ -83,7 +84,7 @@ export default function EmployeePlanPage() {
         <Card><CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-base"><Camera className="h-4 w-4" />Frozen plans</CardTitle></CardHeader>
           <CardContent className="space-y-3 text-sm">
             <p className="text-xs text-muted-foreground">A frozen plan cites every version it came from. It never changes and is never replaced silently: re-freezing supersedes it explicitly, and for a period that has ended needs a verified historical-change approval.</p>
-            {q.data.snapshots.map((s) => (
+            {q.data.snapshots.items.map((s) => (
               <div key={s.snapshotId} className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 last:border-0">
                 <div><span className="font-mono text-xs">{s.snapshotId}</span> {s.periodFrom?.slice?.(0, 10)} <Badge variant={s.current ? "success" : "secondary"}>{s.current ? "current" : `superseded by ${s.supersededBy}`}</Badge><div className="text-xs text-muted-foreground">{when(s.createdAt)} · {s.reason} · hash {s.hash.slice(0, 12)}…</div>
                   {repro[s.snapshotId] && <div className={repro[s.snapshotId].reproduces ? "text-xs text-emerald-400" : "text-xs text-destructive"}>{repro[s.snapshotId].reproduces ? "Reproduces exactly from the records as they were known." : `Differs: ${repro[s.snapshotId].differences.join("; ")}`}{repro[s.snapshotId].wouldDifferToday && <span className="text-muted-foreground"> Resolved today it would differ ({repro[s.snapshotId].todayDifferences.join("; ")}); the frozen plan stands.</span>}</div>}</div>
@@ -93,7 +94,7 @@ export default function EmployeePlanPage() {
             {perms.has("assignment.assign") && (
               <div className="flex flex-wrap items-end gap-2"><Field label="Reason (10+ characters)"><Input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
                 <Button size="sm" onClick={() => freeze.mutate(false)}>Freeze this plan</Button>
-                {q.data.snapshots.some((s) => s.current) && <Button size="sm" variant="outline" onClick={() => freeze.mutate(true)}>Supersede the frozen plan</Button>}</div>
+                {q.data.snapshots.items.some((s) => s.current) && <Button size="sm" variant="outline" onClick={() => freeze.mutate(true)}>Supersede the frozen plan</Button>}</div>
             )}
           </CardContent>
         </Card>

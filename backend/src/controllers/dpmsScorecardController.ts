@@ -54,7 +54,7 @@ export const reviewTemplateH = handle("Review recorded", (req) => T.reviewTempla
 export const publishTemplateH = handle("Template published", (req) => T.publishTemplate(accOf(req), id(req), body(req)));
 export const retireTemplateH = handle("Template retired", (req) => T.retireTemplate(accOf(req), id(req), body(req)));
 export const compareTemplatesH = handle("Comparison", (req) => T.compareTemplates(accOf(req), String(q(req).a ?? ""), String(q(req).b ?? "")));
-export const templateAuditH = handle("Template audit", (req) => T.templateAudit(accOf(req), id(req)));
+export const templateAuditH = handle("Template audit", (req) => T.templateAudit(accOf(req), id(req), req.query as Record<string, unknown>));
 export const seedDemoTemplatesH = handle("Demonstration templates", (req) => seedTemplateDemonstrations(accOf(req)));
 
 export const listAssignmentsH = handle("Assignments", (req) => A.listAssignments(accOf(req), q(req)));

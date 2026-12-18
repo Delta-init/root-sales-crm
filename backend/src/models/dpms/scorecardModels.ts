@@ -195,9 +195,17 @@ export interface IDpmsPlanAssignment {
   role: "PRIMARY" | "ADDITIONAL";
   /** ADDITIONAL only: the share of the person's assessment (percent, exact decimal string). The primary plan keeps the rest. */
   allocationPercent: string | null;
+  /**
+   * ADDITIONAL only (correction A4): metrics this responsibility may share with the person's other plans. Two of a
+   * person's responsibilities reading the same metric would credit the same business result twice: that blocks the
+   * plan unless the metric is listed here, and so approved with the assignment.
+   */
+  sharedMetrics: string[];
   validFrom: Date; validTo: Date | null;
   mode: "MANUAL" | "BULK";
   bulkId: string;
+  /** Written by a bulk batch (Task 06 correction A1): visible only once the batch is committed, all rows at once. */
+  batched: boolean;
   status: (typeof ASSIGNMENT_STATUSES)[number];
   reason: string; historicalApprovalId: string;
   createdByEmail: string; recordedAt: Date;
@@ -223,10 +231,12 @@ const assignmentSchema = new Schema<IDpmsPlanAssignment>(
     templateLevel: { type: String, enum: ASSESSMENT_LEVELS, required: true },
     role: { type: String, enum: ["PRIMARY", "ADDITIONAL"], default: "PRIMARY" },
     allocationPercent: { type: String, default: null },
+    sharedMetrics: { type: [String], default: [] },
     validFrom: { type: Date, required: true },
     validTo: { type: Date, default: null },
     mode: { type: String, enum: ["MANUAL", "BULK"], default: "MANUAL" },
     bulkId: { type: String, default: "" },
+    batched: { type: Boolean, default: false },
     status: { type: String, enum: ASSIGNMENT_STATUSES, required: true },
     reason: { type: String, default: "", maxlength: 1000 },
     historicalApprovalId: { type: String, default: "" },
@@ -260,6 +270,46 @@ for (const op of ["deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "
 assignmentSchema.pre("updateOne", closingOnly("Assignment"));
 assignmentSchema.pre("save", function (next) { if (!this.isNew) return next(refuse("Assignment records are never edited")); next(); });
 export const DpmsPlanAssignment = mongoose.model<IDpmsPlanAssignment>("DpmsPlanAssignment", assignmentSchema);
+
+/* ── Bulk batches ─────────────────────────────────────────────────────────── */
+
+/**
+ * A bulk assignment's commit record (Task 06 correction A1). Its rows are written first, then this one document is
+ * switched from STAGED to COMMITTED: that single write is the instant the whole batch becomes visible, so a reader
+ * sees all of it or none of it, and an interrupted batch (still STAGED) is never read. Recovery rolls back a STAGED
+ * batch left behind by a crash, and finishes a COMMITTED one whose rows weren't stamped yet.
+ */
+export const ASSIGNMENT_BATCH_STATUSES = ["STAGED", "COMMITTED", "ROLLED_BACK"] as const;
+export interface IDpmsAssignmentBatch {
+  _id: Types.ObjectId; tenant: string; bulkId: string;
+  status: (typeof ASSIGNMENT_BATCH_STATUSES)[number];
+  rows: number; templateCode: string; targetType: string;
+  createdByEmail: string; stagedAt: Date; committedAt: Date | null; finalisedAt: Date | null; rolledBackAt: Date | null; rollbackReason: string;
+  createdAt: Date; updatedAt: Date;
+}
+const batchSchema = new Schema<IDpmsAssignmentBatch>(
+  {
+    tenant: { type: String, required: true },
+    bulkId: { type: String, required: true },
+    status: { type: String, enum: ASSIGNMENT_BATCH_STATUSES, required: true },
+    rows: { type: Number, default: 0 },
+    templateCode: { type: String, default: "" },
+    targetType: { type: String, default: "" },
+    createdByEmail: { type: String, required: true },
+    stagedAt: { type: Date, required: true },
+    committedAt: { type: Date, default: null },
+    finalisedAt: { type: Date, default: null },
+    rolledBackAt: { type: Date, default: null },
+    rollbackReason: { type: String, default: "" },
+  },
+  { timestamps: true, versionKey: false, collection: "dpms_assignment_batches" }
+);
+batchSchema.index({ tenant: 1, bulkId: 1 }, { unique: true });
+batchSchema.index({ tenant: 1, status: 1, committedAt: 1 });
+for (const op of ["deleteOne", "deleteMany", "findOneAndDelete", "replaceOne"] as const) {
+  batchSchema.pre(op as "deleteOne", function (next) { next(refuse("Batch records are kept for history")); });
+}
+export const DpmsAssignmentBatch = mongoose.model<IDpmsAssignmentBatch>("DpmsAssignmentBatch", batchSchema);
 
 /* ── Overrides ────────────────────────────────────────────────────────────── */
 
@@ -337,6 +387,8 @@ export interface IDpmsPlanSnapshot {
   _id: Types.ObjectId; tenant: string; snapshotId: string;
   subjectType: "EMPLOYEE" | "UNIT"; subject: Types.ObjectId; subjectLabel: string;
   company: Types.ObjectId | null; department: Types.ObjectId | null;
+  /** Every company and department the person sat in during the period (A6): who may read it, historically. */
+  scopeCompanies: Types.ObjectId[]; scopeDepartments: Types.ObjectId[];
   periodFrom: string; periodTo: string;
   /** The resolved plan as it stood, with every reference it came from. */
   plan: unknown; hash: string; state: string;
@@ -355,6 +407,8 @@ const snapshotSchema = new Schema<IDpmsPlanSnapshot>(
     subjectLabel: { type: String, default: "" },
     company: { type: Schema.Types.ObjectId, default: null },
     department: { type: Schema.Types.ObjectId, default: null },
+    scopeCompanies: { type: [Schema.Types.ObjectId], default: [] },
+    scopeDepartments: { type: [Schema.Types.ObjectId], default: [] },
     periodFrom: { type: String, required: true },
     periodTo: { type: String, required: true },
     plan: { type: Schema.Types.Mixed, required: true },
@@ -373,6 +427,8 @@ const snapshotSchema = new Schema<IDpmsPlanSnapshot>(
 snapshotSchema.index({ tenant: 1, snapshotId: 1 }, { unique: true });
 snapshotSchema.index({ tenant: 1, subject: 1, periodFrom: 1, periodTo: 1 }, { unique: true, partialFilterExpression: { current: true }, name: "one_current_plan_per_subject_period" });
 snapshotSchema.index({ tenant: 1, company: 1, department: 1, periodFrom: 1 });
+snapshotSchema.index({ tenant: 1, scopeCompanies: 1 });
+snapshotSchema.index({ tenant: 1, scopeDepartments: 1 });
 for (const op of ["deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "updateMany", "findOneAndUpdate"] as const) {
   snapshotSchema.pre(op as "deleteOne", function (next) { next(refuse("Frozen plans are never deleted or rewritten")); });
 }
@@ -385,4 +441,4 @@ snapshotSchema.pre("updateOne", function (next) {
 snapshotSchema.pre("save", function (next) { if (!this.isNew) return next(refuse("A frozen plan never changes")); next(); });
 export const DpmsPlanSnapshot = mongoose.model<IDpmsPlanSnapshot>("DpmsPlanSnapshot", snapshotSchema);
 
-export const SCORECARD_MODELS = [DpmsTemplateVersion, DpmsPlanAssignment, DpmsPlanOverride, DpmsPlanSnapshot] as const;
+export const SCORECARD_MODELS = [DpmsTemplateVersion, DpmsPlanAssignment, DpmsPlanOverride, DpmsPlanSnapshot, DpmsAssignmentBatch] as const;

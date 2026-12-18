@@ -30,6 +30,19 @@ export const sumDec = (xs: D.Dec[]) => xs.reduce((a, b) => D.add(a, b), D.ZERO);
 /** |a − b| ≤ tolerance, exactly. */
 export const within = (a: D.Dec, b: D.Dec, tolerance: number) => D.cmp(D.max(D.sub(a, b), D.sub(b, a)), D.dec(String(tolerance))) <= 0;
 
+/* ── Paging (correction A5) ───────────────────────────────────────────────── */
+
+export interface Page { page: number; pageSize: number; skip: number }
+/** page (from 1) and pageSize (1 to 200, default 50) from a query. */
+export function pageOf(q: Record<string, unknown>, def = 50): Page {
+  const page = Math.max(1, Math.floor(Number(q.page) || 1));
+  const pageSize = Math.min(200, Math.max(1, Math.floor(Number(q.pageSize) || def)));
+  return { page, pageSize, skip: (page - 1) * pageSize };
+}
+/** A page of a list, with the exact total of the whole list. */
+export const paged = <T,>(items: T[], total: number, p: Page) => ({ items, total, page: p.page, pageSize: p.pageSize, pages: Math.max(1, Math.ceil(total / p.pageSize)) });
+export type Paged<T> = ReturnType<typeof paged<T>>;
+
 /* ── Organization at a date ───────────────────────────────────────────────── */
 
 export class OrgAt {
@@ -47,6 +60,16 @@ export class OrgAt {
     for (const u of units) this.units.set(String(u._id), u);
     return this;
   }
+  /** Built from stored rows (an organization snapshot) instead of the live collections. */
+  static fromData(units: IDpmsOrgUnit[], links: { parent: unknown; child: unknown; validFrom: Date; validTo: Date | null }[]) {
+    const o = new OrgAt();
+    for (const l of links) {
+      const k = String(l.child);
+      o.parents.set(k, [...(o.parents.get(k) ?? []), { parent: String(l.parent), from: new Date(l.validFrom).getTime(), to: l.validTo ? new Date(l.validTo).getTime() : Infinity }]);
+    }
+    for (const u of units) o.units.set(String(u._id), u);
+    return o;
+  }
   unit(id: string | null | undefined) { return id ? this.units.get(String(id)) ?? null : null; }
   parentAt(id: string, at: Date) {
     const t = at.getTime();
@@ -60,6 +83,10 @@ export class OrgAt {
     return out;
   }
   companyOf(id: string, at: Date) { return this.chain(id, at).find((u) => this.units.get(u)?.type === "COMPANY") ?? null; }
+  unitsOfType(type: string) { return [...this.units.values()].filter((u) => u.type === type).map((u) => String(u._id)); }
+  /** Every unit (for snapshots). */
+  allUnits() { return [...this.units.values()]; }
+  allLinks() { return [...this.parents].flatMap(([child, ls]) => ls.map((l) => ({ child, ...l }))); }
   /** Every unit below a unit (any date), the unit included. */
   descendants(id: string): string[] {
     const kids = new Map<string, string[]>();
@@ -99,18 +126,19 @@ export async function requireScope(acc: Access, permission: string, s: ScopeRef,
  * (denormalized when written). Group-wide records (no company) are visible to anyone holding the permission
  * anywhere, because they apply to everyone; a filter that matches nothing is returned for no grant at all.
  */
-export async function scopeQuery(acc: Access, permission: string, org: OrgAt, opts: { selfField?: string } = {}): Promise<Record<string, unknown>> {
+export async function scopeQuery(acc: Access, permission: string, org: OrgAt, opts: { selfField?: string; companyField?: string; departmentField?: string; noGroupWide?: boolean } = {}): Promise<Record<string, unknown>> {
   if (acc.bypass || acc.hasGroup(permission)) return {};
   const grants = acc.grantsFor(permission);
   if (!grants.length) return { _id: { $exists: false } };
-  const or: Record<string, unknown>[] = [{ company: null }];
+  const cf = opts.companyField ?? "company", df = opts.departmentField ?? "department";
+  const or: Record<string, unknown>[] = opts.noGroupWide ? [] : [{ [cf]: null }];
   for (const g of grants) {
-    if (g.scopeType === "COMPANY" && g.scope) or.push({ company: oidOf(g.scope) });
-    else if (g.scopeType === "DEPARTMENT" && g.scope) or.push({ department: { $in: org.descendants(g.scope).map(oidOf) } });
+    if (g.scopeType === "COMPANY" && g.scope) or.push({ [cf]: oidOf(g.scope) });
+    else if (g.scopeType === "DEPARTMENT" && g.scope) or.push({ [df]: { $in: org.descendants(g.scope).map(oidOf) } });
     else if (g.scopeType === "EMPLOYEE" && g.scope && opts.selfField) or.push({ [opts.selfField]: oidOf(g.scope) });
     else if (g.scopeType === "SELF" && acc.principal.employee && opts.selfField) or.push({ [opts.selfField]: oidOf(acc.principal.employee.id) });
   }
-  return { $or: or };
+  return or.length ? { $or: or } : { _id: { $exists: false } };
 }
 
 /** The employee's company and department on a day, from HRMS history. */

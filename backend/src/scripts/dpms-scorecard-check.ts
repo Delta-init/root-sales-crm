@@ -239,7 +239,7 @@ const cmp = await T.compareTemplates(acc.p, String(sales1._id), String(sales2._i
 check("version comparison shows every changed weight", ["categories", "items.K_DEALS.weight", "items.K_CALLS.weight"].every((f) => cmp.changes.some((c) => c.field === f)));
 const clone = await T.cloneTemplate(acc.a, String(sales1._id), { code: "TPL_SALES_COPY", name: "Sales copy" });
 eq("cloning into a new template keeps where it came from", [clone.template.versionId, clone.template.clonedFrom?.versionId, clone.template.status], ["TPL_SALES_COPY-V1", "TPL_SALES-V1", "draft"]);
-eq("the old version stays in history with its own audit trail", [(await T.getTemplate(acc.p, String(sales1._id))).versions.length, (await T.templateAudit(acc.p, String(sales1._id))).map((x) => x.action).filter((x) => x.startsWith("template.")).sort().slice(0, 3)], [2, ["template.approved", "template.approved", "template.drafted"]]);
+eq("the old version stays in history with its own audit trail", [(await T.getTemplate(acc.p, String(sales1._id))).versions.length, (await T.templateAudit(acc.p, String(sales1._id), { pageSize: 200 })).items.map((x) => x.action).filter((x) => x.startsWith("template.")).sort().slice(0, 3)], [2, ["template.approved", "template.approved", "template.drafted"]]);
 // Backdating a template needs a verified historical-change approval.
 const old = await T.createTemplate(acc.a, tpl("TPL_OLD", { items: [it("K_OLD", "RESULTS", "70"), it("K_CALLS", "ACTIVITY", "30")], categories: [cat("RESULTS", "70"), cat("ACTIVITY", "30")] }));
 await T.submitTemplate(acc.a, String(old.template._id), "Ready");
@@ -457,12 +457,12 @@ eq("a frozen plan for an ended period is never auto-replaced: re-freezing needs 
 eq("retiring a template doesn't change plans already frozen", await (async () => { await T.retireTemplate(acc.p, String(past._id), { reason: "Old template retired" }); return (await PL.reproduceSnapshot(acc.hrB, fzPast.snapshotId)).reproduces; })(), true);
 
 step("8. Permissions and isolation (database-level scope)");
-const listB = await AS.listAssignments(acc.hrB, { all: "1" });
+const listB = (await AS.listAssignments(acc.hrB, { all: "1", pageSize: 200 })).items;
 check("another company's administrator sees only their company's and group-wide rules", listB.length > 0 && listB.every((a) => !a.company || String(a.company) === String(coB._id)));
-const listHod = await AS.listAssignments(acc.hod, {});
+const listHod = (await AS.listAssignments(acc.hod, { pageSize: 200 })).items;
 check("a department head sees their department's rules and group-wide ones, not the company's other departments", listHod.every((a) => !a.company || (a.department && [String(salesA._id), String(inside._id)].includes(String(a.department)))) && listHod.some((a) => String(a.department) === String(salesA._id)));
 const covB = await PL.coverage(acc.hrB, JAN);
-check("coverage for Bangalore's administrator counts only Bangalore's people", covB.people > 0 && [...covB.blocked, ...covB.unassigned, ...covB.provisional].every((r) => r.company === "Bangalore"));
+check("coverage for Bangalore's administrator counts only Bangalore's people", covB.people > 0 && [...covB.blocked.items, ...covB.unassigned.items, ...covB.provisional.items].every((r) => r.company === "Bangalore"));
 eq("employees see their own plan and nobody else's", [await status(() => PL.employeePlan(acc.emp1, String(e2._id), JAN)), await status(() => PL.employeePlan(acc.emp1, String(e1._id), JAN))], [200, 404]);
 eq("employees can't assign or override anything", [(await call("emp1", "POST", "/scorecards/assignments", {})).status, (await call("emp1", "POST", "/scorecards/overrides", {})).status], [403, 403]);
 eq("a company KPI administrator can't create a group template", await status(() => T.createTemplate(acc.aB, tpl("TPL_B_GROUP"))), 403);
@@ -473,7 +473,9 @@ eq("routes: the API lists templates, coverage and a plan", [(await call("pub", "
 eq("routes: a bad period is refused", (await call("hra", "GET", "/scorecards/coverage?from=2027-02-01&to=2027-01-01")).status, 422);
 const denials = await M.DpmsAudit.countDocuments({ tenant: TN, action: "security.denied" });
 check("refusals are audited", denials > 5);
-const auditActions = new Set((await PL.scorecardAudit(acc.p, {})).map((x) => x.action));
+const auditAll: { action: string }[] = [];
+for (let page = 1; ; page++) { const pg = await PL.scorecardAudit(acc.p, { page, pageSize: 200 }); auditAll.push(...pg.items); if (page >= pg.pages) break; }
+const auditActions = new Set(auditAll.map((x) => x.action));
 check("everything is audited: drafts, reviews, publication, assignments, approvals, overrides, freezes", ["template.drafted", "template.approved", "template.published", "template.retired", "assignment.created", "assignment.approved", "assignment.rejected", "assignment.cancelled", "override.requested", "override.approved", "override.revoked", "plan.frozen", "plan.refrozen"].every((a) => auditActions.has(a)), [...auditActions].join(","));
 eq("plan history needs its permission", await status(() => PL.scorecardAudit(acc.emp1, {})), 403);
 
@@ -495,7 +497,7 @@ const bulkPeople = await Promise.all(["b1", "b2", "b3"].map((k) => person(k, [{ 
 await fresh();
 const bulkIn = { templateCode: "TPL_GROUP", targetType: "EMPLOYEE", targets: bulkPeople.map((p) => String(p._id)), validFrom: "2027-01-01", reason: "Bulk for the check" };
 const pv = await AS.bulkPreview(acc.hrB, bulkIn);
-eq("the preview shows what would be created and the people reached, before and after", [pv.willCreate, pv.affected, pv.summary.resolved, pv.changes.every((c) => c.before === "UNASSIGNED" && c.after === "RESOLVED")], [3, 3, 3, true]);
+eq("the preview shows what would be created and the people reached, before and after", [pv.willCreate, pv.affected, pv.summary.resolved, pv.changes.items.every((c) => c.before === "UNASSIGNED" && c.after === "RESOLVED")], [3, 3, 3, true]);
 eq("nothing is written by a preview", await M.DpmsPlanAssignment.countDocuments({ tenant: TN, target: { $in: bulkPeople.map((p) => p._id) } }), 0);
 eq("committing needs the preview's token", await status(() => AS.bulkCommit(acc.hrB, { ...bulkIn, token: "wrong" })), 409);
 const withBad = await AS.bulkPreview(acc.hrB, { ...bulkIn, targets: [...bulkIn.targets, String(e1._id)] });
@@ -506,7 +508,7 @@ eq("committed: every rule carries the bulk id", [done.created, await M.DpmsPlanA
 const again = await AS.bulkPreview(acc.hrB, bulkIn);
 eq("previewing the same again shows the clashes", again.conflicts.length, 3);
 const deptPv = await AS.bulkPreview(acc.hrA, { templateCode: "TPL_GROUP", targetType: "DEPARTMENT", targets: [String(mktA._id)], validFrom: "2027-01-01", reason: "Marketing plan" });
-eq("a rule-based bulk preview reaches everyone in the department; a designation rule still outranks it, and the preview says so", [deptPv.affected >= 1, deptPv.changes.find((c) => c.name === "emkt")?.templateBefore, deptPv.changes.find((c) => c.name === "emkt")?.templateAfter], [true, "TPL_DESIG", "TPL_DESIG"]);
+eq("a rule-based bulk preview reaches everyone in the department; a designation rule still outranks it, and the preview says so", [deptPv.affected >= 1, deptPv.changes.items.find((c) => c.name === "emkt")?.templateBefore, deptPv.changes.items.find((c) => c.name === "emkt")?.templateAfter], [true, "TPL_DESIG", "TPL_DESIG"]);
 
 step("11. Demonstration templates (never published, dependencies shown)");
 const seeded = await DM.seedTemplateDemonstrations(acc.a);
@@ -516,6 +518,138 @@ check("each is flagged demonstration-only and names what it depends on", demos.e
 check("each shows its dependency as a problem, instead of inventing a value", demos.every((d) => d.problems.some((p) => /demonstration KPI: it is never published/.test(p.message))));
 eq("a demonstration can't be submitted, published or assigned", [await status(() => T.submitTemplate(acc.a, String(demos[0]._id), "Try")), await status(() => assign(acc.sec, demos[0].code, "GROUP", null))], [422, 422]);
 eq("demonstration weights still reconcile (only the KPI dependency is missing)", demos.every((d) => !d.problems.some((p) => /add up to/.test(p.message))), true);
+
+step("13. Task 06 corrections (A1–A6)");
+const OS = await import("../services/dpms/scorecard/orgSnapshot.js");
+// A1: a bulk batch becomes visible all at once, never in part, and an interrupted one never.
+const tAtomic = await publishTpl(tpl("TPL_ATOMIC"), "2027-01-01");
+const atomicPeople = await Promise.all(Array.from({ length: 40 }, (_, i) => person(`at${i}`, [{ co: coB, dept: opsB }])));
+await fresh();
+const atomicIds = atomicPeople.map((p) => String(p._id));
+const holding = async (knownAt?: Date) => (await RS.resolveMany(JAN, atomicIds, { knownAt })).filter((p) => tplOf(p).split(",").includes("TPL_ATOMIC")).length;
+const atomicIn = (ids: string[]) => ({ templateCode: "TPL_ATOMIC", targetType: "EMPLOYEE", targets: ids, validFrom: "2027-01-01", reason: "Atomic bulk for the check" });
+let apv = await AS.bulkPreview(acc.hrB, atomicIn(atomicIds.slice(0, 10)));
+AS.simulateBulkCrash("afterRows");
+eq("a crash after the rows are written leaves the batch staged", (await errOf(() => AS.bulkCommit(acc.hrB, { ...atomicIn(atomicIds.slice(0, 10)), token: apv.token }))).message, "Simulated crash afterRows");
+const staged = (await M.DpmsAssignmentBatch.findOne({ tenant: TN, status: "STAGED" }).lean())!;
+eq("its rows exist, but no reader sees any of them", [await M.DpmsPlanAssignment.countDocuments({ tenant: TN, bulkId: staged.bulkId }), await holding()], [10, 0]);
+eq("an action on a row of an uncommitted batch is refused", await status(async () => AS.endAssignment(acc.hrB, String((await M.DpmsPlanAssignment.findOne({ tenant: TN, bulkId: staged.bulkId }).lean())!._id), { reason: "Ending a staged row" })), 409);
+const rec1 = await AS.recoverBulkBatches(0);
+eq("recovery rolls the interrupted batch back and cancels its rows", [rec1.rolledBack, (await M.DpmsAssignmentBatch.findOne({ tenant: TN, bulkId: staged.bulkId }).lean())!.status, await M.DpmsPlanAssignment.countDocuments({ tenant: TN, bulkId: staged.bulkId, status: "CANCELLED" })], [[staged.bulkId], "ROLLED_BACK", 10]);
+apv = await AS.bulkPreview(acc.hrB, atomicIn(atomicIds.slice(0, 10)));
+eq("…so the targets are free again (no phantom clashes)", [apv.conflicts.length, apv.willCreate], [0, 10]);
+AS.simulateBulkCrash("afterCommit");
+const beforeCommit = new Date();
+await errOf(() => AS.bulkCommit(acc.hrB, { ...atomicIn(atomicIds.slice(0, 10)), token: apv.token }));
+const committed = (await M.DpmsAssignmentBatch.findOne({ tenant: TN, status: "COMMITTED", templateCode: "TPL_ATOMIC" }).lean())!;
+eq("a crash after the commit: every row is visible though none is stamped yet", [await M.DpmsPlanAssignment.countDocuments({ tenant: TN, bulkId: committed.bulkId, activeFrom: null }), await holding()], [10, 10]);
+eq("as known before the commit, none of the batch applies", await holding(beforeCommit), 0);
+const rec2 = await AS.recoverBulkBatches(0);
+const stamped = await M.DpmsPlanAssignment.find({ tenant: TN, bulkId: committed.bulkId }).lean();
+eq("recovery finishes it: every row stamped with the one commit instant", [rec2.finalised, stamped.every((r) => r.activeFrom?.getTime() === committed.committedAt!.getTime())], [[committed.bulkId], true]);
+const rest = atomicIds.slice(10);
+const restPv = await AS.bulkPreview(acc.hrB, atomicIn(rest));
+const seen = new Set<number>();
+let committing = true;
+const readers = (async () => { while (committing) seen.add(await holding() - 10); })();
+await AS.bulkCommit(acc.hrB, { ...atomicIn(rest), token: restPv.token });
+committing = false; await readers;
+seen.add(await holding() - 10);
+check(`concurrent readers saw the 30-person batch all or nothing (observed: ${[...seen].sort((a, b) => a - b).join(", ")})`, [...seen].every((n) => n === 0 || n === 30) && seen.has(30));
+
+// A2: plans split where a KPI or policy changes version, not only at HRMS, rules, templates and overrides.
+const window = { from: "2027-03-20", to: "2027-04-10" };
+const pw = await planOf(eMkt, window);
+const callsItem = (sg: (typeof pw.segments)[number]) => sg.plans[0]?.items.find((i) => i.kpi === "K_CALLS");
+eq("a plan splits on the day the group policy changes version", pw.segments.map((sg) => `${sg.from}..${sg.to}`), ["2027-03-20..2027-03-31", "2027-04-01..2027-04-10"]);
+check("…each part cites the policy in force in it", pw.segments[0].policyKey !== pw.segments[1].policyKey && pw.segments[1].policyKey !== "DEFAULTS");
+const pk = await planOf(eMkt, { from: "2027-02-20", to: "2027-03-10" });
+eq("a plan splits on the day a KPI changes version; each part uses the version in force", [pk.segments.map((sg) => sg.from), pk.segments.map((sg) => callsItem(sg)?.kpiVersionId === callsItem(sg)?.pinnedVersionId)], [["2027-02-20", "2027-03-01"], [true, false]]);
+eq("…and a part whose KPI version isn't the one the template was approved against is PROVISIONAL, saying so", [pk.segments[1].state, pk.segments[1].reasons.some((r) => /was approved against/.test(r))], ["PROVISIONAL", true]);
+
+// A3 (DEP-06): frozen, validated organization snapshots.
+const os1 = await OS.takeOrgSnapshot(acc.sec, JAN, "January calculation");
+eq("a snapshot of January's organization is validated and hashed (isolated data: no sync recorded, a warning)", [os1.status, os1.hash.length, os1.warnings.some((w) => /No HRMS sync is recorded/.test(w)), os1.counts.employees > 0], ["VALIDATED", 64, true, true]);
+const od = await OS.loadOrgSnapshot(os1.snapshotId);
+const viaSnap = (await RS.resolveMany(JAN, [String(e1._id), String(mover._id)], { orgSnapshot: od })).map((p) => p.hash).sort();
+const viaLive = (await RS.resolveMany(JAN, [String(e1._id), String(mover._id)])).map((p) => p.hash).sort();
+eq("plans resolved from the snapshot match the live organization it copied", viaSnap, viaLive);
+await M.DpmsAssignment.updateMany({ tenant: TN, employee: mover._id, supersededAt: null }, { $set: { supersededAt: new Date() } });
+await M.DpmsAssignment.create({ tenant: TN, employee: mover._id, company: coB._id, department: opsB._id, designation: LEAD._id, validFrom: longAgo, validTo: null, primary: true, recordedAt: new Date() });
+const afterSync = (await RS.resolveMany(JAN, [String(mover._id)], { orgSnapshot: od }))[0];
+check("a later HRMS change doesn't reach a calculation reading the snapshot", afterSync.hash === (await RS.resolveMany(JAN, [String(mover._id)], { orgSnapshot: await OS.loadOrgSnapshot(os1.snapshotId) }))[0].hash && afterSync.hash !== (await RS.resolveMany(JAN, [String(mover._id)]))[0].hash);
+// Put the mover back as they were, for the permission checks below.
+await M.DpmsAssignment.updateMany({ tenant: TN, employee: mover._id, supersededAt: null }, { $set: { supersededAt: new Date() } });
+await M.DpmsAssignment.create({ tenant: TN, employee: mover._id, company: coA._id, department: salesA._id, designation: LEAD._id, validFrom: longAgo, validTo: day("2027-01-20"), primary: true, recordedAt: new Date() });
+await M.DpmsAssignment.create({ tenant: TN, employee: mover._id, company: coA._id, department: mktA._id, designation: LEAD._id, validFrom: day("2027-01-20"), validTo: null, primary: true, recordedAt: new Date() });
+const run = await M.DpmsSyncRun.collection.insertOne({ tenant: TN, status: "running", startedAt: new Date(), finishedAt: null, failedScopes: [] } as never);
+const osRunning = await OS.takeOrgSnapshot(acc.sec, JAN, "During a sync");
+eq("a snapshot taken while a sync runs is REJECTED, and kept with the reason", [osRunning.status, osRunning.problems.some((p) => /sync is running/.test(p))], ["REJECTED", true]);
+await M.DpmsSyncRun.collection.updateOne({ _id: run.insertedId }, { $set: { status: "partial", finishedAt: new Date(), failedScopes: [{ company: "Bangalore", message: "timeout" }] } });
+const osPartial = await OS.takeOrgSnapshot(acc.sec, JAN, "After a partial sync");
+eq("…and after a partial sync too, naming the company", [osPartial.status, osPartial.problems.some((p) => /Bangalore/.test(p))], ["REJECTED", true]);
+await M.DpmsSyncRun.collection.updateOne({ _id: run.insertedId }, { $set: { status: "succeeded", failedScopes: [] } });
+const osOk = await OS.takeOrgSnapshot(acc.sec, JAN, "After a good sync");
+eq("after a successful sync it validates", [osOk.status, osOk.warnings.some((w) => /No HRMS sync/.test(w))], ["VALIDATED", false]);
+eq("a snapshot never changes", await status(() => M.DpmsOrgSnapshot.updateOne({ snapshotId: osOk.snapshotId }, { $set: { status: "REJECTED" } }).exec()), 409);
+await M.DpmsOrgSnapshotPart.collection.updateOne({ tenant: TN, snapshotId: osOk.snapshotId, kind: "assignments" }, { $set: { "rows.0.department": opsB._id } });
+eq("a snapshot whose rows were tampered with doesn't match its hash and is refused", await status(() => OS.loadOrgSnapshot(osOk.snapshotId)), 409);
+await M.DpmsOrgSnapshotPart.collection.insertOne({ tenant: TN, snapshotId: "OS-INTERRUPTED", kind: "units", seq: 0, rows: [] } as never);
+eq("an interrupted snapshot (parts without a header) is never read", await status(() => OS.loadOrgSnapshot("OS-INTERRUPTED")), 404);
+const twice = await person("twice", [{ co: coA, dept: salesA }, { co: coA, dept: mktA, from: day("2027-01-10") }]);
+const osBad = await OS.takeOrgSnapshot(acc.sec, JAN, "Overlapping records");
+eq("overlapping primary records for one person are REJECTED", [osBad.status, osBad.problems.some((p) => /overlapping primary/.test(p))], ["REJECTED", true]);
+await M.DpmsAssignment.updateMany({ tenant: TN, employee: twice._id }, { $set: { supersededAt: new Date() } });
+
+// A4: the same business result under two KPI codes, in two responsibilities.
+await publishKpi(kdef("K_DEALS_ALT", "DEALS", { target: { type: "FIXED", value: "8" } }), "2027-01-01");
+const tAlt = await publishTpl({ code: "TPL_ALT", name: "Second deals plan", level: "EMPLOYEE", categories: [cat("D", "100")], items: [it("K_DEALS_ALT", "D", "100")] }, "2027-01-01");
+const dupe = await person("dupe", [{ co: coA, dept: salesA, desig: EXEC }]);
+await fresh();
+const alt1 = await AS.createAssignment(acc.hrA, { templateCode: tAlt.code, targetType: "EMPLOYEE", target: String(dupe._id), role: "ADDITIONAL", allocationPercent: "20", validFrom: "2027-01-01", reason: "Second deals duty" });
+await AS.decideAssignment(acc.hrA2, String(alt1._id), { decision: "approve", note: "Agreed for the check" });
+const pd = await planOf(dupe);
+eq("two responsibilities measuring the same metric (K_DEALS and K_DEALS_ALT both read DEALS) are BLOCKED", [pd.state, pd.segments[0].reasons.some((r) => /both measure DEALS/.test(r))], ["BLOCKED", true]);
+await AS.endAssignment(acc.hrA, String(alt1._id), { reason: "Replaced by an approved sharing" });
+eq("sharing can only be approved with an additional responsibility", await status(() => AS.createAssignment(acc.hrA, { templateCode: "TPL_GROUP", targetType: "EMPLOYEE", target: String(dupe._id), sharedMetrics: ["DEALS"], validFrom: "2027-01-01", reason: "Primary with sharing" })), 422);
+const alt2 = await AS.createAssignment(acc.hrA, { templateCode: tAlt.code, targetType: "EMPLOYEE", target: String(dupe._id), role: "ADDITIONAL", allocationPercent: "20", sharedMetrics: ["deals"], validFrom: "2027-01-01", reason: "Second deals duty, sharing approved" });
+eq("an unapproved sharing doesn't apply yet", (await planOf(dupe)).segments[0].plans.length, 1);
+await AS.decideAssignment(acc.hrA2, String(alt2._id), { decision: "approve", note: "Sharing of deals agreed" });
+const ps2 = await planOf(dupe);
+eq("an approved sharing resolves, and says what is shared", [ps2.state, ps2.segments[0].reasons.some((r) => /shared by approval/.test(r))], ["RESOLVED", true]);
+
+// A5: paged lists with exact totals.
+const pa1 = await AS.listAssignments(acc.sec, { all: "1", pageSize: 5 });
+const pa2 = await AS.listAssignments(acc.sec, { all: "1", pageSize: 5, page: 2 });
+eq("assignment lists are paged with the exact total", [pa1.items.length, pa1.total, pa1.pages, pa1.items.some((a) => pa2.items.some((b) => String(b._id) === String(a._id)))], [5, await M.DpmsPlanAssignment.countDocuments({ tenant: TN }), Math.ceil(pa1.total / 5), false]);
+eq("a page is never larger than 200", (await AS.listAssignments(acc.sec, { all: "1", pageSize: 5000 })).pageSize, 200);
+const covP = await PL.coverage(acc.sec, { ...JAN, state: "BLOCKED", pageSize: 2, page: 2 });
+eq("coverage lists are paged too, each with its exact total", [covP.blocked.total, covP.blocked.items.length, covP.blocked.page, covP.unassigned.page], [covP.byState.BLOCKED, 2, 2, 1]);
+const auA = await PL.scorecardAudit(acc.hrA, { pageSize: 3 });
+check(`a company reader's plan history is filtered before paging: exact total (${auA.total}) and full pages`, auA.items.length === Math.min(3, auA.total) && auA.total > 3);
+
+// A6: historical permission for a transferred person and their frozen plan.
+const hodM = await mk("hodm"); await grant(hodM, "department_hod", "DEPARTMENT", mktA);
+const accM = await accOf(hodM);
+await fresh();
+const sv = await PL.employeePlan(acc.hod, String(mover._id), JAN);
+const mv = await PL.employeePlan(accM, String(mover._id), JAN);
+eq("Sales's head sees the mover's January days in Sales, and not their days in Marketing", [sv.plan.redactedSegments, sv.plan.segments.map((sg) => !!(sg as { redacted?: boolean }).redacted)], [1, [false, true]]);
+eq("Marketing's head sees the days in Marketing, not those before the transfer", [mv.plan.redactedSegments, mv.plan.segments.map((sg) => !!(sg as { redacted?: boolean }).redacted)], [1, [true, false]]);
+eq("Bangalore's administrator sees nothing of it", await status(() => PL.employeePlan(acc.hrB, String(mover._id), JAN)), 404);
+const cm = await PL.employeePlan(acc.hrB, String(coMover._id), JAN);
+eq("a company transfer: the new company sees only the days after it", cm.plan.segments.map((sg) => !!(sg as { redacted?: boolean }).redacted), [true, false]);
+const fzM = await PL.freezePlan(acc.sec, { employee: String(mover._id), ...JAN, reason: "Mover's January frozen" });
+// The mover moves again in February, to Bangalore.
+await M.DpmsAssignment.updateMany({ tenant: TN, employee: mover._id, supersededAt: null, validTo: null }, { $set: { supersededAt: new Date() } });
+await M.DpmsAssignment.create({ tenant: TN, employee: mover._id, company: coA._id, department: mktA._id, designation: LEAD._id, validFrom: day("2027-01-20"), validTo: day("2027-02-10"), primary: true, recordedAt: new Date() });
+await M.DpmsAssignment.create({ tenant: TN, employee: mover._id, company: coB._id, department: opsB._id, designation: LEAD._id, validFrom: day("2027-02-10"), validTo: null, primary: true, recordedAt: new Date() });
+await fresh();
+const listed = async (a: typeof acc.sec) => (await PL.listSnapshots(a, { employee: String(mover._id) })).items.map((x) => x.snapshotId);
+eq("after a later transfer, both January departments still list the frozen January plan; the new company doesn't", [await listed(acc.hod), await listed(accM), await listed(acc.hrB)], [[fzM.snapshotId], [fzM.snapshotId], []]);
+const gotM = await PL.getSnapshot(accM, fzM.snapshotId);
+eq("…and reading it shows each only their own days", (gotM.plan as { redactedSegments: number }).redactedSegments, 1);
+eq("the new company can't open it", await status(() => PL.getSnapshot(acc.hrB, fzM.snapshotId)), 404);
 
 step("12. Performance at realistic synthetic volumes");
 const depts = await Promise.all(Array.from({ length: 10 }, (_, i) => unit("DEPARTMENT", `Synthetic ${i}`, `syn-d${i}`)));

@@ -25,7 +25,7 @@ import { kpiAt } from "../kpi/service.js";
 import { scoringProblems } from "../kpi/scoring.js";
 import { targetProblems, type TargetConfig } from "../kpi/targets.js";
 import * as D from "../kpi/decimal.js";
-import { OrgAt, audit as auditOf, covers, dayOf, oidOf, sumDec, todayStart, weightOf, within } from "./common.js";
+import { OrgAt, audit as auditOf, covers, dayOf, oidOf, pageOf, paged, sumDec, todayStart, weightOf, within } from "./common.js";
 
 type Def = Pick<IDpmsTemplateVersion, (typeof TEMPLATE_DEFINITION_FIELDS)[number]>;
 export interface Problem { path: string; message: string }
@@ -254,10 +254,13 @@ export async function compareTemplates(acc: Access, a: string, b: string) {
   if (JSON.stringify(pins(x)) !== JSON.stringify(pins(y))) changes.push({ field: "kpiPins", from: pins(x), to: pins(y) });
   return { from: x.versionId, to: y.versionId, changes };
 }
-export async function templateAudit(acc: Access, id: string) {
+export async function templateAudit(acc: Access, id: string, q: Record<string, unknown> = {}) {
   const t = await load(acc, id, "template.history");
   const ids = (await DpmsTemplateVersion.find({ tenant: tenant(), code: t.code }).select("_id").lean()).map((v) => String(v._id));
-  return DpmsAudit.find({ tenant: tenant(), entityType: "template", entityId: { $in: ids } }).sort({ at: -1 }).limit(500).lean();
+  const filter = { tenant: tenant(), entityType: "template", entityId: { $in: ids } };
+  const pg = pageOf(q);
+  const [items, total] = await Promise.all([DpmsAudit.find(filter).sort({ at: -1, _id: -1 }).skip(pg.skip).limit(pg.pageSize).lean(), DpmsAudit.countDocuments(filter)]);
+  return paged(items, total, pg);
 }
 
 /**

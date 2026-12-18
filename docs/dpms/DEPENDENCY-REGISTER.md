@@ -88,6 +88,10 @@
   - **DEP-10, policy approval:** template weights are checked against the published Task 02 policy, or the built-in defaults while none is published ("DEFAULTS", shown on every plan).
   - **DEP-12, template-level policy scope:** still reserved. Templates pin the group or company policy they were checked against; they don't carry their own policy.
 
+- **Task 06 review corrections (A1–A7).** No dependency closes.
+  - **DEP-06:** frozen, validated, hashed organization snapshots per period now exist. A snapshot taken during or after a failed or partial sync is rejected, and a tampered or interrupted one is never read. Tested on isolated data only, so this stays a blocker until verified against production HRMS syncs.
+  - **DEP-36:** unchanged. Shared attribution of one metric between two responsibilities now also needs an approval on the additional assignment.
+
 - **Task 05 review corrections (A1–A6).** No dependency closes.
   - **DEP-11:** pinned dependency versions are now stored on every published KPI and cited in every evaluation contract. Still open until scorecards store them.
   - **DEP-10 and DEP-32:** backdated KPI publications need a verified historical-change approval record. This records management decisions, but doesn't replace them.

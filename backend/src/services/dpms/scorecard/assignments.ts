@@ -9,11 +9,11 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Access } from "../authz/engine.js";
 import { denied } from "../authz/admin.js";
 import { DpmsAssignment, DpmsDesignation, DpmsEmployee } from "../../../models/dpms/peopleModels.js";
-import { DpmsPlanAssignment, type IDpmsPlanAssignment, type IDpmsTemplateVersion } from "../../../models/dpms/scorecardModels.js";
+import { DpmsAssignmentBatch, DpmsPlanAssignment, type IDpmsPlanAssignment, type IDpmsTemplateVersion } from "../../../models/dpms/scorecardModels.js";
 import { DAY, httpError, isId, reasonOf, startOfDubaiDay, tenant } from "../data/common.js";
 import { consumeHistorical, releaseHistorical } from "../approvals.js";
 import * as D from "../kpi/decimal.js";
-import { OrgAt, audit as auditOf, covers, dayOf, oidOf, scopeQuery, selfEmployee, todayStart, weightOf, type ScopeRef } from "./common.js";
+import { OrgAt, audit as auditOf, covers, dayOf, oidOf, pageOf, paged, scopeQuery, selfEmployee, todayStart, weightOf, type ScopeRef } from "./common.js";
 import { templateAt } from "./templates.js";
 import { resolveMany, type PlanState, type ResolvedPlan } from "./resolve.js";
 
@@ -31,7 +31,7 @@ const TARGETS_FOR_LEVEL: Record<string, string[]> = {
 const OPEN = ["ACTIVE", "PENDING_APPROVAL"];
 
 export interface AssignInput {
-  templateCode?: unknown; targetType?: unknown; target?: unknown; company?: unknown; role?: unknown; allocationPercent?: unknown;
+  templateCode?: unknown; targetType?: unknown; target?: unknown; company?: unknown; role?: unknown; allocationPercent?: unknown; sharedMetrics?: unknown;
   validFrom?: unknown; validTo?: unknown; reason?: unknown; historicalApprovalId?: unknown;
 }
 interface Described { target: string | null; label: string; scope: ScopeRef; company: string | null; department: string | null }
@@ -159,6 +159,9 @@ async function prepare(acc: Access, org: OrgAt, input: AssignInput, ids: (string
     if (!w || D.isZeroDec(w) || D.cmp(w, D.HUNDRED) >= 0) throw httpError("An additional responsibility needs its share of the assessment: a percentage above 0 and below 100");
     allocationPercent = D.str(w);
   }
+  const sharedMetrics = Array.isArray(input.sharedMetrics) ? [...new Set(input.sharedMetrics.map((m) => String(m).trim().toUpperCase()).filter(Boolean))] : [];
+  if (sharedMetrics.length && role !== "ADDITIONAL") throw httpError("Only an additional responsibility can share metrics with the person's other plans");
+  if (sharedMetrics.some((m) => !/^[A-Z][A-Z0-9_]{1,60}$/.test(m))) throw httpError("Shared metrics are metric codes");
   const t = await templateAt(templateCode, validFrom);
   const described = await describeTargets(acc, org, type, ids, validFrom, company, "assignment.assign");
   const ok: Prepared[] = [];
@@ -174,7 +177,7 @@ async function prepare(acc: Access, org: OrgAt, input: AssignInput, ids: (string
       doc: {
         tenant: tenant(), targetType: type as IDpmsPlanAssignment["targetType"], target: d.target ? oidOf(d.target) : null, targetLabel: d.label,
         company: d.company ? oidOf(d.company) : null, department: d.department ? oidOf(d.department) : null,
-        templateCode, templateLevel: t!.level, role, allocationPercent, validFrom, validTo, reason, createdByEmail: acc.principal.email,
+        templateCode, templateLevel: t!.level, role, allocationPercent, sharedMetrics, validFrom, validTo, reason, createdByEmail: acc.principal.email,
       },
     });
   }
@@ -207,7 +210,7 @@ async function write(acc: Access, prepared: Prepared[], extra: { mode: "MANUAL" 
   const now = new Date();
   const docs = prepared.map((p) => {
     const ruleId = `AR-${randomBytes(5).toString("hex").toUpperCase()}`;
-    return { ...p.doc, ruleId, revision: 1, versionId: `${ruleId}-R1`, mode: extra.mode, bulkId: extra.bulkId, historicalApprovalId: extra.historicalApprovalId, recordedAt: now, status: p.needsApproval ? "PENDING_APPROVAL" : "ACTIVE", activeFrom: null };
+    return { ...p.doc, ruleId, revision: 1, versionId: `${ruleId}-R1`, mode: extra.mode, bulkId: extra.bulkId, batched: extra.mode === "BULK", historicalApprovalId: extra.historicalApprovalId, recordedAt: now, status: p.needsApproval ? "PENDING_APPROVAL" : "ACTIVE", activeFrom: null };
   });
   const created = (await DpmsPlanAssignment.insertMany(docs, { ordered: true })).map((d) => d.toObject() as IDpmsPlanAssignment);
   const lost = await settle(created);
@@ -233,6 +236,7 @@ export async function createAssignment(acc: Access, input: AssignInput) {
 /** A pending assignment: approved or rejected by somebody other than whoever recorded it, and never the person it is for. */
 export async function decideAssignment(acc: Access, id: string, input: { decision?: unknown; note?: unknown }) {
   const a = await loadAssignment(acc, id, "assignment.approve");
+  await requireCommitted(a);
   if (a.status !== "PENDING_APPROVAL") throw httpError(`It is ${a.status.toLowerCase().replace("_", " ")}: only a pending assignment is decided`, 409);
   const note = reasonOf(input.note, 10);
   const me = acc.principal.email.toLowerCase();
@@ -262,6 +266,7 @@ export async function decideAssignment(acc: Access, id: string, input: { decisio
  */
 export async function endAssignment(acc: Access, id: string, input: { validTo?: unknown; reason?: unknown; historicalApprovalId?: unknown }) {
   const a = await loadAssignment(acc, id, "assignment.assign");
+  await requireCommitted(a);
   if (!OPEN.includes(a.status)) throw httpError(`It is ${a.status.toLowerCase()}: only an open assignment can be ended`, 409);
   const reason = reasonOf(input.reason, 10);
   const now = new Date();
@@ -281,7 +286,7 @@ export async function endAssignment(acc: Access, id: string, input: { validTo?: 
   const revision = a.revision + 1;
   const { _id: _ignore, createdAt: _c, updatedAt: _u, ...rest } = a;
   const next = await DpmsPlanAssignment.create({
-    ...rest, revision, versionId: `${a.ruleId}-R${revision}`, validTo, status: "ACTIVE", recordedAt: now, createdByEmail: acc.principal.email, reason,
+    ...rest, batched: false, revision, versionId: `${a.ruleId}-R${revision}`, validTo, status: "ACTIVE", recordedAt: now, createdByEmail: acc.principal.email, reason,
     historicalApprovalId: hist, approvedByEmail: "", approvedAt: null, approvalNote: "", activeFrom: now, inactiveFrom: null, closedByEmail: "", closeReason: "", supersededBy: "",
   }).catch(async (e) => { if (hist) await releaseHistorical(hist); throw (e as { code?: number }).code === 11000 ? httpError("Somebody changed this assignment at the same moment", 409) : e; });
   const r = await DpmsPlanAssignment.updateOne({ _id: a._id, status: "ACTIVE" }, { $set: { status: "SUPERSEDED", inactiveFrom: now, closedByEmail: acc.principal.email, closeReason: reason, supersededBy: next.versionId } });
@@ -314,12 +319,17 @@ export async function listAssignments(acc: Access, q: Record<string, unknown>) {
   if (q.ruleId) filter.ruleId = String(q.ruleId);
   if (q.bulkId) filter.bulkId = String(q.bulkId);
   if (isId(q.target)) filter.target = oidOf(String(q.target));
-  return DpmsPlanAssignment.find(filter).sort({ recordedAt: -1 }).limit(Math.min(Number(q.limit) || 500, 2000)).lean();
+  const pg = pageOf(q);
+  const [items, total] = await Promise.all([DpmsPlanAssignment.find(filter).sort({ recordedAt: -1, _id: -1 }).skip(pg.skip).limit(pg.pageSize).lean(), DpmsPlanAssignment.countDocuments(filter)]);
+  // The commit state of each bulk batch shown (A1): a staged or rolled-back batch's rows never apply.
+  const bulkIds = [...new Set(items.filter((a) => a.batched).map((a) => a.bulkId))];
+  const batches = new Map((bulkIds.length ? await DpmsAssignmentBatch.find({ tenant: tenant(), bulkId: { $in: bulkIds } }).select("bulkId status").lean() : []).map((b) => [b.bulkId, b.status]));
+  return paged(items.map((a) => ({ ...a, batchStatus: a.batched ? batches.get(a.bulkId) ?? null : null })), total, pg);
 }
 
 /* ── Bulk ─────────────────────────────────────────────────────────────────── */
 
-export interface BulkInput extends AssignInput { targets?: unknown; previewPeriod?: { from?: unknown; to?: unknown }; token?: unknown }
+export interface BulkInput extends AssignInput { targets?: unknown; previewPeriod?: { from?: unknown; to?: unknown }; token?: unknown; changesPage?: Record<string, unknown> }
 
 /** The people a set of rules could reach in a period: by their HRMS organization in it. */
 async function peopleReached(org: OrgAt, type: string, targets: (string | null)[], company: string | null, from: Date, to: Date) {
@@ -367,6 +377,7 @@ export async function bulkPreview(acc: Access, input: BulkInput) {
     return { employee: a.subject, name: a.subjectLabel, code: a.employeeCode, before: b?.state ?? "UNASSIGNED", after: a.state, templateBefore: tpl(b), templateAfter: tpl(a), reasons: a.state === "RESOLVED" ? [] : [...a.reasons, ...a.segments.flatMap((s) => s.reasons)].slice(0, 6) };
   });
   const count = (xs: { after: PlanState }[], s: PlanState) => xs.filter((x) => x.after === s).length;
+  const cp = pageOf(input.changesPage ?? {});
   const fingerprint = await DpmsPlanAssignment.countDocuments({ tenant: tenant(), status: { $in: OPEN } });
   const token = createHash("sha256").update(JSON.stringify({ templateCode: p.templateCode, type, raw: [...raw].sort(), from: p.fromDay, to: input.validTo ?? null, role: p.role, alloc: input.allocationPercent ?? null, company: input.company ?? null, fingerprint, ok: p.ok.length })).digest("hex").slice(0, 24);
   return {
@@ -379,15 +390,17 @@ export async function bulkPreview(acc: Access, input: BulkInput) {
       excluded: count(changes, "EXCLUDED"), unassigned: count(changes, "UNASSIGNED"), notInPeriod: count(changes, "NOT_IN_PERIOD"),
       changed: changes.filter((c) => c.templateBefore !== c.templateAfter || c.before !== c.after).length,
     },
-    changes: changes.slice(0, 1000), truncated: changes.length > 1000,
+    // Every affected person, a page at a time, with the exact total (A5).
+    changes: paged(changes.slice(cp.skip, cp.skip + cp.pageSize), changes.length, cp),
     ms: Date.now() - started,
   };
 }
 
 /** Commits exactly what was previewed: refused if anything changed since, or if any target is refused or clashes. */
 export async function bulkCommit(acc: Access, input: BulkInput) {
+  await recoverBulkBatches(); // an interrupted batch's rows would otherwise look like clashes
   const preview = await bulkPreview(acc, input);
-  if (String(input.token ?? "") !== preview.token) throw httpError("Assignments changed since the preview: preview again and check it", 409, { preview: { ...preview, changes: [] } });
+  if (String(input.token ?? "") !== preview.token) throw httpError("Assignments changed since the preview: preview again and check it", 409, { preview: { ...preview, changes: null } });
   if (preview.refused.length || preview.conflicts.length) throw httpError(`${preview.refused.length} target(s) refused and ${preview.conflicts.length} clash(es): a bulk assignment is all or nothing. Remove them and preview again.`, 422, { refused: preview.refused, conflicts: preview.conflicts });
   const org = await new OrgAt().load();
   const type = preview.targetType;
@@ -395,14 +408,84 @@ export async function bulkCommit(acc: Access, input: BulkInput) {
   const p = await prepare(acc, org, input, raw);
   const bulkId = `BULK-${randomBytes(5).toString("hex").toUpperCase()}`;
   const hist = await historical(acc, p.fromDay, p.validFrom, p.templateCode, input, `bulk ${bulkId}: ${p.templateCode} to ${p.ok.length} ${type.toLowerCase()} target(s) from ${p.fromDay}`);
-  const { created, lost } = await write(acc, p.ok, { mode: "BULK", bulkId, historicalApprovalId: hist });
+  // 1. Stage: the batch record first, then its rows. Nothing is visible yet.
+  const batch = await DpmsAssignmentBatch.create({ tenant: tenant(), bulkId, status: "STAGED", rows: p.ok.length, templateCode: p.templateCode, targetType: type, createdByEmail: acc.principal.email, stagedAt: new Date() });
+  let created: IDpmsPlanAssignment[] = [], lost: IDpmsPlanAssignment[] = [];
+  try {
+    ({ created, lost } = await write(acc, p.ok, { mode: "BULK", bulkId, historicalApprovalId: hist }));
+    crashPoint("afterRows");
+  } catch (e) {
+    if ((e as { simulatedCrash?: boolean }).simulatedCrash) throw e; // a crash leaves the batch STAGED, for recovery
+    await rollBack(bulkId, `Writing the rows failed: ${(e as Error).message}`);
+    if (hist) await releaseHistorical(hist);
+    throw e;
+  }
   if (lost.length) {
-    const now = new Date();
-    await Promise.all(created.map((c) => DpmsPlanAssignment.updateOne({ _id: c._id, status: { $in: OPEN } }, { $set: { status: "CANCELLED", inactiveFrom: now, closeReason: `Bulk ${bulkId} rolled back: ${lost.length} target(s) were assigned by somebody else at the same moment` } })));
+    await rollBack(bulkId, `${lost.length} target(s) were assigned by somebody else at the same moment`);
     if (hist) await releaseHistorical(hist);
     throw httpError(`${lost.length} target(s) were assigned by somebody else at the same moment; nothing was assigned`, 409);
   }
-  await activate(created.filter((c) => c.status === "ACTIVE").map((c) => c._id));
-  await auditOf(acc, "assignment.bulk_created", "plan_assignment", bulkId, null, { bulkId, template: p.templateCode, targetType: type, targets: created.length, from: p.fromDay, to: input.validTo ?? null, affected: preview.affected, status: created[0]?.status ?? null, historicalApproval: hist || null }, String(input.reason ?? ""), bulkId);
+  // 2. Commit: one write makes every row visible at the same instant.
+  const committedAt = new Date();
+  const c = await DpmsAssignmentBatch.updateOne({ _id: batch._id, status: "STAGED" }, { $set: { status: "COMMITTED", committedAt } });
+  if (!c.modifiedCount) { if (hist) await releaseHistorical(hist); throw httpError(`Batch ${bulkId} was rolled back while it was being written (it was taken for an interrupted batch); nothing was assigned`, 409); }
+  crashPoint("afterCommit");
+  // 3. Stamp the rows (tidiness: they are already visible through the batch).
+  await finalise(bulkId, committedAt);
+  await auditOf(acc, "assignment.bulk_created", "plan_assignment", bulkId, null, { bulkId, template: p.templateCode, targetType: type, targets: created.length, from: p.fromDay, to: input.validTo ?? null, affected: preview.affected, status: created[0]?.status ?? null, historicalApproval: hist || null, committedAt: committedAt.toISOString() }, String(input.reason ?? ""), bulkId);
   return { bulkId, created: created.length, status: created[0]?.status ?? null, affected: preview.affected };
+}
+
+/* ── Batch commit and recovery (Task 06 correction A1) ────────────────────── */
+
+let crashAt: "afterRows" | "afterCommit" | null = null;
+/** Isolated tests only: the next bulk commit stops as if the process died at that point. */
+export function simulateBulkCrash(at: "afterRows" | "afterCommit" | null) {
+  if (at && process.env.NODE_ENV !== "test") throw new Error("Crash simulation is for isolated tests only");
+  crashAt = at;
+}
+function crashPoint(at: "afterRows" | "afterCommit") {
+  if (crashAt !== at) return;
+  crashAt = null;
+  throw Object.assign(new Error(`Simulated crash ${at}`), { simulatedCrash: true });
+}
+
+async function requireCommitted(a: IDpmsPlanAssignment) {
+  if (!a.batched) return;
+  const b = await DpmsAssignmentBatch.findOne({ tenant: tenant(), bulkId: a.bulkId }).select("status").lean();
+  if (b?.status !== "COMMITTED") throw httpError(`${a.versionId} belongs to bulk ${a.bulkId}, which ${b?.status === "ROLLED_BACK" ? "was rolled back" : "isn't committed yet"}: nothing can be done with it`, 409);
+}
+
+async function rollBack(bulkId: string, why: string) {
+  const now = new Date();
+  const r = await DpmsAssignmentBatch.updateOne({ tenant: tenant(), bulkId, status: "STAGED" }, { $set: { status: "ROLLED_BACK", rolledBackAt: now, rollbackReason: why } });
+  if (!r.modifiedCount) return false;
+  const rows = await DpmsPlanAssignment.find({ tenant: tenant(), bulkId, batched: true, status: { $in: OPEN } }).select("_id").lean();
+  for (const row of rows) await DpmsPlanAssignment.updateOne({ _id: row._id, status: { $in: OPEN } }, { $set: { status: "CANCELLED", inactiveFrom: now, closeReason: `Bulk ${bulkId} rolled back: ${why}` } });
+  return true;
+}
+async function finalise(bulkId: string, committedAt: Date) {
+  const rows = await DpmsPlanAssignment.find({ tenant: tenant(), bulkId, batched: true, status: "ACTIVE", activeFrom: null }).select("_id").lean();
+  for (const row of rows) await DpmsPlanAssignment.updateOne({ _id: row._id, status: "ACTIVE", activeFrom: null }, { $set: { activeFrom: committedAt } });
+  await DpmsAssignmentBatch.updateOne({ tenant: tenant(), bulkId, status: "COMMITTED" }, { $set: { finalisedAt: new Date() } });
+}
+
+/**
+ * Safe recovery after a crash: a batch STAGED for longer than `staleMs` was interrupted (a live commit takes
+ * seconds), so it is rolled back and its rows cancelled; a COMMITTED batch whose rows weren't stamped is finished.
+ * Idempotent; readers were never affected either way.
+ */
+export async function recoverBulkBatches(staleMs = Number(process.env.DPMS_BULK_STALE_MS ?? 10 * 60_000)) {
+  const out = { rolledBack: [] as string[], finalised: [] as string[] };
+  for (const b of await DpmsAssignmentBatch.find({ tenant: tenant(), status: "STAGED", stagedAt: { $lt: new Date(Date.now() - staleMs) } }).lean()) {
+    if (await rollBack(b.bulkId, "interrupted before it was committed (recovered)")) {
+      out.rolledBack.push(b.bulkId);
+      await auditOf(null, "assignment.bulk_rolled_back", "plan_assignment", b.bulkId, { status: "STAGED" }, { status: "ROLLED_BACK", rows: b.rows }, "Recovery: interrupted before commit", b.bulkId);
+    }
+  }
+  for (const b of await DpmsAssignmentBatch.find({ tenant: tenant(), status: "COMMITTED", finalisedAt: null }).lean()) {
+    await finalise(b.bulkId, b.committedAt!);
+    out.finalised.push(b.bulkId);
+  }
+  return out;
 }

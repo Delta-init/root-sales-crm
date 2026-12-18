@@ -18,7 +18,7 @@ import { resolveFor } from "../policy/service.js";
 import { scoringProblems } from "../kpi/scoring.js";
 import { targetProblems, type TargetConfig } from "../kpi/targets.js";
 import * as D from "../kpi/decimal.js";
-import { OrgAt, audit as auditOf, covers, dayOf, employeeOrgAt, oidOf, scopeQuery, selfEmployee, todayStart, type ScopeRef } from "./common.js";
+import { OrgAt, audit as auditOf, covers, dayOf, employeeOrgAt, oidOf, pageOf, paged, scopeQuery, selfEmployee, todayStart, type ScopeRef } from "./common.js";
 import { templateAt, weightProblems } from "./templates.js";
 
 const audit = (acc: Access, action: string, v: { _id: unknown; versionId: string }, before: Record<string, unknown> | null, after: Record<string, unknown> | null, reason = "") =>
@@ -202,5 +202,7 @@ export async function listOverrides(acc: Access, q: Record<string, unknown>) {
   if (q.templateCode) filter.templateCode = String(q.templateCode).toUpperCase();
   if (isId(q.target)) filter.target = oidOf(String(q.target));
   const now = new Date();
-  return (await DpmsPlanOverride.find(filter).sort({ recordedAt: -1 }).limit(1000).lean()).map((v) => ({ ...v, expired: v.validTo <= now }));
+  const pg = pageOf(q);
+  const [items, total] = await Promise.all([DpmsPlanOverride.find(filter).sort({ recordedAt: -1, _id: -1 }).skip(pg.skip).limit(pg.pageSize).lean(), DpmsPlanOverride.countDocuments(filter)]);
+  return paged(items.map((v) => ({ ...v, expired: v.validTo <= now })), total, pg);
 }

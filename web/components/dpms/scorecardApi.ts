@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiErrorMessage } from "@/lib/axios";
 import { showValue } from "./api";
+import type { Paged } from "./Pager";
+export type { Paged };
 
 export type PlanState = "RESOLVED" | "PROVISIONAL" | "EXCLUDED" | "UNASSIGNED" | "CONFLICT" | "BLOCKED" | "NOT_IN_PERIOD";
 export const STATE_LABEL: Record<PlanState, string> = {
@@ -78,19 +80,19 @@ export interface ResolvedPlan {
   hash: string;
 }
 export interface Snapshot { _id: string; snapshotId: string; periodFrom: string; periodTo: string; hash: string; state: PlanState; current: boolean; supersedes: string | null; supersededBy: string | null; reason: string; createdByEmail?: string; createdAt: string }
-export interface EmployeePlan { plan: ResolvedPlan; rules: Assignment[]; overrides: Override[]; snapshots: Snapshot[] }
+export interface EmployeePlan { plan: ResolvedPlan & { redactedSegments?: number }; rules: Paged<Assignment>; overrides: Paged<Override>; snapshots: Paged<Snapshot> }
 export interface CoverageRow { employee: string; name: string; code?: string; company: string | null; department: string | null; state: PlanState; templates: string[]; reasons: string[]; candidates: { level: string; templateCode: string }[] }
 export interface Coverage {
   period: { from: string; to: string }; people: number; byState: Record<PlanState, number>; activeRules: number; pendingRules: number;
   byTemplate: { template: string; people: number }[]; byCompany: { company: string; states: Record<PlanState, number> }[];
-  conflicts: CoverageRow[]; unassigned: CoverageRow[]; excluded: CoverageRow[]; blocked: CoverageRow[]; provisional: CoverageRow[]; ms: number;
+  conflicts: Paged<CoverageRow>; unassigned: Paged<CoverageRow>; excluded: Paged<CoverageRow>; blocked: Paged<CoverageRow>; provisional: Paged<CoverageRow>; ms: number;
 }
 export interface BulkPreview {
   token: string; templateCode: string; templateVersionId: string | null; targetType: string; role: string; from: string; to: string | null;
   willCreate: number; needsApproval: boolean; backdated: boolean;
   refused: { target: string | null; error: string; status: number }[]; conflicts: { target: string | null; label: string; existing: string; templateCode: string }[];
   affected: number; summary: Record<string, number>;
-  changes: { employee: string; name: string; code?: string; before: PlanState; after: PlanState; templateBefore: string | null; templateAfter: string | null; reasons: string[] }[];
+  changes: Paged<{ employee: string; name: string; code?: string; before: PlanState; after: PlanState; templateBefore: string | null; templateAfter: string | null; reasons: string[] }>;
 }
 
 /** Problems come as strings or { message } objects; either way the toast reads. */

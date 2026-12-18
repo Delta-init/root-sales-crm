@@ -33,7 +33,7 @@ Documentation:
 | 8. Screens | All 15 requested screens (§2). |
 | 9. Demonstrations | Eight synthetic, labelled templates (Sales, Marketing, Media, IT, HR, Finance, Mentors, CS). They show missing dependencies instead of invented values, and can never be published or assigned. |
 | 10. Backend | Bun, TypeScript and MongoDB. Four new collections with unique and partial indexes. Every query is tenant- and scope-filtered. Weights are exact decimals. |
-| 11. Tests | New `check:dpms-scorecard`: 168 of 168, at 5,000 synthetic employees. All 40 Root suites: 38 pass (4,735 checks); the 2 known pre-DPMS failures are unchanged (DEP-09). Both type-checks are clean. |
+| 11. Tests | New `check:dpms-scorecard`: 168 of 168, at 5,000 synthetic employees. All 40 Root suites: 38 pass (3,323 checks run, 3,320 passed; corrected in [TASK-006-REVIEW-RESPONSE.md](TASK-006-REVIEW-RESPONSE.md), A7); the 2 known pre-DPMS failures are unchanged (DEP-09). Both type-checks are clean. |
 
 ## 2. Screenshots
 
@@ -85,7 +85,7 @@ The comparison fix was checked in the browser afterwards. The policy-pin text ch
 11. Demonstrations: labelled, never publishable or assignable.
 12. Performance.
 
-**Every Root suite:** 40 suites; 38 pass with 4,735 checks. commission-engine (165/167) and crm-commission (41/42) fail as before, on code from before DPMS (DEP-09). Every earlier DPMS suite passes with its earlier count. See [TASK-006-REGRESSION-SUMMARY.txt](TASK-006-REGRESSION-SUMMARY.txt).
+**Every Root suite:** 40 suites; 38 pass. 3,323 checks run, 3,320 passed, 3,114 in the passing suites (corrected; the earlier "4,735" was wrong, see A7 of [TASK-006-REVIEW-RESPONSE.md](TASK-006-REVIEW-RESPONSE.md)). commission-engine (165/167) and crm-commission (41/42) fail as before, on code from before DPMS (DEP-09). Every earlier DPMS suite passes with its earlier count. See [TASK-006-REGRESSION-SUMMARY.txt](TASK-006-REGRESSION-SUMMARY.txt).
 
 **Type-checks:** backend `bunx tsc --noEmit -p .` and web `npx tsc --noEmit -p .` are both clean.
 

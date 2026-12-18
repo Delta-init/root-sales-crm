@@ -25,6 +25,7 @@ import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { DpmsAssignment, DpmsDesignation, DpmsEmployee, DpmsHistoryRaw, type IDpmsAssignment, type IDpmsEmployee } from "../../../models/dpms/peopleModels.js";
 import { DpmsKpiVersion, type IDpmsKpiVersion } from "../../../models/dpms/kpiModels.js";
+import { DpmsSettingsVersion } from "../../../models/dpms/configModels.js";
 import {
   DpmsPlanAssignment, DpmsPlanOverride, DpmsTemplateVersion,
   type IDpmsPlanAssignment, type IDpmsPlanOverride, type IDpmsTemplateVersion,
@@ -35,6 +36,8 @@ import { targetProblems, type TargetConfig } from "../kpi/targets.js";
 import * as D from "../kpi/decimal.js";
 import { OrgAt, dayOf, oidOf } from "./common.js";
 import { DEFAULT_PERIOD_RULES, DEFAULT_REQUIREMENTS, weightProblems } from "./templates.js";
+import { knownRules } from "./visibility.js";
+import type { OrgSnapshotData } from "./orgSnapshot.js";
 
 export const PLAN_STATES = ["RESOLVED", "PROVISIONAL", "EXCLUDED", "UNASSIGNED", "CONFLICT", "BLOCKED", "NOT_IN_PERIOD"] as const;
 export type PlanState = (typeof PLAN_STATES)[number];
@@ -63,13 +66,18 @@ export class PlanContext {
   designations = new Map<string, string>();
   private templateVersions = new Map<string, IDpmsTemplateVersion[]>();
   private kpis = new Map<string, IDpmsKpiVersion>();
+  private kpiVersions = new Map<string, IDpmsKpiVersion[]>();
+  private policyStarts = new Map<string, Date[]>();
   private policies = new Map<string, Promise<Awaited<ReturnType<typeof resolveFor>>>>();
 
-  constructor(readonly period: Period, opts: { knownAt?: Date | null } = {}) {
+  /** A frozen organization snapshot (A3): when set, the organization and HRMS history come from it, never live. */
+  readonly snapshot: OrgSnapshotData | null;
+  constructor(readonly period: Period, opts: { knownAt?: Date | null; orgSnapshot?: OrgSnapshotData | null } = {}) {
     this.from = startOfDubaiDay(period.from);
     this.to = endOf(period.to);
     this.asOf = !!opts.knownAt;
     this.knownAt = opts.knownAt ?? new Date();
+    this.snapshot = opts.orgSnapshot ?? null;
   }
 
   /** Loads for the given employees (or units only, with an empty list). */
@@ -77,13 +85,16 @@ export class PlanContext {
     const k = this.knownAt;
     const overlap = { validFrom: { $lt: this.to }, $or: [{ validTo: null }, { validTo: { $gt: this.from } }] };
     const known = { activeFrom: { $ne: null, $lte: k }, $and: [{ $or: [{ inactiveFrom: null }, { inactiveFrom: { $gt: k } }] }] };
+    const rulesKnown = await knownRules(k);
+    const snap = this.snapshot;
+    const wanted = new Set(employeeIds);
     const [org, hrms, rules, overrides, designations, observed] = await Promise.all([
-      new OrgAt().load(),
-      employeeIds.length ? DpmsAssignment.find({ tenant: tenant(), employee: { $in: employeeIds.map(oidOf) }, recordedAt: { $lte: k }, $and: [{ $or: [{ supersededAt: null }, { supersededAt: { $gt: k } }] }, overlap] }).sort({ validFrom: 1 }).lean() : [],
-      DpmsPlanAssignment.find({ tenant: tenant(), ...known, ...overlap }).lean(),
+      snap ? snap.org : new OrgAt().load(),
+      snap ? snap.assignments.filter((a) => wanted.has(String(a.employee)) && a.validFrom < this.to && (!a.validTo || a.validTo > this.from)) : employeeIds.length ? DpmsAssignment.find({ tenant: tenant(), employee: { $in: employeeIds.map(oidOf) }, recordedAt: { $lte: k }, $and: [{ $or: [{ supersededAt: null }, { supersededAt: { $gt: k } }] }, overlap] }).sort({ validFrom: 1 }).lean() : [],
+      DpmsPlanAssignment.find({ tenant: tenant(), $and: [rulesKnown, overlap] }).lean(),
       DpmsPlanOverride.find({ tenant: tenant(), ...known, validFrom: { $lt: this.to }, validTo: { $gt: this.from } }).lean(),
-      DpmsDesignation.find({ tenant: tenant() }).select("code").lean(),
-      employeeIds.length ? DpmsHistoryRaw.find({ tenant: tenant(), sourceSystem: "dpms-observed", from: { $gt: this.from, $lt: this.to } }).select("employeeSourceId from").lean() : [],
+      snap ? snap.designations : DpmsDesignation.find({ tenant: tenant() }).select("code").lean(),
+      snap ? snap.observed.filter((o) => o.from > this.from && o.from < this.to) : employeeIds.length ? DpmsHistoryRaw.find({ tenant: tenant(), sourceSystem: "dpms-observed", from: { $gt: this.from, $lt: this.to } }).select("employeeSourceId from").lean() : [],
     ]);
     this.org = org;
     for (const a of hrms) this.hrms.set(String(a.employee), [...(this.hrms.get(String(a.employee)) ?? []), a]);
@@ -96,6 +107,17 @@ export class PlanContext {
     for (const v of versions) this.templateVersions.set(v.code, [...(this.templateVersions.get(v.code) ?? []), v]);
     const pins = [...new Set(versions.flatMap((v) => v.kpiPins.map((p) => p.versionId)))];
     for (const kv of pins.length ? await DpmsKpiVersion.find({ tenant: tenant(), versionId: { $in: pins } }).lean() : []) this.kpis.set(kv.versionId, kv);
+    // Every version of those KPIs DPMS knew at knownAt, and every policy version: plans split at their dates (A2).
+    const kpiCodes = [...new Set(versions.flatMap((v) => v.items.map((i) => i.kpi)))];
+    for (const kv of kpiCodes.length ? await DpmsKpiVersion.find({ tenant: tenant(), code: { $in: kpiCodes }, status: { $in: ["published", "retired"] }, publishedAt: { $ne: null, $lte: k } }).sort({ effectiveFrom: 1 }).lean() : []) {
+      this.kpis.set(kv.versionId, kv);
+      this.kpiVersions.set(kv.code, [...(this.kpiVersions.get(kv.code) ?? []), kv]);
+    }
+    for (const pv of await DpmsSettingsVersion.find({ tenant: tenant(), status: { $in: ["published", "retired"] }, publishedAt: { $ne: null, $lte: k } }).select("scope effectiveFrom effectiveTo retiredAt").lean()) {
+      const key = String(pv.scope);
+      const ends = [pv.effectiveFrom, pv.retiredAt && pv.retiredAt <= k ? pv.effectiveTo : null].filter((d): d is Date => !!d);
+      this.policyStarts.set(key, [...(this.policyStarts.get(key) ?? []), ...ends]);
+    }
     return this;
   }
 
@@ -121,6 +143,28 @@ export class PlanContext {
   }
   templateBounds(code: string) { const vs = this.templateVersions.get(code) ?? []; return vs.flatMap((v) => [v.effectiveFrom, this.endOf(v, vs)]).filter((d): d is Date => !!d); }
   kpi(versionId: string) { return this.kpis.get(versionId) ?? null; }
+  /** A KPI version's end as known at knownAt: a retirement or a successor DPMS didn't know of yet doesn't end it. */
+  private kpiEnd(v: IDpmsKpiVersion, all: IDpmsKpiVersion[]) {
+    if (!v.effectiveTo || !this.asOf) return v.effectiveTo;
+    const byRetire = !!v.retiredAt && v.retiredAt <= this.knownAt;
+    const bySuccessor = all.some((n) => n !== v && n.effectiveFrom?.getTime() === v.effectiveTo!.getTime());
+    return byRetire || bySuccessor ? v.effectiveTo : null;
+  }
+  /** The version of a KPI in force at an instant, as known at knownAt. */
+  kpiAt(code: string, at: Date) {
+    const t = at.getTime(), vs = this.kpiVersions.get(code) ?? [];
+    return [...vs].reverse().find((v) => { if (!v.effectiveFrom || v.effectiveFrom.getTime() > t) return false; const e = this.kpiEnd(v, vs); return !e || e.getTime() > t; }) ?? null;
+  }
+  /** Where the KPIs of these templates change version. */
+  kpiBounds(templateCodes: string[]) {
+    const codes = new Set(templateCodes.flatMap((c) => (this.templateVersions.get(c) ?? []).flatMap((v) => v.items.map((i) => i.kpi))));
+    return [...codes].flatMap((c) => { const vs = this.kpiVersions.get(c) ?? []; return vs.flatMap((v) => [v.effectiveFrom, this.kpiEnd(v, vs)]); }).filter((d): d is Date => !!d);
+  }
+  /** Where the policy that applies to a company (its own or the group's) changes version. */
+  policyBounds(company: string | null) {
+    const group = [...this.org.unitsOfType("GROUP")];
+    return [...group, ...(company ? [company] : [])].flatMap((u) => this.policyStarts.get(u) ?? []);
+  }
   policy(company: string | null, at: Date) {
     const key = `${company ?? "G"}|${at.getTime()}`;
     if (!this.policies.has(key)) this.policies.set(key, resolveFor(company ? this.org.unit(company) : null, at));
@@ -133,7 +177,10 @@ export class PlanContext {
 export interface OrgSlice { company: string; department: string | null; designation: string | null; designationCode: string | null; team: string | null; teamDerived: boolean; hrmsIds: string[] }
 interface Layered<T> { template: T; inherited: T | null; override: T | null; final: T | null; source: string; overrideIds: string[] }
 export interface PlanItem {
-  kpi: string; kpiVersionId: string; name: string; category: string; order: number; mandatory: boolean; maxPoints: string;
+  kpi: string; kpiVersionId: string;
+  /** The version the template was published against; differs from kpiVersionId when a later version is in force. */
+  pinnedVersionId: string;
+  name: string; category: string; order: number; mandatory: boolean; maxPoints: string;
   weight: Layered<string>; target: Layered<unknown> & { kpiDefault: unknown; problems: string[] };
 }
 export interface ResolvedTemplatePlan {
@@ -278,15 +325,23 @@ async function planFor(ctx: PlanContext, rule: IDpmsPlanAssignment, o: OrgSlice,
   // KPIs: the exact versions the template pinned; targets layered.
   for (const i of [...tv.items].sort((a, b) => a.order - b.order)) {
     const pin = tv.kpiPins.find((p) => p.kpi === i.kpi);
-    const k = pin ? ctx.kpi(pin.versionId) : null;
-    if (!k) { reasons.push(`${i.kpi}: the KPI version pinned by ${tv.versionId} wasn't found`); result.state = "BLOCKED"; continue; }
+    const pinned = pin ? ctx.kpi(pin.versionId) : null;
+    if (!pinned) { reasons.push(`${i.kpi}: the KPI version pinned by ${tv.versionId} wasn't found`); result.state = "BLOCKED"; continue; }
+    // The plan splits where the KPI changes version (A2); each segment uses the version in force in it.
+    const inForce = ctx.kpiAt(i.kpi, from);
+    const k = inForce ?? pinned;
+    if (!inForce) { reasons.push(`${i.kpi}: no version is in force on ${dayOf(from)}`); result.state = "BLOCKED"; }
+    else if (inForce.versionId !== pinned.versionId) {
+      reasons.push(`${i.kpi}: ${inForce.versionId} is in force from ${dayOf(inForce.effectiveFrom)}, but ${tv.versionId} was approved against ${pinned.versionId}. Provisional until the template is published again against it.`);
+      if (result.state === "RESOLVED") result.state = "PROVISIONAL";
+    }
     const tReasons: string[] = [];
     const tl = layered<unknown>(i.target ?? k.target, overridesFor(ctx, o, from, to, subject, rule.templateCode, "TARGET", i.kpi), (v) => v.targetConfig, `${i.kpi} target`, tReasons);
     const problems = tl.final ? targetProblems(tl.final, k.direction).map((p) => p.message) : [];
     if (tl.ambiguous || problems.length) { result.state = "BLOCKED"; reasons.push(...tReasons, ...problems.map((p) => `${i.kpi} target: ${p}`)); }
     const { ambiguous: _a, ...target } = tl;
     result.items.push({
-      kpi: i.kpi, kpiVersionId: k.versionId, name: k.name, category: i.category, order: i.order, mandatory: i.mandatory, maxPoints: i.maxPoints,
+      kpi: i.kpi, kpiVersionId: k.versionId, pinnedVersionId: pinned.versionId, name: k.name, category: i.category, order: i.order, mandatory: i.mandatory, maxPoints: i.maxPoints,
       weight: pick(wl, (x) => x.items[i.kpi]), target: { ...target, kpiDefault: k.target, problems },
     });
   }
@@ -357,6 +412,7 @@ export async function resolveEmployee(ctx: PlanContext, emp: IDpmsEmployee): Pro
     const relevant = ctx.rules.filter((r) => r.templateLevel === "EMPLOYEE" && matchRule(ctx, r, o, sFrom, subject));
     const inner = [
       ...relevant.flatMap((r) => [r.validFrom, r.validTo]), ...relevant.flatMap((r) => ctx.templateBounds(r.templateCode)),
+      ...ctx.kpiBounds(relevant.map((r) => r.templateCode)), ...ctx.policyBounds(o.company),
       ...ctx.overrides.filter((v) => matchOverride(ctx, v, o, sFrom, subject)).flatMap((v) => [v.validFrom, v.validTo]),
     ];
     for (const [from, to] of split(sFrom, sTo, inner)) segments.push(await segmentFor(ctx, o, from, to, subject, relevant, provisional));
@@ -408,6 +464,21 @@ async function segmentFor(ctx: PlanContext, o: OrgSlice, from: Date, to: Date, s
       if (seen.has(i.kpi)) { seg.state = "BLOCKED"; reasons.push(`${i.kpi} is in two of this person's plans (${seen.get(i.kpi)} and ${p.templateCode}): that would count it twice`); }
       seen.set(i.kpi, p.templateCode);
     }
+    // The same business result under different KPI codes (A4): two responsibilities reading one metric.
+    const metricsOf = (p: ResolvedTemplatePlan) => new Map(p.items.flatMap((i) => (ctx.kpi(i.kpiVersionId)?.metricRefs ?? []).map((m) => [m.metric, i.kpi] as const)));
+    const allowed = (r: string) => new Set(live.find((x) => x.versionId === r)?.sharedMetrics ?? []);
+    for (let a = 0; a < seg.plans.length; a++) for (let b = a + 1; b < seg.plans.length; b++) {
+      const pa = seg.plans[a], pb = seg.plans[b];
+      const ma = metricsOf(pa), mb = metricsOf(pb);
+      const ok = new Set([...allowed(pa.ruleVersionId), ...allowed(pb.ruleVersionId)]);
+      for (const [metric, kpiA] of ma) {
+        const kpiB = mb.get(metric);
+        if (!kpiB) continue;
+        if (ok.has(metric)) { reasons.push(`${metric} counts in ${pa.templateCode} (${kpiA}) and ${pb.templateCode} (${kpiB}): shared by approval with the additional responsibility`); continue; }
+        seg.state = "BLOCKED";
+        reasons.push(`${kpiA} (${pa.templateCode}) and ${kpiB} (${pb.templateCode}) both measure ${metric}: the same business result would be credited twice. Approve the sharing with the additional responsibility, or change a plan.`);
+      }
+    }
   }
   const tv = seg.plans[0]?.templateVersionId ? ctx.templateAt(seg.plans[0].templateCode, from) : null;
   const rules = tv?.periodRules ?? DEFAULT_PERIOD_RULES;
@@ -458,7 +529,12 @@ export async function resolveUnit(ctx: PlanContext, unitId: string): Promise<Res
   const rank = (r: IDpmsPlanAssignment) => (r.targetType === "GROUP" ? chain.length : chain.indexOf(String(r.target)));
   const relevant = ctx.rules.filter((r) => r.templateLevel === level && r.role === "PRIMARY" && rank(r) >= 0);
   const segments: Segment[] = [];
-  for (const [from, to] of split(ctx.from, ctx.to, [...relevant.flatMap((r) => [r.validFrom, r.validTo]), ...relevant.flatMap((r) => ctx.templateBounds(r.templateCode))])) {
+  const unitBounds = [
+    ...relevant.flatMap((r) => [r.validFrom, r.validTo]), ...relevant.flatMap((r) => ctx.templateBounds(r.templateCode)),
+    ...ctx.kpiBounds(relevant.map((r) => r.templateCode)), ...ctx.policyBounds(company),
+    ...ctx.overrides.filter((v) => matchOverride(ctx, v, o, ctx.from, unitId)).flatMap((v) => [v.validFrom, v.validTo]),
+  ];
+  for (const [from, to] of split(ctx.from, ctx.to, unitBounds)) {
     const live = relevant.filter((r) => r.validFrom <= from && (!r.validTo || r.validTo >= to));
     const best = live.length ? Math.min(...live.map(rank)) : -1;
     const winners = live.filter((r) => rank(r) === best);
@@ -480,9 +556,10 @@ export async function resolveUnit(ctx: PlanContext, unitId: string): Promise<Res
 /* ── Many people at once ──────────────────────────────────────────────────── */
 
 /** Resolves every person in a list for a period with one shared context: the coverage and bulk-preview path. */
-export async function resolveMany(period: Period, employeeIds: string[], opts: { knownAt?: Date | null; extra?: ExtraRecords } = {}) {
-  const ctx = await new PlanContext(period, { knownAt: opts.knownAt }).load(employeeIds, opts.extra);
-  const emps = await DpmsEmployee.find({ tenant: tenant(), _id: { $in: employeeIds.map(oidOf) } }).lean();
+export async function resolveMany(period: Period, employeeIds: string[], opts: { knownAt?: Date | null; extra?: ExtraRecords; orgSnapshot?: OrgSnapshotData | null } = {}) {
+  const ctx = await new PlanContext(period, { knownAt: opts.knownAt, orgSnapshot: opts.orgSnapshot }).load(employeeIds, opts.extra);
+  const wanted = new Set(employeeIds);
+  const emps = opts.orgSnapshot ? opts.orgSnapshot.employees.filter((e) => wanted.has(String(e._id))) : await DpmsEmployee.find({ tenant: tenant(), _id: { $in: employeeIds.map(oidOf) } }).lean();
   const out: ResolvedPlan[] = [];
   for (const e of emps) out.push(await resolveEmployee(ctx, e));
   return out;
