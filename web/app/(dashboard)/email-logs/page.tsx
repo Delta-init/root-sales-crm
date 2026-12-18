@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Email logs (2026-12-18): every email the Root portal itself sends — sign-in codes and backup alerts — sent or
- * failed. Only Root's own mail; other portals keep their own. Sign-in codes are never shown (masked). Kept 180 days.
+ * failed, with the full text, sign-in codes included. Only Root's own mail; other portals keep their own. Kept 180 days.
  * Root admins only.
  */
 interface EmailLog { _id: string; kind: "LOGIN_CODE" | "BACKUP_ALERT"; to: string[]; from: string; subject: string; body: string; status: "SENT" | "FAILED" | "NOT_CONFIGURED"; error: string; messageId: string; durationMs: number; at: string }
@@ -39,7 +39,7 @@ export default function EmailLogsPage() {
   const pages = logs.data ? Math.max(1, Math.ceil(logs.data.total / logs.data.limit)) : 1;
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3"><Mail className="h-6 w-6 text-primary" /><div><h1 className="text-2xl font-semibold">Email logs</h1><p className="text-sm text-muted-foreground">Every email the Root portal sends — sign-in codes and backup alerts — and whether it went out. Sign-in codes are masked. Kept for 180 days.</p></div></div>
+      <div className="flex items-center gap-3"><Mail className="h-6 w-6 text-primary" /><div><h1 className="text-2xl font-semibold">Email logs</h1><p className="text-sm text-muted-foreground">Every email the Root portal sends — sign-in codes and backup alerts — and whether it went out, with the full text. Only root admins can see this page. Kept for 180 days.</p></div></div>
       {forbidden && <p className="text-sm text-muted-foreground">Only root admins can see the email logs.</p>}
       {logs.data && (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -75,7 +75,7 @@ export default function EmailLogsPage() {
                     {open === e._id && (
                       <tr className="border-b"><td colSpan={5} className="bg-muted/20 p-3 text-xs">
                         <p>From {e.from || "—"} · {e.durationMs} ms{e.messageId ? ` · message id ${e.messageId}` : ""}</p>
-                        {e.body ? <pre className="mt-2 whitespace-pre-wrap font-sans">{e.body}</pre> : <p className="mt-2 text-muted-foreground">{e.kind === "LOGIN_CODE" ? "The message held a sign-in code, so its content isn't kept." : "No content kept."}</p>}
+                        {e.body ? <pre className="mt-2 whitespace-pre-wrap font-sans">{e.body}</pre> : <p className="mt-2 text-muted-foreground">{e.kind === "LOGIN_CODE" ? "Sent before full logging was switched on: the code wasn't kept." : "No content kept."}</p>}
                       </td></tr>
                     )}
                   </Fragment>

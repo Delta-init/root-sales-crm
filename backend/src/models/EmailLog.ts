@@ -1,9 +1,9 @@
 import mongoose, { Schema, type Types } from "mongoose";
 
 /**
- * Every email the Root portal sends (2026-12-18): sign-in codes and backup alerts, whether it went out or failed.
- * Only Root's own mail is here; other portals keep their own. A sign-in code is a secret, so it is never stored:
- * its subject is kept with the code masked and its body is not kept at all. Entries expire after 180 days.
+ * Every email the Root portal sends (2026-12-18): sign-in codes and backup alerts, whether it went out or failed,
+ * with its subject and text — sign-in codes included. Only Root's own mail is here; other portals keep their own.
+ * Only root admins can read it. Entries expire after 180 days.
  */
 export const EMAIL_KINDS = ["LOGIN_CODE", "BACKUP_ALERT"] as const;
 export interface IEmailLog {
@@ -12,7 +12,7 @@ export interface IEmailLog {
   to: string[];
   from: string;
   subject: string;
-  /** Plain-text body when it isn't secret (backup alerts); empty for sign-in codes. */
+  /** The plain-text body. */
   body: string;
   status: "SENT" | "FAILED" | "NOT_CONFIGURED";
   error: string;

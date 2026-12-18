@@ -69,7 +69,7 @@ export const mailer = {
    * message to find six digits is a worse version of the same thing.
    */
   async sendLoginCode(to: string, code: string, minutes: number): Promise<void> {
-    // The code is a secret: the log keeps the subject with it masked, and no body.
+    // Logged in full, code included (asked for 2026-12-18): only root admins can read the email logs.
     await sendLogged("LOGIN_CODE", {
       to: [to],
       subject: `${code} is your Root portal sign-in code`,
@@ -92,7 +92,7 @@ export const mailer = {
           </p>
         </div>
       `,
-    }, { subject: "•••••• is your Root portal sign-in code", body: "" });
+    }, { subject: `${code} is your Root portal sign-in code`, body: `Your sign-in code is ${code}. It works once and expires in ${minutes} minutes.` });
   },
 
   /** A portal's backup failed or could not run (2026-10-16). Plain text: it is read on a phone. */
