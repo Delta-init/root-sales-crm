@@ -15,7 +15,7 @@ Everything below comes from one of three places:
 
 Anything not built or not verified is marked so.
 
-**Commit:** not committed yet. Task 04B is waiting for your go-ahead to commit and push; the commit id will be added here.
+**Commit:** root-sales-crm `ddeb8fb` on `main`, pushed 18 Dec 2026 (54 files). `MOBILE_PLAN.md` was left out (not DPMS work).
 
 ---
 
