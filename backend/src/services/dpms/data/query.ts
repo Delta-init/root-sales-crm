@@ -65,12 +65,12 @@ export async function scopeFilter(acc: Access, permission = "data.view"): Promis
 /* ── Eligibility: coverage and precedence ─────────────────────────────────── */
 
 /** Batches whose coverage for a metric is INCOMPLETE: their values for it aren't official (A5). */
-async function ineligibleBatches(metric: string): Promise<mongoose.Types.ObjectId[]> {
+export async function ineligibleBatches(metric: string): Promise<mongoose.Types.ObjectId[]> {
   return (await DpmsCollectionBatch.find({ tenant: tenant(), metricCoverage: { $elemMatch: { metric, status: "INCOMPLETE" } } }).select("_id").lean()).map((b) => b._id);
 }
 
 /** Stages that keep one row per business event: the most trusted source's (A9). Rows without a key pass through. */
-function precedenceStages(precedence: string[]): PipelineStage[] {
+export function precedenceStages(precedence: string[]): PipelineStage[] {
   return [
     { $addFields: { _key: { $ifNull: ["$businessKey", { $toString: "$_id" }] }, _rank: { $let: { vars: { i: { $indexOfArray: [precedence, "$sourceCode"] } }, in: { $cond: [{ $lt: ["$$i", 0] }, 999, "$$i"] } } } } },
     { $sort: { _key: 1, _rank: 1, commitSeq: -1, _id: 1 } },

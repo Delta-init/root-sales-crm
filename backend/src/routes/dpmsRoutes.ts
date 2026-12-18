@@ -8,6 +8,7 @@ import {
   listGrantsHandler, createGrantHandler, revokeGrantHandler, listPrincipalsHandler, approveHistoryHandler, listIdentityLinksHandler, verifyIdentityLinkHandler, removeIdentityLinkHandler, effectiveHandler,
 } from "../controllers/dpmsController.js";
 import * as data from "../controllers/dpmsDataController.js";
+import * as kpi from "../controllers/dpmsKpiController.js";
 import { authenticate } from "../middleware/auth.js";
 import { dpmsAccess, notImpersonating, requirePermission as need } from "../middleware/dpmsAuth.js";
 
@@ -124,5 +125,23 @@ router.get("/data/alert-rules", need("datasource.view"), data.listAlertRulesH);
 router.post("/data/alert-rules", need("datasource.manage"), data.createAlertRuleH);
 router.put("/data/alert-rules/:id", need("datasource.manage"), data.updateAlertRuleH);
 router.get("/data/alerts", need("datasource.view"), data.listAlertsH);
+
+// KPI definitions (Task 05). The route names the permission; the service checks it against the KPI's own scope.
+router.get("/kpis/options", need("kpi.view"), kpi.kpiOptions);
+router.get("/kpis", need("kpi.view"), kpi.listKpisH);
+router.post("/kpis", need("kpi.create"), kpi.createKpiH);
+router.post("/kpis/validate", need("kpi.view"), kpi.validateKpiH);
+router.post("/kpis/simulate", need("kpi.test"), kpi.simulateKpiH);
+router.post("/kpis/demonstrations", need("kpi.create"), kpi.seedDemoKpisH);
+router.get("/kpis/compare", need("kpi.history"), kpi.compareKpiH);
+router.post("/kpis/code/:code/versions", need("kpi.create"), kpi.newVersionH);
+router.get("/kpis/:id", need("kpi.view"), kpi.getKpiH);
+router.put("/kpis/:id", need("kpi.edit"), kpi.updateKpiH);
+router.delete("/kpis/:id", need("kpi.edit"), kpi.discardKpiH);
+router.post("/kpis/:id/submit", need("kpi.edit"), kpi.submitKpiH);
+router.post("/kpis/:id/review", need("kpi.review"), kpi.reviewKpiH);
+router.post("/kpis/:id/publish", need("kpi.publish"), kpi.publishKpiH);
+router.post("/kpis/:id/retire", need("kpi.retire"), kpi.retireKpiH);
+router.get("/kpis/:id/audit", need("kpi.audit"), kpi.kpiAuditH);
 
 export default router;

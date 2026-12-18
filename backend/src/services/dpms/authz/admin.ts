@@ -75,7 +75,7 @@ export async function upgradeRoleTemplates(): Promise<{ upgraded: string[]; edit
     if (r.revision !== 1 || r.updatedByEmail !== "migration") { edited.push(`${t.key} (missing ${missing.join(", ")})`); continue; }
     const res = await DpmsRole.updateOne({ _id: r._id, revision: 1 }, { $set: { permissions: [...r.permissions, ...missing] } });
     if (!res.modifiedCount) continue;
-    await audit(null, "role.updated", "role", String(r._id), { permissions: r.permissions.join(", ") }, { permissions: [...r.permissions, ...missing].join(", ") }, "Task 04A: new data-source permissions for an unedited starting role");
+    await audit(null, "role.updated", "role", String(r._id), { permissions: r.permissions.join(", ") }, { permissions: [...r.permissions, ...missing].join(", ") }, "New permissions (Task 04A data sources, Task 05 KPIs) for an unedited starting role");
     upgraded.push(`${t.key} (+${missing.join(", ")})`);
   }
   return { upgraded, edited };

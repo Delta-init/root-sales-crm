@@ -10,8 +10,8 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT="${DPMS4B_MONGO_PORT:-27098}"
-STANDIN_PORT="${DPMS4B_API_PORT:-5193}"
+PORT="${DPMS4B_MONGO_PORT:-27321}"
+STANDIN_PORT="${DPMS4B_API_PORT:-5321}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/dpms-data04b-check.XXXXXX")"
 
 cleanup() {
@@ -52,8 +52,8 @@ export POCKET_API_KEY="" POCKET_WEBHOOK_SECRET=""
 export E2E_API_PORT="$STANDIN_PORT"
 export DPMS_AUTHZ_MODE=grants
 # The demonstration source's stand-in server, and nothing else, may be called.
-export DPMSDATA_STANDIN_PORT="${DPMS4B_STANDIN_PORT:-5192}"
-export DPMS4B_STANDIN2_PORT="${DPMS4B_STANDIN2_PORT:-5191}"
+export DPMSDATA_STANDIN_PORT="${DPMS4B_STANDIN_PORT:-5322}"
+export DPMS4B_STANDIN2_PORT="${DPMS4B_STANDIN2_PORT:-5323}"
 export DPMS_SOURCE_HOST_ALLOWLIST="http://127.0.0.1:$DPMSDATA_STANDIN_PORT,http://127.0.0.1:$DPMS4B_STANDIN2_PORT"
 # The CRM fixtures are databases on the scratch mongod; only that host may be opened, read-only.
 export DPMS_SOURCE_DB_ALLOWLIST="127.0.0.1:$PORT"

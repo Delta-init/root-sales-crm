@@ -31,7 +31,18 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "perf.department.view", label: "View department performance", module: "Performance", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "perf.company.view", label: "View company performance", module: "Performance", live: false, scopes: ["COMPANY", "GROUP"] },
   { key: "perf.group.view", label: "View group performance", module: "Performance", live: false, scopes: ["GROUP"] },
-  { key: "kpi.manage", label: "Manage KPI definitions", module: "KPIs", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "kpi.manage", label: "Manage KPI definitions (Task 03 placeholder; Task 05 splits it below)", module: "KPIs", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  // Task 05: the KPI definition engine. Drafting, testing, reviewing, publishing and retiring are separate, so nobody
+  // has to hold the power to publish what they wrote; publication also refuses the author and the reviewer.
+  { key: "kpi.view", label: "View KPI definitions", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "kpi.create", label: "Create KPI drafts", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "kpi.edit", label: "Edit KPI drafts", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "kpi.test", label: "Test KPI formulas in the simulator", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "kpi.review", label: "Review KPI definitions", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "kpi.publish", label: "Publish KPI definitions", module: "KPIs", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "kpi.retire", label: "Retire KPI definitions", module: "KPIs", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "kpi.history", label: "View KPI version history", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "kpi.audit", label: "View KPI audit history", module: "KPIs", live: true, scopes: ["COMPANY", "GROUP"] },
   // Task 04A: the data source engine. Least privilege: seeing, configuring, credentials, collecting, reading the
   // collected data, approving hand-entered data and verifying mappings are separate permissions.
   { key: "datasource.view", label: "View data sources and collection history", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
@@ -65,8 +76,8 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
     permissions: PERMISSION_KEYS, scopes: ["GROUP"],
   },
   {
-    key: "group_management", name: "Group Management", description: "Sees every company's organization and performance; exports.",
-    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view"],
+    key: "group_management", name: "Group Management", description: "Sees every company's organization and performance; exports; reviews and publishes KPI definitions.",
+    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view", "kpi.view", "kpi.test", "kpi.review", "kpi.publish", "kpi.retire", "kpi.history", "kpi.audit"],
     scopes: ["GROUP"],
   },
   {
@@ -76,7 +87,7 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "kpi_admin", name: "KPI Administrator", description: "Defines KPIs, data sources and scorecard templates.",
-    permissions: ["org.view", "kpi.manage", "datasource.view", "datasource.manage", "datasource.sync", "data.view", "template.manage", "policy.view"],
+    permissions: ["org.view", "kpi.manage", "kpi.view", "kpi.create", "kpi.edit", "kpi.test", "kpi.history", "datasource.view", "datasource.manage", "datasource.sync", "data.view", "template.manage", "policy.view"],
     scopes: ["DEPARTMENT", "COMPANY", "GROUP"],
   },
   {
@@ -86,7 +97,7 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "department_hod", name: "Department HOD", description: "Their department's people and performance; reviews assessments.",
-    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "assessment.review"],
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "assessment.review", "kpi.view", "kpi.test", "kpi.history"],
     scopes: ["DEPARTMENT"],
   },
   {
@@ -111,7 +122,7 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "auditor", name: "Auditor", description: "Reads audit records and organization data; changes nothing.",
-    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view"],
+    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view", "kpi.view", "kpi.history", "kpi.audit"],
     scopes: ["COMPANY", "GROUP"],
   },
 ];

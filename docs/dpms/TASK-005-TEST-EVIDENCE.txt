@@ -1,0 +1,174 @@
+DPMS Task 05 test evidence, 18 Dec 2026 13:16 +04. Scratch database and a stand-in source on 127.0.0.1 only.
+
+=== check:dpms-kpi ===
+  ✓ fixture data collected and committed through the Task 04 engine
+1. Exact decimal arithmetic
+  ✓ 0.1 + 0.2 = 0.3 exactly
+  ✓ multiplication and subtraction are exact
+  ✓ division carries 18 places, rounded once
+  ✓ rounding modes at a tie (2.345 to 2 places)
+  ✓ negative ties round away from zero (HALF_UP) and to even (HALF_EVEN)
+  ✓ fixed display keeps trailing zeros
+  ✓ division by zero is refused, never zero
+2. Every formula operator (structured expressions, exact)
+  ✓ direct metric value
+  ✓ constant
+  ✓ addition, subtraction, multiplication, division
+  ✓ percentage and ratio
+  ✓ sum, average, minimum, maximum
+  ✓ weighted average (10 @ 1, 4 @ 3 = 5.5)
+  ✓ conditional (if A > B then A else B), with and/or/not
+  ✓ target and target achievement (10 vs 8 = 125%; lower is better 8 ÷ 10 = 80%)
+  ✓ parentheses and nesting ((A + B) × (A − B)) ÷ 2 = 42
+  ✓ another KPI's result
+  ✓ every step is explained
+  ✓ a formula reads as text
+3. Missing is never zero; zero denominators have no result
+  ✓ a missing input makes the result MISSING, not zero
+  ✓ a genuine zero is ZERO
+  ✓ A ÷ 0, 0 ÷ 0 and a zero-denominator percentage are NOT_APPLICABLE, never 0
+  ✓ achievement against a zero target has no percentage
+  ✓ a condition on a missing value isn't decided as false
+  ✓ a stale input gives a value marked STALE
+4. Validation: structure, units, currency, aggregation, cycles, limits, security
+  ✓ an unknown metric is refused
+  ✓ a missing operand is refused
+  ✓ an unknown operation or part is refused
+  ✓ money + count is refused
+  ✓ money × money is refused
+  ✓ a constant in another currency can't mix with reporting-currency money
+  ✓ percentages can't be summed
+  ✓ a percentage of unlike units is refused
+  ✓ money ÷ count is money per count (CPL)
+  ✓ averaging a ratio metric is refused (ratio of sums only)
+  ✓ summing a non-additive metric is refused
+  ✓ distinct count needs a business-keyed metric
+  ✓ division by the constant zero is refused when building
+  ✓ circular KPI references are refused
+  ✓ a reference back to itself is refused
+  ✓ nesting deeper than 20 is refused
+  ✓ more than 200 parts is refused
+  ✓ text, code and query operators are never formulas
+  ✓ evaluation stops at its step limit
+5. Targets
+  ✓ fixed, percentage, minimum and maximum thresholds
+  ✓ range and zero tolerance
+  ✓ period-based: the month's own target, else the quarter's, else the default
+  ✓ working-day adjusted without a holiday calendar is PROVISIONAL
+  ✓ formula-based target (A × 1.1 = 11)
+  ✓ the resolver takes the most specific override first (prepared for Task 06)
+  ✓ direction must fit the target type; ranges must be ordered; negatives refused
+6. Every scoring method
+  ✓ A. proportional: 85 of 100 → 17 points; capped at the maximum above 100%
+  ✓ B. slabs at the boundaries: 49.99 → 0, 50 → 10 (inclusive), 89.99 → 10, 90 → 20
+  ✓ …and the slab applied is named
+  ✓ C. pass or fail (higher, lower, zero tolerance)
+  ✓ D. target range: inside full; outside linear over the tolerance; or zero
+  ✓ E. threshold: below 60% none; 80% halfway; target full
+  ✓ E. threshold on a lower-is-better value (late minutes: 240 threshold, 60 target)
+  ✓ F. conditional: the first matching rule, else the default
+  ✓ G. verified manual assessment: waits for a second person; self-verification refused
+  ✓ H. checklist: items add up; a missing mandatory item gives no points
+  ✓ I. composite: 60% × 8/10 + 40% × 5/20 = 58% of 20 = 11.6
+  ✓ a missing result scores nothing (never zero points)
+  ✓ stretch: 130% with authorization → capped at 120% of the maximum (24)
+  ✓ precision and rounding: 1/3 of 20 at 2 places HALF_UP, 0 places FLOOR, 3 places CEIL
+  ✓ minimum points are applied, and never negative
+7. Scoring validation: slabs, caps, impossible scores
+  ✓ a gap between slabs is refused
+  ✓ overlapping slabs are refused
+  ✓ a boundary in two slabs, or in none, is refused
+  ✓ a slab that starts after it ends is refused
+  ✓ uncovered high values are refused (the last slab must be open)
+  ✓ impossible points (above the maximum) and negative points are refused
+  ✓ a stretch above the maximum needs an authorization reference and a cap ≤ 150%
+  ✓ minimum points below the maximum and not negative
+  ✓ a checklist must add up to the maximum; a composite's weights to 100% over published KPIs
+  ✓ range scoring needs a within-range direction
+8. Eligibility: calculation versus official
+  ✓ complete, fresh, verified data: calculable and officially eligible
+  ✓ accepted coverage gaps don't make a KPI official automatically
+  ✓ …unless the KPI allows them, with a reason
+  ✓ insufficient sample, incomplete coverage, stale, awaiting verification
+  ✓ missing: PENDING, NOT_APPLICABLE or BLOCKED as configured — never zero
+  ✓ every refusal says why
+  ✓ simulated inputs are never officially eligible
+9. Registry: drafts, validation, permissions, concurrency
+  ✓ a valid draft has no problems
+  ✓ an invalid draft is saved with its problems listed
+  ✓ a metric that can't be read at a KPI level is a problem
+  ✓ cadres are refused (no authoritative master, DEP-04)
+  ✓ ratios can't be summed across people (SUM_OF_RESULTS refused)
+  ✓ a code is permanent: it can't be created twice
+  ✓ two people creating the same code at once: exactly one wins
+  ✓ concurrent edits of one draft: one wins, the other is told to reload
+  ✓ nobody without a grant can create a KPI
+  ✓ a company's KPI author can't create a group KPI
+  ✓ …but can create one for their own company
+  ✓ cross-company isolation: a department head in Academy can't see Bangalore's KPI
+  ✓ …nor can Bangalore's author see or edit the group's
+10. Review and publication: separation of duties
+  ✓ an invalid draft can't be submitted
+  ✓ an editor can't review a KPI they wrote or edited
+  ✓ a department head can't review (or even see) a group-wide KPI
+  ✓ someone who can see it but lacks the review permission is refused
+  ✓ asking for changes sends it back to draft
+  ✓ publishing before approval is refused
+  ✓ even with the review right, nobody reviews their own KPI
+  ✓ …and even with the publish right, nobody publishes their own KPI
+  ✓ an author can't publish their own KPI (no self-approval)
+  ✓ someone without the publish permission is refused
+  ✓ publishing needs a management approval reference
+  ✓ a start in the past needs a separate historical-change approval
+  ✓ published by an independent person, with the metric versions and policy it was published against
+11. Versions: immutable, non-overlapping, historical
+  ✓ a published definition can't be edited through the service
+  ✓ …nor directly through the model
+  ✓ …nor deleted
+  ✓ a change is a new version, copied from the last
+  ✓ a new version can't start on or before the live one (no overlap)
+  ✓ the old version closes the day the new one starts, and still answers for its own dates
+  ✓ version comparison shows exactly what changed
+  ✓ a retired version stays for history
+12. Evaluation over collected data: ratio of sums, duplicates, snapshots
+  ✓ employee CPLs: 100 and 300
+  ✓ company CPL is combined spend ÷ combined leads = 1000 ÷ 4 = 250 (not the 200 average of CPLs)
+  ✓ the lead reported by two sources counts once (4 distinct events, not 5)
+  ✓ group CPL combines both companies: 6000 ÷ 5 = 1200
+  ✓ an average metric is averaged over the rows (7.5 and 8.5 → 8), not summed
+  ✓ a ratio metric is its summed parts (1+3)/(4+4) = 0.5, not the average of 0.25 and 0.75
+  ✓ a genuine zero from the source is ZERO; nobody's data is MISSING (never zero)
+  ✓ SUM_OF_RESULTS adds per-person results within the company (1 + 3)
+  ✓ a simulation at a snapshot is reproducible after new data arrives; the latest differs
+  ✓ the evaluation contract names the KPI version, formula version, snapshot and policy
+  ✓ reading collected data in the simulator needs data.view
+13. Simulator (nothing saved)
+  ✓ simulated values: result 200, achievement 125% (lower is better), 20 points capped
+  ✓ simulated results are labelled and never official
+  ✓ boundary, missing, zero-denominator, stale and small-sample cases
+  ✓ the step-by-step explanation and the policy are shown
+  ✓ nothing was saved: no KPI, no assessment, no audit entry
+14. Demonstration KPIs (drafts only)
+  ✓ 16 demonstration drafts created from data, not code
+  ✓ blocked demonstrations name the metric they lack and stay invalid
+  ✓ a demonstration KPI can never be published
+15. Audit integrity and the API
+  ✓ every step is audited: drafted, edited, submitted, changes requested, approved, published, version started, retired
+  ✓ refusals are audited too (self-review, self-publish, backdating)
+  ✓ audit records can't be deleted (refused, nothing removed)
+  ✓ the KPI audit history needs kpi.audit
+  ✓ GET /kpis/options as author
+  ✓ GET /kpis as author
+  ✓ GET /kpis/6b24f9519013bd17db869c66 as author
+  ✓ GET /kpis/6b24f9519013bd17db869c66 as hod
+  ✓ GET /kpis as nobody
+  ✓ POST /kpis/simulate as an author
+  ✓ POST /kpis/:id/publish as an author is refused
+16. Performance with realistic synthetic volumes
+  ✓ 20,000 synthetic observations collected
+  ✓ group CPL over 20,000 rows computed (value)
+  ✓ every employee's CPL in one pass per metric (203 people)
+  ⏱  collect 20000: 4663 ms · group KPI: 275 ms · 203 employees in bulk: 275 ms
+  KPI_TIMINGS_JSON {"n":20000,"people":200,"collectMs":4663,"groupKpiMs":275,"bulkEmployeesMs":275,"employees":203}
+  ✓ the group KPI answers in under 2 seconds at this volume
+All 152 checks passed

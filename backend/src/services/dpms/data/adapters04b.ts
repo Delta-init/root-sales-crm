@@ -94,7 +94,7 @@ function attendanceDays(req: PageRequest): string[] {
  */
 function attendanceRecords(row: Record<string, unknown>, d: string): RawRecord[] {
   const email = String(row.email ?? "").toLowerCase();
-  const att = row.attendance as { status?: string; workedMinutes?: number } | null;
+  const att = row.attendance as { status?: string; workedMinutes?: number; lateMinutes?: number } | null;
   const leave = row.leave as { type?: string; halfDay?: boolean } | null;
   const workDay = row.workDay !== false;
   const base = { eventAt: d, subject: { kind: "USER" as const, externalId: email, email }, sourceUpdatedAt: String(row.now ?? new Date().toISOString()) };
@@ -109,6 +109,8 @@ function attendanceRecords(row: Record<string, unknown>, d: string): RawRecord[]
   else present = { value: null, status: "not_applicable", evidence: `HRMS: ${att.status ?? "unknown status"}` };
   const out: RawRecord[] = [{ ...base, ...present, sourceRecordId: id, metric: "ATTENDANCE_DAYS" } as RawRecord];
   if (att && typeof att.workedMinutes === "number") out.push({ ...base, sourceRecordId: `${id}:min`, metric: "WORKED_MINUTES", value: att.workedMinutes, evidence: "HRMS: worked minutes" });
+  // Task 05: late minutes as HRMS states them (only with an attendance record; never derived).
+  if (att && typeof (att as { lateMinutes?: number }).lateMinutes === "number") out.push({ ...base, sourceRecordId: `${id}:late`, metric: "LATE_MINUTES", value: (att as { lateMinutes: number }).lateMinutes, evidence: "HRMS: late minutes" });
   return out;
 }
 

@@ -281,7 +281,7 @@ export function metricProblems(m: Partial<IDpmsMetricVersion>): string[] {
   return p;
 }
 
-const METRIC_FIELDS = ["name", "description", "sourceSystem", "sourceField", "sourcePrecedence", "dataType", "unit", "aggregation", "numeratorLabel", "denominatorLabel", "attribution", "levels", "dateBasis", "periodGranularity", "freshnessHours", "validation"] as const;
+const METRIC_FIELDS = ["name", "description", "sourceSystem", "sourceField", "sourcePrecedence", "businessKeyed", "dataType", "unit", "aggregation", "numeratorLabel", "denominatorLabel", "attribution", "levels", "dateBasis", "periodGranularity", "freshnessHours", "validation"] as const;
 function pickMetric(input: Record<string, unknown>, base: Partial<IDpmsMetricVersion> = {}) {
   const out: Record<string, unknown> = { ...base };
   for (const k of METRIC_FIELDS) if (input[k] !== undefined) out[k] = input[k];

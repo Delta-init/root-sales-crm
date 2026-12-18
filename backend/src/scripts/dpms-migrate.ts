@@ -111,7 +111,7 @@ if (roles) console.log(`Created ${roles} starting DPMS role(s). Nobody holds the
 // Task 04A: new data-source permissions for starting roles nobody has edited; edited roles are reported, not changed.
 const { upgradeRoleTemplates } = await import("../services/dpms/authz/admin.js");
 const up = await upgradeRoleTemplates();
-if (up.upgraded.length) console.log(`Added the Task 04A permissions to unedited starting roles: ${up.upgraded.join("; ")}`);
+if (up.upgraded.length) console.log(`Added new permissions (Task 04A data sources, Task 05 KPIs) to unedited starting roles: ${up.upgraded.join("; ")}`);
 if (up.edited.length) console.log(`Left as their editors made them (add by hand if wanted): ${up.edited.join("; ")}`);
 // Task 04A: the reporting currency (DPMS_BASE_CURRENCY, AED by default) and AED, INR and USD. No exchange rate is
 // invented: rates are entered by a person, with their source.

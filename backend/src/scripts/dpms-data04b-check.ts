@@ -461,6 +461,7 @@ step("HRMS attendance (fixture HRMS with HMAC signing)");
 process.env.DPMS_CRED_HRMS_FIXTURE = HRMS_SECRET;
 await metric({ code: "ATTENDANCE_DAYS", name: "Attendance days", sourceSystem: "HRMS", sourceField: "attendance-day", dataType: "DECIMAL", unit: "days", attribution: "EMPLOYEE", validation: { maxDecimals: 1, max: "1" } });
 await metric({ code: "WORKED_MINUTES", name: "Worked minutes", sourceSystem: "HRMS", sourceField: "attendance.workedMinutes", unit: "minutes", attribution: "EMPLOYEE" });
+await metric({ code: "LATE_MINUTES", name: "Late minutes", sourceSystem: "HRMS", sourceField: "attendance.lateMinutes", unit: "minutes", attribution: "EMPLOYEE" });
 for (const e of [ali, bea, cam, dan]) await ident("HRMS", `${e.sourceId}@e2e-test.com`, e);
 const sched = { timeZone: "Asia/Dubai", loginTime: "09:00", logoutTime: "18:00", workDays: [1, 2, 3, 4, 5, 6], halfDays: [], mode: "fixed", requiredHours: null, assigned: true };
 hrmsRows["2026-09-07"] = [

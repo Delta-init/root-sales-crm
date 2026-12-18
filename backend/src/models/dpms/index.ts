@@ -5,6 +5,7 @@ export * from "./configModels.js";
 export * from "./syncModels.js";
 export * from "./accessModels.js";
 export * from "./dataModels.js";
+export * from "./kpiModels.js";
 
 import { DpmsOrgUnit, DpmsOrgLink } from "./orgModels.js";
 import { DpmsEmployee, DpmsDesignation, DpmsCadre, DpmsHistoryRaw, DpmsAssignment } from "./peopleModels.js";
@@ -12,6 +13,7 @@ import { DpmsSubject, DpmsSettingsVersion } from "./configModels.js";
 import { DpmsRole, DpmsGrant, DpmsIdentityLink, DpmsSystemState } from "./accessModels.js";
 import { DpmsSyncRun, DpmsSyncItem, DpmsSyncCheckpoint, DpmsAudit } from "./syncModels.js";
 import { DATA_MODELS } from "./dataModels.js";
+import { KPI_MODELS } from "./kpiModels.js";
 
 export const DPMS_MODELS = [
   DpmsOrgUnit, DpmsOrgLink,
@@ -19,4 +21,5 @@ export const DPMS_MODELS = [
   DpmsSubject, DpmsSettingsVersion, DpmsRole, DpmsGrant, DpmsIdentityLink, DpmsSystemState,
   DpmsSyncRun, DpmsSyncItem, DpmsSyncCheckpoint, DpmsAudit,
   ...DATA_MODELS,
+  ...KPI_MODELS,
 ] as const;

@@ -1,6 +1,6 @@
 # DPMS technical dependency register
 
-**Status at Task 04B delivery (18 Dec 2026).** One item is resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes. Every other item is **open**. Progress on DEP-02, DEP-06 and DEP-07 is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
+**Status at Task 05 delivery (18 Dec 2026).** One item is resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes. Every other item is **open**. Task 05 adds DEP-32 to DEP-35. Progress on DEP-02, DEP-06 and DEP-07 is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
 
 **Severity:**
 - **Blocker:** must be resolved before official KPI calculations or production use.
@@ -61,7 +61,21 @@
 | DEP-30 | **Notification transport for alerts** | Alert rules, evaluation and the transport interface are built and tested with a fixture transport. The default keeps alerts in DPMS (outbox); no mail is sent. | People see alerts only on the Alerts screen. | Management (approve), then operations | Medium | Unattended daily operation |
 | DEP-31 | **Read-only database users for the CRMs** | Root's CRM connection strings exist; whether their users are read-only is not verified. Some are subject to pending credential rotation in the private security workstream. | `crm-leads` is fixture-tested only; it must get dedicated read-only users, bound per source. | CRM owners, operations | **Blocker** | Any CRM data in DPMS |
 
+### Added with Task 05 (KPI Definition and Formula Engine)
+
+| ID | Dependency | Current state | Effect on DPMS | Owner | Severity | Needed before |
+|---|---|---|---|---|---|---|
+| DEP-32 | **Management approval of department KPI policies** | The engine, workflow and 16 demonstration drafts exist. No real department KPI is published. Demonstrations can't be published. Publication needs a management approval reference. | Nothing can be assessed officially until each department's KPIs are defined, reviewed and approved. | Management, each department head | **Blocker** | Any official assessment |
+| DEP-33 | **KPI assignments, target overrides and scorecard weights** | The target resolver asks an override provider in a fixed order (employee → team → department → company → template); the provider is empty. | Only default targets exist; nobody has KPIs assigned. | DPMS (Task 06) | High | Scorecards |
+| DEP-34 | **Scheduled calculation engine** | `evaluateAtLevel` and bulk `readInputs` exist and are tested; nothing runs on a schedule. | KPI results are only produced on demand (simulator). | DPMS (Task 07) | High | Periodic results |
+| DEP-35 | **Verified metrics for blocked demonstration KPIs** | 11 of 16 demonstrations are blocked: sales conversion, revenue, follow-ups, media tasks, collections, mentor punctuality and attendance, CS first response, IT incidents and milestones. | Those departments' KPIs can't be calculated, even provisionally. Each needs a verified source (see DEP-18, DEP-25, DEP-26, DEP-29, DEP-31). | Each system's owner | High | Those departments' KPIs |
+
 ### Progress notes (items still open)
+
+- **DEP-11, scorecards cite versions (Task 05).** Every KPI evaluation returns a contract: KPI version, formula hash, data snapshot sequence, policy key, period, level and entity. Reproducibility at a snapshot is checked. Stays open until scorecards store it (Task 06/07).
+- **DEP-03 and DEP-04, designations and cadres (Task 05).** KPI designations are checked against the HRMS designation master as it is (normalised text). Cadres are refused until a cadre master exists. Both stay open.
+- **DEP-27, holidays (Task 05).** Working-day-adjusted targets are computed from weekends and marked PROVISIONAL, so they can never be official without a holiday calendar.
+- **DEP-10, policy approval (Task 05).** KPI scoring takes precision and rounding from the published Task 02 policy. With none published (the case today), it uses the policy defaults and says so ("DEFAULTS"). Stays open.
 
 - **DEP-23, Excel import: RESOLVED (Task 04B, 18 Dec 2026).**
   - A dependency-free .xlsx reader (zip and XML with the runtime's zlib; limited to 5 MB, 50 MB unpacked and 5,000 rows) was built without adding a library.
