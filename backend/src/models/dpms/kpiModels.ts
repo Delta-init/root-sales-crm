@@ -24,7 +24,7 @@ export const KPI_DEFINITION_FIELDS = [
 const WORKFLOW_FIELDS = new Set([
   "status", "open", "live", "effectiveFrom", "effectiveTo", "submittedByEmail", "submittedAt", "reviewedByEmail", "reviewedAt", "reviewNote",
   "publishedByEmail", "publishedAt", "changeReason", "approvalRef", "retiredByEmail", "retiredAt", "retireReason", "metricRefs", "formulaVersion",
-  "policyVersionId", "revision", "updatedAt", "problems",
+  "policyVersionId", "revision", "updatedAt", "problems", "dependencies", "historicalApprovalId",
 ]);
 
 export interface IDpmsKpiVersion {
@@ -40,6 +40,13 @@ export interface IDpmsKpiVersion {
   requirements: unknown;
   demonstration: { is: boolean; department: string; support: "FIXTURE_ONLY" | "BLOCKED" | "SUPPORTED" | ""; note: string };
   metricRefs: { metric: string; agg: string; metricVersionId: string | null }[];
+  /**
+   * Task 05 review (A3): every published version it depends on, pinned at publication to the version in force on its
+   * first day: metrics in the formula and in a target formula, KPIs referenced by the formula, composite components.
+   */
+  dependencies: { kind: "METRIC" | "KPI"; code: string; versionId: string; via: "formula" | "target" | "composite" | "weight" }[];
+  /** The verified historical-change approval a backdated publication used (A2). */
+  historicalApprovalId: string;
   policyVersionId: string | null;
   problems: { path: string; message: string }[];
   createdByEmail: string; createdById: string | null; editors: string[];
@@ -91,6 +98,8 @@ const kpiSchema = new Schema<IDpmsKpiVersion>(
     },
     metricRefs: { type: [{ _id: false, metric: String, agg: String, metricVersionId: { type: String, default: null } }], default: [] },
     policyVersionId: { type: String, default: null },
+    dependencies: { type: [{ _id: false, kind: { type: String, enum: ["METRIC", "KPI"] }, code: String, versionId: String, via: String }], default: [] },
+    historicalApprovalId: { type: String, default: "" },
     problems: { type: [{ _id: false, path: String, message: String }], default: [] },
     createdByEmail: { type: String, default: "" },
     createdById: { type: String, default: null },

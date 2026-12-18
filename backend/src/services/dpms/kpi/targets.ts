@@ -78,11 +78,18 @@ export function periodKeys(p: PeriodInfo): string[] {
   return [p.key, `${y}-${String(m).padStart(2, "0")}`, `${y}-Q${Math.ceil(m / 3)}`, `${y}-H${m <= 6 ? 1 : 2}`, y];
 }
 
-/** Where overrides will come from (Task 06). The order is fixed: the most specific wins. */
+/**
+ * Where overrides come from (Task 06). The order is fixed and deterministic: the most specific layer that has an
+ * override wins. Within one layer there must be at most one override in force: two or more (even with equal values)
+ * are ambiguous, and the target is BLOCKED rather than one being picked. An override that isn't a valid target for
+ * the KPI's direction is INVALID, never skipped in favour of the next layer.
+ */
 export const OVERRIDE_LAYERS = ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "TEMPLATE"] as const;
 export type OverrideLayer = (typeof OVERRIDE_LAYERS)[number];
+export interface OverrideCandidate { id: string; target: TargetConfig; label?: string }
 export interface OverrideProvider {
-  find(kpiCode: string, layer: OverrideLayer, ctx: TargetContext): Promise<TargetConfig | null> | TargetConfig | null;
+  /** Every override in force at this layer for the KPI and context: one, none, or (a problem) several. */
+  find(kpiCode: string, layer: OverrideLayer, ctx: TargetContext): Promise<TargetConfig | OverrideCandidate[] | null> | TargetConfig | OverrideCandidate[] | null;
 }
 /** Task 05: no overrides exist yet. */
 export const NO_OVERRIDES: OverrideProvider = { find: () => null };
@@ -93,6 +100,8 @@ export interface TargetContext {
   entityId: string | null;
   /** Working days in the period, and whether they come from an authoritative calendar (holidays included). */
   workingDays?: { count: number; authoritative: boolean; note: string } | null;
+  /** The KPI's direction, to validate overrides against. */
+  direction?: Direction;
   /** Evaluates a FORMULA target against the same inputs. */
   formulaEnv?: Omit<EvalEnv, "target"> | null;
 }
@@ -105,17 +114,30 @@ export interface ResolvedTarget {
   min: string | null;
   max: string | null;
   explanation: string;
+  /** The override records the target came from (one), or that made it ambiguous (several). */
+  overrideIds: string[];
 }
 
 export async function resolveTarget(kpiCode: string, def: TargetConfig, ctx: TargetContext, overrides: OverrideProvider = NO_OVERRIDES): Promise<ResolvedTarget> {
   for (const layer of OVERRIDE_LAYERS) {
-    const o = await overrides.find(kpiCode, layer, ctx);
-    if (o) return { ...concrete(o, ctx), source: `OVERRIDE_${layer}` };
+    const found = await overrides.find(kpiCode, layer, ctx);
+    const list: OverrideCandidate[] = !found ? [] : Array.isArray(found) ? found : [{ id: "(provider)", target: found }];
+    if (!list.length) continue;
+    const source = `OVERRIDE_${layer}` as const;
+    const ids = list.map((o) => o.id);
+    if (list.length > 1) {
+      return { type: list[0].target?.type ?? def.type, source, min: null, max: null, overrideIds: ids, target: noValue("BLOCKED", `${list.length} ${layer.toLowerCase()} target overrides are in force for ${kpiCode} (${ids.join(", ")}): ambiguous, so none is applied`), explanation: "ambiguous overrides at one layer" };
+    }
+    const problems = targetProblems(list[0].target, ctx.direction ?? (def.type === "RANGE" ? "RANGE" : def.type === "MAX_THRESHOLD" || def.type === "ZERO_TOLERANCE" ? "LOWER" : "HIGHER"));
+    if (problems.length) {
+      return { type: list[0].target?.type ?? def.type, source, min: null, max: null, overrideIds: ids, target: noValue("INVALID", `The ${layer.toLowerCase()} override ${ids[0]} isn't a valid target: ${problems.map((p) => p.message).join("; ")}`), explanation: "invalid override" };
+    }
+    return { ...concrete(list[0].target, ctx), source, overrideIds: ids };
   }
-  return { ...concrete(def, ctx), source: "DEFAULT" };
+  return { ...concrete(def, ctx), source: "DEFAULT", overrideIds: [] };
 }
 
-function concrete(t: TargetConfig, ctx: TargetContext): Omit<ResolvedTarget, "source"> {
+function concrete(t: TargetConfig, ctx: TargetContext): Omit<ResolvedTarget, "source" | "overrideIds"> {
   const base = { type: t.type, min: null as string | null, max: null as string | null };
   switch (t.type) {
     case "FIXED": case "PERCENTAGE": case "MIN_THRESHOLD": case "MAX_THRESHOLD":

@@ -72,6 +72,11 @@
 
 ### Progress notes (items still open)
 
+- **Task 05 review corrections (A1–A6).** No dependency closes.
+  - **DEP-11:** pinned dependency versions are now stored on every published KPI and cited in every evaluation contract. Still open until scorecards store them.
+  - **DEP-10 and DEP-32:** backdated KPI publications need a verified historical-change approval record. This records management decisions, but doesn't replace them.
+  - **DEP-18, DEP-31 and DEP-35:** a genuine zero count needs a source declared able to prove absence, with complete, reconciled coverage. No production source is connected, so no real KPI can show a zero yet.
+
 - **DEP-11, scorecards cite versions (Task 05).** Every KPI evaluation returns a contract: KPI version, formula hash, data snapshot sequence, policy key, period, level and entity. Reproducibility at a snapshot is checked. Stays open until scorecards store it (Task 06/07).
 - **DEP-03 and DEP-04, designations and cadres (Task 05).** KPI designations are checked against the HRMS designation master as it is (normalised text). Cadres are refused until a cadre master exists. Both stay open.
 - **DEP-27, holidays (Task 05).** Working-day-adjusted targets are computed from weekends and marked PROVISIONAL, so they can never be official without a holiday calendar.

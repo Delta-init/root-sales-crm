@@ -47,7 +47,7 @@ export interface PolicyDefaults { precision: number; rounding: D.Rounding; polic
 
 /* ── Validation ───────────────────────────────────────────────────────────── */
 
-export function scoringProblems(c: unknown, ctx: { direction: Direction; targetType?: string; componentKpis?: (code: string) => boolean }, path = "scoring", depth = 0): Problem[] {
+export function scoringProblems(c: unknown, ctx: { direction: Direction; targetType?: string; targetIsZero?: boolean; componentKpis?: (code: string) => boolean }, path = "scoring", depth = 0): Problem[] {
   const p: Problem[] = [];
   const bad = (f: string, m: string) => p.push({ path: `${path}.${f}`, message: m });
   if (!c || typeof c !== "object") return [{ path, message: "Configure the scoring" }];
@@ -73,6 +73,17 @@ export function scoringProblems(c: unknown, ctx: { direction: Direction; targetT
     else if (ceiling && D.cmp(d, ceiling) > 0) bad(f, `${D.str(d)} points is more than possible (${D.str(ceiling)})`);
     else if (minP && D.cmp(d, minP) < 0) bad(f, `${D.str(d)} points is below the minimum (${D.str(minP)})`);
   };
+  // Task 05 review (A6): a zero target, or zero tolerance, has no achievement percentage. Methods that read the
+  // achievement can't score it; they must read the value, or pass/fail.
+  const readsAchievement = (cfg: ScoringConfig): boolean => cfg.method === "PROPORTIONAL"
+    || (["SLABS", "THRESHOLD"].includes(cfg.method) && (cfg.basis ?? "ACHIEVEMENT") === "ACHIEVEMENT")
+    || (cfg.method === "CONDITIONAL" && ((cfg.rules ?? []).some((r) => (r?.when ?? []).some((w) => w?.variable === "ACHIEVEMENT")) || (!!cfg.default && readsAchievement(cfg.default)) || (cfg.rules ?? []).some((r) => !!r?.scoring && readsAchievement(r.scoring))));
+  if (depth === 0 && (ctx.targetType === "ZERO_TOLERANCE" || ctx.targetIsZero) && readsAchievement(x)) {
+    bad("method", ctx.targetType === "ZERO_TOLERANCE"
+      ? "Zero tolerance has no achievement percentage: score it pass/fail, or with slabs, a threshold or conditions on the value"
+      : "A zero target has no achievement percentage: use a zero-tolerance target, or score on the value (or pass/fail)");
+  }
+  if (x.overachievement && !["CAP", "STRETCH"].includes(x.overachievement)) bad("overachievement", "CAP or STRETCH");
   switch (x.method) {
     case "SLABS": p.push(...slabProblems(x.slabs, `${path}.slabs`, pointsOk)); break;
     case "THRESHOLD": { const t = D.tryDec(x.threshold); if (!t || D.isNeg(t)) bad("threshold", "Give the threshold below which no points are earned"); break; }
@@ -249,10 +260,14 @@ export function score(cfg: ScoringConfig, input: ScoreInput): ScoreResult {
   const carried = flags[0] ?? null;
 
   let ach: Dec | null = null;
+  // A zero actual against a positive lower-is-better target is the best possible result: full points (never a
+  // stretch, which needs a measurable over-achievement).
+  let bestLower = false;
   if (input.resultIsAchievement) ach = r.value;
   else if (t.value !== null && input.target.type !== "ZERO_TOLERANCE") {
     const a = achievementOf(r.value, t.value, input.direction === "RANGE" ? "HIGHER" : input.direction);
     if (!("state" in a)) ach = a;
+    else if (input.direction === "LOWER" && D.isZeroDec(r.value) && D.cmp(t.value, D.ZERO) > 0) { bestLower = true; explanation.push("zero against a lower-is-better target: the best possible result"); }
     else explanation.push(a.reasons[0]);
   }
   if (ach) explanation.push(`achievement ${D.fixed(ach, 2)}% (${input.direction.toLowerCase()} is better)`);
@@ -263,12 +278,12 @@ export function score(cfg: ScoringConfig, input: ScoreInput): ScoreResult {
   let slab: ScoreResult["slab"] = null;
   switch (cfg.method) {
     case "PROPORTIONAL":
-      if (!ach) { if (input.direction === "LOWER" && D.isZeroDec(r.value)) { raw = maxP; explanation.push("zero against a lower-is-better target: full points"); } break; }
+      if (!ach) { if (bestLower) { raw = maxP; explanation.push("full points"); } break; }
       raw = D.div(D.mul(maxP, ach), D.HUNDRED);
       explanation.push(`${D.str(maxP)} × ${D.fixed(ach, 2)}% = ${D.fixed(raw, 4)}`);
       break;
     case "SLABS": {
-      if (!x) break;
+      if (!x) { if (bestLower && basis === "ACHIEVEMENT") { raw = maxP; explanation.push("full points (the best possible result is above every slab)"); } break; }
       const i = (cfg.slabs ?? []).findIndex((s) => inSlab(x, s));
       if (i < 0) return out(null, "INVALID", { reasons: [`${D.str(x)} falls in no slab`] });
       const s = cfg.slabs![i];
@@ -297,7 +312,7 @@ export function score(cfg: ScoringConfig, input: ScoreInput): ScoreResult {
       break;
     }
     case "THRESHOLD": {
-      if (!x) break;
+      if (!x) { if (bestLower) { raw = maxP; explanation.push("target reached: maximum points"); } break; }
       const th = D.dec(cfg.threshold), full = basis === "VALUE" ? t.value! : D.HUNDRED;
       const lowerBetter = input.direction === "LOWER" && basis === "VALUE";
       const below = lowerBetter ? D.cmp(x, th) > 0 : D.cmp(x, th) < 0;
@@ -314,10 +329,11 @@ export function score(cfg: ScoringConfig, input: ScoreInput): ScoreResult {
     }
     case "CONDITIONAL": {
       const vars = { VALUE: r.value, ACHIEVEMENT: ach };
+      // A condition on an achievement that doesn't exist can't be decided: never silently false (A6).
+      const undecided = (cfg.rules ?? []).find((ru) => ru.when.some((w) => !vars[w.variable]));
+      if (undecided) return out(null, "NOT_APPLICABLE", { reasons: ["A scoring condition reads the achievement, which this result doesn't have (zero target or zero actual): it can't be decided"] });
       const rule = (cfg.rules ?? []).find((ru) => ru.when.every((w) => {
-        const v = vars[w.variable];
-        if (!v) return false;
-        const k = D.cmp(v, D.dec(w.than));
+        const k = D.cmp(vars[w.variable]!, D.dec(w.than));
         return { gt: k > 0, gte: k >= 0, lt: k < 0, lte: k <= 0, eq: k === 0 }[w.op];
       }));
       const sub = rule ? rule.scoring : cfg.default!;

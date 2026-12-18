@@ -43,6 +43,10 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "kpi.retire", label: "Retire KPI definitions", module: "KPIs", live: true, scopes: ["COMPANY", "GROUP"] },
   { key: "kpi.history", label: "View KPI version history", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "kpi.audit", label: "View KPI audit history", module: "KPIs", live: true, scopes: ["COMPANY", "GROUP"] },
+  // Task 05 review (A2, A4): change approvals are records, recorded by one person and verified by another.
+  { key: "approval.view", label: "View change approvals", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "approval.record", label: "Record management change approvals", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
+  { key: "approval.verify", label: "Verify or revoke change approvals (never one's own)", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
   // Task 04A: the data source engine. Least privilege: seeing, configuring, credentials, collecting, reading the
   // collected data, approving hand-entered data and verifying mappings are separate permissions.
   { key: "datasource.view", label: "View data sources and collection history", module: "Data sources", live: true, scopes: ["COMPANY", "GROUP"] },
@@ -77,12 +81,12 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "group_management", name: "Group Management", description: "Sees every company's organization and performance; exports; reviews and publishes KPI definitions.",
-    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view", "kpi.view", "kpi.test", "kpi.review", "kpi.publish", "kpi.retire", "kpi.history", "kpi.audit"],
+    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view", "kpi.view", "kpi.test", "kpi.review", "kpi.publish", "kpi.retire", "kpi.history", "kpi.audit", "approval.view", "approval.record", "approval.verify"],
     scopes: ["GROUP"],
   },
   {
     key: "company_admin", name: "Company Administrator", description: "Runs DPMS for one company: its people, policies, assignments and access.",
-    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "policy.view", "policy.manage", "assignment.manage", "report.export", "audit.view", "security.manage", "datasource.view", "data.view", "data.approve"],
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "policy.view", "policy.manage", "assignment.manage", "report.export", "audit.view", "security.manage", "datasource.view", "data.view", "data.approve", "approval.view", "approval.record"],
     scopes: ["COMPANY"],
   },
   {
@@ -122,7 +126,7 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "auditor", name: "Auditor", description: "Reads audit records and organization data; changes nothing.",
-    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view", "kpi.view", "kpi.history", "kpi.audit"],
+    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view", "kpi.view", "kpi.history", "kpi.audit", "approval.view"],
     scopes: ["COMPANY", "GROUP"],
   },
 ];

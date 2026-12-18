@@ -15,6 +15,8 @@ import { dataSettings } from "../data/registry.js";
 import * as D from "./decimal.js";
 import { noValue, valueOf, type MetricAgg, type Operand } from "./formula.js";
 import type { InputInfo } from "./eligibility.js";
+import { verifiedGapBatches } from "../approvals.js";
+import { zeroEvidence, ZERO_AGGS, type ZeroEvidence } from "./zero.js";
 
 export const LEVELS = ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -24,6 +26,8 @@ export interface InputQuery {
   level: Level; entityId?: string | null; from: string; to: string; asOfSeq?: number; maxAgeHours?: number | null; now?: Date;
   /** Group the rows by this level's entity (bulk), inside the level/entity filter. Default: by `level` when no entityId. */
   groupBy?: Level | null;
+  /** Task 05 review (A3): the exact metric version to read per code (a published KPI's pinned versions). */
+  pins?: Record<string, string | null>;
 }
 export interface MetricInput { operand: Operand; info: InputInfo }
 /** Inputs per group key (an entity id, or "ALL"), per metric reference ("CODE|AGG"). */
@@ -49,7 +53,10 @@ export async function readInputs(acc: Access | null, refs: { metric: string; agg
   for (const r of refs) byMetric.set(r.metric, [...new Set([...(byMetric.get(r.metric) ?? []), r.agg])]);
 
   for (const [code, aggs] of byMetric) {
-    const metric = await DpmsMetricVersion.findOne({ tenant: tenant(), code, status: { $in: ["published", "retired"] } }).sort({ version: -1 }).lean();
+    const pinned = q.pins?.[code];
+    const metric = pinned
+      ? await DpmsMetricVersion.findOne({ tenant: tenant(), code, versionId: pinned, status: { $in: ["published", "retired"] } }).lean()
+      : await DpmsMetricVersion.findOne({ tenant: tenant(), code, status: { $in: ["published", "retired"] } }).sort({ version: -1 }).lean();
     const base: Record<string, unknown> = { tenant: tenant(), metric: code, day: { $gte: q.from, $lte: q.to } };
     if (field && q.entityId) base[field] = oid(q.entityId);
     const parts = [base, ...(Object.keys(scope).length ? [scope] : [])];
@@ -94,21 +101,32 @@ export async function readInputs(acc: Access | null, refs: { metric: string; agg
       const excludedByQuality: Record<string, number> = {};
       for (const e of exc.filter((x) => String(x._id.g ?? "ALL") === k)) excludedByQuality[e._id.q] = e.n;
       const awaiting = stg.find((x) => String(x._id ?? "ALL") === k)?.n ?? 0;
-      let received = 0, placed = 0, fromAcceptedGaps = 0;
+      let received = 0, placed = 0;
+      const acceptedGapBatches: string[] = [];
       for (const b of (o?.batches ?? []).map(String)) {
         const c = cov.get(b);
         if (!c) continue;
         received += c.received; placed += c.placed;
-        if (c.status === "ACCEPTED") fromAcceptedGaps++;
+        if (c.status === "ACCEPTED") acceptedGapBatches.push(b);
       }
+      // A4: an accepted gap counts officially only with an independently verified eligibility approval.
+      const gapApproved = [...(await verifiedGapBatches(acceptedGapBatches, code))];
       const last: Date | null = o?.lastCollectedAt ?? null;
       const maxAge = q.maxAgeHours ?? metric?.freshnessHours ?? 26;
       const now = q.now ?? new Date();
       const periodOpen = q.to >= (last ? last.toISOString().slice(0, 10) : q.to);
       const stale = !!last && periodOpen && now.getTime() - last.getTime() > maxAge * 3_600_000;
-      const info: InputInfo = { metric: code, rows: o?.rows ?? 0, distinct: o?.distinct ?? 0, excludedByQuality, awaiting, received, placed, fromAcceptedGaps, lastCollectedAt: last ? last.toISOString() : null, stale };
+      const info: InputInfo = { metric: code, metricVersionId: metric?.versionId ?? null, rows: o?.rows ?? 0, distinct: o?.distinct ?? 0, excludedByQuality, awaiting, received, placed, fromAcceptedGaps: acceptedGapBatches.length, acceptedGapBatches, gapApproved, lastCollectedAt: last ? last.toISOString() : null, stale };
       const g = groups.get(k) ?? new Map<string, MetricInput>();
-      for (const agg of aggs) g.set(refKey(code, agg), { operand: operandFor(metric, agg, o, info, baseExp), info });
+      for (const agg of aggs) {
+        // A1: no official rows, nothing excluded or waiting: a zero only with authoritative coverage evidence.
+        let zero: ZeroEvidence | null = null;
+        if (metric && !o?.rows && !awaiting && !Object.values(excludedByQuality).some(Boolean) && ZERO_AGGS.includes(agg) && k === "ALL") {
+          zero = await zeroEvidence(acc, metric, agg, { level: q.level, entityId: q.entityId ?? null, from: q.from, to: q.to, seq });
+          if (zero.ok) info.zeroEvidence = zero.batches;
+        }
+        g.set(refKey(code, agg), { operand: operandFor(metric, agg, o, info, baseExp, zero), info });
+      }
       groups.set(k, g);
     }
   }
@@ -120,14 +138,15 @@ const visibleAtMatch = (seq: number) => visibleAt(seq);
 type Row = { rows: number; distinct: number; sum: unknown; avg: unknown; min: unknown; max: unknown; latest: { v: string | null; b: number | null } | null; numerator: unknown; denominator: unknown; baseSum: number; baseAvg: number | null; baseMin: number | null; baseMax: number | null };
 
 /** One metric reference as a formula operand: a value, or why there is none. Missing never becomes zero. */
-function operandFor(metric: { dataType: string; aggregation: string } | null, agg: MetricAgg, o: Row | undefined, info: InputInfo, baseExp: number): Operand {
+function operandFor(metric: { dataType: string; aggregation: string } | null, agg: MetricAgg, o: Row | undefined, info: InputInfo, baseExp: number, zero: ZeroEvidence | null = null): Operand {
   if (!metric) return noValue("BLOCKED", "The metric isn't published");
   if (!o || !o.rows) {
     if (info.excludedByQuality.INVALID) return noValue("INVALID", `${info.metric}: only invalid records in the period`);
     if (info.excludedByQuality.INCOMPLETE) return noValue("INCOMPLETE", `${info.metric}: only incomplete records in the period`);
     if (info.excludedByQuality.STALE) return noValue("STALE", `${info.metric}: only stale records in the period`);
     if (info.awaiting) return noValue("AWAITING_VERIFICATION", `${info.metric}: records wait for verification or readiness`);
-    return noValue("MISSING", `${info.metric}: no official records in the period`);
+    if (zero?.ok) return valueOf(D.ZERO, [zero.reason]);
+    return noValue("MISSING", zero ? zero.reason : `${info.metric}: no official records in the period`);
   }
   const d = (x: unknown) => (x === null || x === undefined ? null : D.tryDec(String(x)));
   const money = metric.dataType === "MONEY";

@@ -18,13 +18,14 @@ import {
   DpmsKpiVersion, KPI_AGGREGATIONS, KPI_DEFINITION_FIELDS, KPI_FREQUENCIES, KPI_LEVELS, OPEN_STATUSES, type IDpmsKpiVersion,
 } from "../../../models/dpms/kpiModels.js";
 import { DAY, dataAudit, httpError, isId, reasonOf, startOfDubaiDay, tenant } from "../data/common.js";
-import { dataSettings } from "../data/registry.js";
+import { dataSettings, metricAt } from "../data/registry.js";
+import { consumeHistorical, releaseHistorical } from "../approvals.js";
 import { isBusinessDay } from "../data/normalize.js";
 import { resolveFor } from "../policy/service.js";
 import * as D from "./decimal.js";
 import { DEFAULT_REQUIREMENTS, MISSING_BEHAVIOURS, eligibility, type DataRequirements, type InputInfo } from "./eligibility.js";
 import {
-  collectMetricRefs, evaluate, noValue, render, unitOf, unitText, validateFormula, valueOf,
+  collectKpiRefs, collectMetricRefs, evaluate, noValue, render, unitOf, unitText, validateFormula, valueOf,
   type MetricAgg, type MetricInfo, type Node, type Operand, type Problem, type State, type ValidationEnv,
 } from "./formula.js";
 import { readInputs, refKey, type Level } from "./inputs.js";
@@ -84,6 +85,47 @@ function additiveFormula(n: unknown): boolean {
   return x.type === "const";
 }
 
+/** A target that is, or can be, exactly zero: it has no achievement percentage (A6). */
+function targetIsZero(t: unknown): boolean {
+  const x = t as TargetConfig | null;
+  if (!x) return false;
+  const zero = (v: unknown) => { const d = D.tryDec(v); return !!d && D.isZeroDec(d); };
+  if (["FIXED", "PERCENTAGE", "MIN_THRESHOLD", "MAX_THRESHOLD"].includes(x.type)) return zero(x.value);
+  if (x.type === "PERIOD_BASED") return zero(x.value) || (x.periods ?? []).some((p) => zero(p?.value));
+  if (x.type === "WORKING_DAY_ADJUSTED") return zero(x.perWorkingDay);
+  return false;
+}
+
+/**
+ * Pins every published dependency of a KPI to the version in force on a day (A3): metrics in the formula and in a
+ * target formula, KPIs its formula refers to, and composite components. A dependency with no published version in
+ * force that day is a problem: the KPI can't be published against it.
+ */
+export async function pinDependencies(k: Pick<Def, "formula" | "target" | "scoring">, at: Date) {
+  const deps: IDpmsKpiVersion["dependencies"] = [];
+  const problems: Problem[] = [];
+  const day = new Date(at.getTime() + 4 * 3_600_000).toISOString().slice(0, 10);
+  const metric = async (code: string, via: "formula" | "target") => {
+    if (deps.some((d) => d.kind === "METRIC" && d.code === code && d.via === via)) return;
+    const m = await metricAt(code, at);
+    if (!m) problems.push({ path: via, message: `No published version of metric ${code} is in force on ${day}` });
+    else deps.push({ kind: "METRIC", code, versionId: m.versionId, via });
+  };
+  const kpi = async (code: string, via: "formula" | "composite") => {
+    if (deps.some((d) => d.kind === "KPI" && d.code === code && d.via === via)) return;
+    const v = await kpiAt(code, at);
+    if (!v) problems.push({ path: via === "composite" ? "scoring.components" : "formula", message: `No published version of KPI ${code} is in force on ${day}` });
+    else deps.push({ kind: "KPI", code, versionId: v.versionId, via });
+  };
+  for (const r of collectMetricRefs(k.formula)) await metric(r.metric, "formula");
+  const t = k.target as TargetConfig | null;
+  if (t?.type === "FORMULA" && t.formula) for (const r of collectMetricRefs(t.formula)) await metric(r.metric, "target");
+  for (const c of collectKpiRefs(k.formula)) await kpi(c, "formula");
+  const sc = k.scoring as ScoringConfig | null;
+  if (sc?.method === "COMPOSITE") for (const c of sc.components ?? []) await kpi(String(c.kpi).toUpperCase(), "composite");
+  return { deps, problems };
+}
+
 export async function definitionProblems(def: Partial<Def>, selfCode?: string): Promise<Problem[]> {
   const p: Problem[] = [];
   const bad = (path: string, message: string) => p.push({ path, message });
@@ -120,7 +162,7 @@ export async function definitionProblems(def: Partial<Def>, selfCode?: string): 
     p.push(...validateFormula((def.target as TargetConfig).formula, e).problems.map((x) => ({ ...x, path: `target.${x.path}` })));
   }
   const published = new Set((await DpmsKpiVersion.find({ tenant: tenant(), live: true }).select("code").lean()).map((k) => k.code));
-  p.push(...scoringProblems(def.scoring, { direction: (def.direction ?? "HIGHER") as "HIGHER", targetType: (def.target as TargetConfig | null)?.type, componentKpis: (c) => published.has(c) && c !== selfCode }));
+  p.push(...scoringProblems(def.scoring, { direction: (def.direction ?? "HIGHER") as "HIGHER", targetType: (def.target as TargetConfig | null)?.type, targetIsZero: targetIsZero(def.target), componentKpis: (c) => published.has(c) && c !== selfCode }));
   const agg = def.aggregation?.method ?? "RECOMPUTE";
   if (!KPI_AGGREGATIONS.includes(agg)) bad("aggregation.method", "Unknown aggregation rule");
   if (agg === "SUM_OF_RESULTS" && (!additiveFormula(def.formula) || v.unit?.percent)) bad("aggregation.method", "Only sums and counts can be added up across people. Ratios, percentages and averages are recomputed from the combined numerator and denominator (RECOMPUTE)");
@@ -314,7 +356,7 @@ export async function review(acc: Access, id: string, input: { decision?: unknow
   return { status: approve ? "approved" : "draft" };
 }
 
-export async function publish(acc: Access, id: string, input: { effectiveFrom?: unknown; reason?: unknown; approvalRef?: unknown; historicalApprovalRef?: unknown }) {
+export async function publish(acc: Access, id: string, input: { effectiveFrom?: unknown; reason?: unknown; approvalRef?: unknown; historicalApprovalRef?: unknown; historicalApprovalId?: unknown }) {
   const k = await load(acc, id, "kpi.publish");
   if (k.status !== "approved") throw httpError("Only a reviewed and approved version can be published", 409);
   if (k.demonstration?.is) throw httpError("A demonstration KPI is never published: it isn't an approved department policy", 409);
@@ -329,40 +371,51 @@ export async function publish(acc: Access, id: string, input: { effectiveFrom?: 
   if (!DAY.test(day)) throw httpError("Give the first day it applies, YYYY-MM-DD");
   const from = startOfDubaiDay(day);
   const today = startOfDubaiDay(new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10));
-  // A start in the past changes history: it needs group-wide publication rights and its own approval reference.
-  if (from < today) {
-    if (!acc.hasGroup("kpi.publish") || String(input.historicalApprovalRef ?? "").trim().length < 5) {
-      await denied(acc, "kpi.backdate", { kpi: k.versionId, from: day });
-      throw httpError("A start date in the past changes history: it needs group-wide publication rights and a separate approval reference for the historical change", 403);
-    }
-  }
   const problems = await definitionProblems(k, k.code);
   if (problems.length) throw httpError("The definition has problems: send it back to draft", 422, { problems });
   const live = await DpmsKpiVersion.findOne({ tenant: tenant(), code: k.code, live: true }).lean();
   if (live?.effectiveFrom && from <= live.effectiveFrom) throw httpError(`${live.versionId} starts on or after that day; versions can't overlap, so a new version must start later`, 409);
-  // Freeze the metric versions and the policy the KPI is published against.
-  const metrics = await metricInfos();
+  // A3: freeze the exact versions of everything it depends on, as in force on its first day.
+  const pinned = await pinDependencies(k, from);
+  if (pinned.problems.length) throw httpError("A dependency has no published version in force on that day", 422, { problems: pinned.problems });
+  const byMetric = new Map(pinned.deps.filter((d) => d.kind === "METRIC").map((d) => [d.code, d.versionId]));
   const refs = collectMetricRefs(k.formula);
-  const metricRefs = [...new Map(refs.map((r) => [refKey(r.metric, r.agg), { metric: r.metric, agg: r.agg, metricVersionId: metrics.get(r.metric)?.versionId ?? null }])).values()];
+  const metricRefs = [...new Map(refs.map((r) => [refKey(r.metric, r.agg), { metric: r.metric, agg: r.agg, metricVersionId: byMetric.get(r.metric) ?? null }])).values()];
   const policy = await resolveFor(null, from);
+  // A2: a start in the past changes history. It needs group-wide publication rights and a historical-change approval
+  // that was recorded and then verified by somebody independent of this version's authors and of the publisher. A
+  // typed reference alone is refused. The approval is used once.
+  let historicalApprovalId = "";
+  if (from < today) {
+    const used = acc.hasGroup("kpi.publish")
+      ? await consumeHistorical(acc, { approvalId: input.historicalApprovalId ?? input.historicalApprovalRef, subjectType: "kpi", subjectCode: k.code, subjectVersionId: k.versionId, day, usedFor: `publish ${k.versionId} from ${day}`, excluded: [...authors(k)] })
+      : { ok: false as const, reason: "Backdating needs group-wide publication rights" };
+    if (!used.ok) {
+      await denied(acc, "kpi.backdate", { kpi: k.versionId, from: day, why: used.reason });
+      throw httpError(`A start date in the past changes history: it needs group-wide publication rights and a verified historical-change approval for this version. ${used.reason}.`, 403);
+    }
+    historicalApprovalId = used.approvalId;
+  }
   if (live) {
     const r = await DpmsKpiVersion.updateOne({ _id: live._id, live: true }, { $set: { live: false, effectiveTo: from, revision: live.revision + 1 } });
-    if (!r.modifiedCount) throw httpError("Somebody published this KPI at the same moment", 409);
+    if (!r.modifiedCount) { if (historicalApprovalId) await releaseHistorical(historicalApprovalId); throw httpError("Somebody published this KPI at the same moment", 409); }
   }
   try {
     const r = await DpmsKpiVersion.updateOne({ _id: k._id, status: "approved" }, {
       $set: {
         status: "published", open: false, live: true, effectiveFrom: from, effectiveTo: null, changeReason: reason, approvalRef,
-        publishedByEmail: acc.principal.email, publishedAt: new Date(), metricRefs, formulaVersion: formulaVersion(k.formula), policyVersionId: policy.policyKey, revision: k.revision + 1,
+        publishedByEmail: acc.principal.email, publishedAt: new Date(), metricRefs, dependencies: pinned.deps, historicalApprovalId,
+        formulaVersion: formulaVersion(k.formula), policyVersionId: policy.policyKey, revision: k.revision + 1,
       },
     });
     if (!r.modifiedCount) throw httpError("Somebody published this version at the same moment", 409);
   } catch (e) {
     if (live) await DpmsKpiVersion.updateOne({ _id: live._id }, { $set: { live: true, effectiveTo: live.effectiveTo } });
+    if (historicalApprovalId) await releaseHistorical(historicalApprovalId);
     if ((e as { code?: number }).code === 11000) throw httpError("Somebody published this KPI at the same moment", 409);
     throw e;
   }
-  await audit(acc, "kpi.published", id, live ? { replaces: live.versionId } : null, { version: k.versionId, effectiveFrom: day, approvalRef, policy: policy.policyKey, metrics: metricRefs.map((m) => m.metricVersionId).join(", ") }, reason);
+  await audit(acc, "kpi.published", id, live ? { replaces: live.versionId } : null, { version: k.versionId, effectiveFrom: day, approvalRef, historicalApproval: historicalApprovalId || null, policy: policy.policyKey, dependencies: pinned.deps.map((d) => `${d.versionId} (${d.via})`).join(", ") }, reason);
   return view((await DpmsKpiVersion.findById(k._id).lean())!);
 }
 
@@ -386,7 +439,7 @@ export async function kpiAt(code: string, at: Date) {
 export interface SimInput {
   /** "SIMULATED": hand-entered values. "SNAPSHOT": real collected data at a commit sequence (read only). */
   mode: "SIMULATED" | "SNAPSHOT";
-  values?: Record<string, { value?: string | null; state?: State; rows?: number; distinct?: number; awaiting?: number; received?: number; placed?: number; fromAcceptedGaps?: number; stale?: boolean }>;
+  values?: Record<string, { value?: string | null; state?: State; rows?: number; distinct?: number; awaiting?: number; received?: number; placed?: number; fromAcceptedGaps?: number; gapApproved?: number; stale?: boolean }>;
   target?: TargetConfig | null;
   period?: { from: string; to: string; key?: string };
   level?: Level;
@@ -414,15 +467,18 @@ export async function evaluateDefinition(acc: Access | null, def: Def & { code: 
   const req = { ...DEFAULT_REQUIREMENTS, ...(def.requirements as DataRequirements | null ?? {}) };
   let seq: number | null = null;
   const inputs = new Map<string, { operand: Operand; info: InputInfo }>();
+  // A published version reads exactly the metric versions it was published against (A3).
+  const dependencies = (def as { dependencies?: IDpmsKpiVersion["dependencies"] }).dependencies ?? [];
+  const pins = Object.fromEntries(dependencies.filter((d) => d.kind === "METRIC").map((d) => [d.code, d.versionId]));
   if (input.mode === "SNAPSHOT") {
-    const r = await readInputs(acc, refs, { level, entityId: input.entityId ?? null, from: period.from, to: period.to, asOfSeq: input.asOfSeq, maxAgeHours: req.maxAgeHours, groupBy: null });
+    const r = await readInputs(acc, refs, { level, entityId: input.entityId ?? null, from: period.from, to: period.to, asOfSeq: input.asOfSeq, maxAgeHours: req.maxAgeHours, groupBy: null, pins });
     seq = r.seq;
     for (const [k, v] of r.groups.get("ALL") ?? new Map()) inputs.set(k, v);
   } else {
     for (const r of refs) {
       const key = refKey(r.metric, r.agg);
       const v = input.values?.[key] ?? input.values?.[r.metric];
-      const info: InputInfo = { metric: r.metric, rows: v?.rows ?? (v?.value != null ? 1 : 0), distinct: v?.distinct ?? 0, excludedByQuality: {}, awaiting: v?.awaiting ?? 0, received: v?.received ?? 0, placed: v?.placed ?? 0, fromAcceptedGaps: v?.fromAcceptedGaps ?? 0, lastCollectedAt: null, stale: !!v?.stale, simulated: true };
+      const info: InputInfo = { metric: r.metric, rows: v?.rows ?? (v?.value != null ? 1 : 0), distinct: v?.distinct ?? 0, excludedByQuality: {}, awaiting: v?.awaiting ?? 0, received: v?.received ?? 0, placed: v?.placed ?? 0, fromAcceptedGaps: v?.fromAcceptedGaps ?? 0, acceptedGapBatches: Array.from({ length: v?.fromAcceptedGaps ?? 0 }, (_, i) => `simulated-${i + 1}`), gapApproved: Array.from({ length: Math.min(v?.gapApproved ?? 0, v?.fromAcceptedGaps ?? 0) }, (_, i) => `simulated-${i + 1}`), lastCollectedAt: null, stale: !!v?.stale, simulated: true };
       let op: Operand;
       const st = v?.state ?? (v?.value === null || v?.value === undefined || v?.value === "" ? "MISSING" : "VALID");
       if (["MISSING", "INVALID", "NOT_APPLICABLE", "BLOCKED"].includes(st) || v?.value === null || v?.value === undefined || v?.value === "") op = noValue(st === "VALID" ? "MISSING" : st, `${r.metric}: ${st.toLowerCase().replace(/_/g, " ")} (simulated)`);
@@ -437,7 +493,7 @@ export async function evaluateDefinition(acc: Access | null, def: Def & { code: 
     }
   }
   const metricEnv = (ref: { metric: string; agg: MetricAgg }) => inputs.get(refKey(ref.metric, ref.agg))?.operand ?? noValue("MISSING", `${ref.metric}: no input`);
-  const ctx: TargetContext = { period, level, entityId: input.entityId ?? null, workingDays: input.workingDays ? { ...input.workingDays, note: input.workingDays.authoritative ? "" : "Working days without an authoritative holiday calendar" } : await workingDaysIn(period), formulaEnv: { metric: metricEnv, direction: def.direction } };
+  const ctx: TargetContext = { period, level, entityId: input.entityId ?? null, workingDays: input.workingDays ? { ...input.workingDays, note: input.workingDays.authoritative ? "" : "Working days without an authoritative holiday calendar" } : await workingDaysIn(period), direction: def.direction, formulaEnv: { metric: metricEnv, direction: def.direction } };
   const target = await resolveTarget(def.code, (input.target ?? def.target) as TargetConfig, ctx);
   const result = evaluate(def.formula as Node, { metric: metricEnv, target: () => target.target, direction: def.direction });
   const policy = await resolveFor(null, startOfDubaiDay(period.from));
@@ -447,9 +503,9 @@ export async function evaluateDefinition(acc: Access | null, def: Def & { code: 
   return {
     simulated: input.mode === "SIMULATED",
     notice: input.mode === "SIMULATED" ? "Simulated values: nothing here is collected data, and nothing was saved as an assessment." : "Read-only evaluation of collected data at a snapshot: nothing was saved as an assessment.",
-    contract: { kpi: def.code, version: def.versionId ?? "draft", formulaVersion: formulaVersion(def.formula), asOfSeq: seq, policy: policy.policyKey, policyUnconfigured: policy.unconfigured, period, level, entityId: input.entityId ?? null },
+    contract: { kpi: def.code, version: def.versionId ?? "draft", formulaVersion: formulaVersion(def.formula), dependencies: dependencies.map((d) => ({ ...d })), metricVersionsRead: Object.fromEntries([...inputs.values()].map((i) => [i.info.metric, i.info.metricVersionId ?? null])), asOfSeq: seq, policy: policy.policyKey, policyUnconfigured: policy.unconfigured, period, level, entityId: input.entityId ?? null },
     formula: render(def.formula),
-    inputs: Object.fromEntries([...inputs.entries()].map(([k, v]) => [k, { value: v.operand.value ? D.str(v.operand.value) : null, state: v.operand.state, reasons: v.operand.reasons, rows: v.info.rows, distinct: v.info.distinct, awaiting: v.info.awaiting, fromAcceptedGaps: v.info.fromAcceptedGaps, stale: v.info.stale, excluded: v.info.excludedByQuality }])),
+    inputs: Object.fromEntries([...inputs.entries()].map(([k, v]) => [k, { value: v.operand.value ? D.str(v.operand.value) : null, state: v.operand.state, reasons: v.operand.reasons, rows: v.info.rows, distinct: v.info.distinct, awaiting: v.info.awaiting, fromAcceptedGaps: v.info.fromAcceptedGaps, acceptedGapBatches: v.info.acceptedGapBatches ?? [], gapApproved: v.info.gapApproved ?? [], zeroEvidence: v.info.zeroEvidence ?? null, stale: v.info.stale, excluded: v.info.excludedByQuality }])),
     target: { ...target, target: { value: target.target.value ? D.str(target.target.value) : null, state: target.target.state, reasons: target.target.reasons } },
     result: { value: result.value ? D.str(result.value) : null, state: result.state, reasons: result.reasons },
     steps: result.steps,
@@ -489,7 +545,8 @@ export async function evaluateAtLevel(acc: Access | null, k: Def & { code: strin
   const refs = collectMetricRefs(k.formula);
   const weightRef = method === "WEIGHTED_AVERAGE" ? [{ metric: k.aggregation.weightMetric!, agg: "SUM" as MetricAgg }] : [];
   // Per employee, inside the unit being assessed.
-  const r = await readInputs(acc, [...refs, ...weightRef], { level: q.level, entityId: q.entityId ?? null, from: q.from, to: q.to, asOfSeq: q.asOfSeq, groupBy: "EMPLOYEE" });
+  const pins = Object.fromEntries(((k as { dependencies?: IDpmsKpiVersion["dependencies"] }).dependencies ?? []).filter((d) => d.kind === "METRIC").map((d) => [d.code, d.versionId]));
+  const r = await readInputs(acc, [...refs, ...weightRef], { level: q.level, entityId: q.entityId ?? null, from: q.from, to: q.to, asOfSeq: q.asOfSeq, groupBy: "EMPLOYEE", pins });
   let total = D.ZERO, weights = D.ZERO, people = 0;
   const states = new Set<State>();
   for (const [entity, ins] of r.groups) {

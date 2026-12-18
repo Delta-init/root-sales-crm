@@ -18,6 +18,7 @@ Related documents:
 - [KPI-DEMONSTRATIONS.md](KPI-DEMONSTRATIONS.md)
 - [TASK-005-PERFORMANCE-RESULTS.md](TASK-005-PERFORMANCE-RESULTS.md)
 - [DEPENDENCY-REGISTER.md](DEPENDENCY-REGISTER.md)
+- [TASK-005-REVIEW-RESPONSE.md](TASK-005-REVIEW-RESPONSE.md): the review corrections A1–A6
 
 ## 1. Backend (`services/dpms/kpi/`)
 
@@ -25,9 +26,10 @@ Related documents:
 |---|---|
 | `decimal.ts` | Exact decimal arithmetic. BigInt coefficient and scale; exact `+ − ×`; division to 18 places rounded once; HALF_UP, HALF_EVEN, FLOOR and CEIL rounding. Decimals in and out are the canonical strings of Task 04. |
 | `formula.ts` | The expression model (a JSON tree); validation (structure, metrics, units and currency, aggregation compatibility, constant division by zero, cycles, limits); safe evaluation with a step-by-step explanation; result states; achievement percentage |
-| `targets.ts` | Nine target types; validation; the resolver, with an override provider that is empty until Task 06 and a fixed order (employee → team → department → company → template → default) |
+| `targets.ts` | Nine target types; validation; the resolver, with an override provider (Task 06) and a fixed order (employee → team → department → company → template → default). Several overrides at one layer are BLOCKED; an invalid one is INVALID (A5). |
 | `scoring.ts` | Nine scoring methods; slab validation (gaps, overlaps, boundaries, impossible points); caps, minimums, stretch with authorization; precision and rounding defaulting to the published Task 02 policy |
-| `eligibility.ts` | Calculation eligibility versus official assessment eligibility, with requirements and reasons |
+| `eligibility.ts` | Calculation eligibility versus official assessment eligibility, with requirements and reasons. Accepted gaps need the KPI's authorization **and** a verified eligibility approval per batch (A4). |
+| `zero.ts` | A1: when a period without records is a genuine ZERO (authoritative, complete, reconciled coverage of the whole period), else MISSING |
 | `inputs.ts` | Metric inputs from the Task 04 data engine only. One database aggregation per metric per level and period at a snapshot sequence, applying Task 04's official rules (visible, official quality, coverage not incomplete, one row per business event). It also reports what was excluded, staged or accepted-with-gaps. Results can be grouped by entity (bulk). |
 | `service.ts` | Registry, definition validation, drafts and versions, review and publication with separation of duties, comparison, audit, simulation (simulated values or snapshot), evaluation at a level by aggregation rule, and demonstration seeding |
 | `demonstrations.ts` | The 16 demonstration definitions, as data |
@@ -56,6 +58,8 @@ One document per version.
 
 **Recorded on publication:**
 - `metricRefs[] {metric, agg, metricVersionId}`;
+- `dependencies[] {kind METRIC|KPI, code, versionId, via formula|target|composite}`: every dependency pinned to the version in force on `effectiveFrom` (A3);
+- `historicalApprovalId`: the verified approval a backdated publication used (A2);
 - `formulaVersion` (SHA-256 of the formula);
 - `policyVersionId` (the Task 02 policy key in force on `effectiveFrom`).
 
@@ -81,8 +85,27 @@ One document per version.
 - `save` refuses definition changes on a closed version.
 - Only a never-published open version can be discarded, through the service.
 
+### `dpms_change_approvals` (review A2, A4)
+One document per approval record.
+
+**Fields:**
+- `approvalId` (CA-…);
+- `kind`: HISTORICAL_CHANGE or GAP_ELIGIBILITY;
+- `subjectType` (kpi, template, plan_assignment, plan_override, batch_metric), `subjectCode`, `subjectVersionId`;
+- `batch` and `metric`, for gap eligibility;
+- `earliestDay`, `decisionRef`, `description`, `company`;
+- `status`: RECORDED, VERIFIED, REJECTED, USED or REVOKED;
+- who recorded, verified, used or revoked it, and when.
+
+**Indexes:**
+- unique `{tenant, approvalId}`;
+- `{tenant, kind, subjectType, subjectCode, status}`;
+- `{tenant, kind, batch, metric, status}`.
+
+**Immutability:** deletes, replacements and bulk updates are refused. Only the status and its closing fields can change.
+
 ### Other changes
-- **`dpms_metric_versions`:** gains `businessKeyed`. The metric contract says its records carry a business key, so distinct events can be counted.
+- **`dpms_metric_versions`:** gains `zeroCoverageSources` (A1), the sources whose complete coverage can prove a zero. It also gains `businessKeyed`. The metric contract says its records carry a business key, so distinct events can be counted.
 - **Permissions** (Task 03 catalogue), all live: `kpi.view`, `kpi.create`, `kpi.edit`, `kpi.test`, `kpi.review`, `kpi.publish`, `kpi.retire`, `kpi.history`, `kpi.audit`.
 - **Starting roles**, granted to unedited roles by `dpms:migrate`:
 
@@ -115,9 +138,13 @@ Every route needs the permission shown. The service checks it again against the 
 | `DELETE /kpis/:id` | kpi.edit | Discard a never-published open version |
 | `POST /kpis/:id/submit` | kpi.edit | Draft → in review (only with no problems) |
 | `POST /kpis/:id/review` | kpi.review | `{decision: approve or changes, note ≥ 10 characters}`. Not by anyone who drafted, edited or submitted it. |
-| `POST /kpis/:id/publish` | kpi.publish | `{effectiveFrom, reason, approvalRef, historicalApprovalRef?}`. Approved versions only; not by an author; never a demonstration; no overlap. A past start needs group rights and a historical approval reference. |
+| `POST /kpis/:id/publish` | kpi.publish | `{effectiveFrom, reason, approvalRef, historicalApprovalId?}`. Approved versions only; not by an author; never a demonstration; no overlap; every dependency must have a version in force that day (pinned). A past start needs group rights and a verified, unused historical-change approval for this version, verified by somebody other than the publisher and the authors. |
 | `POST /kpis/:id/retire` | kpi.retire | Retire the version in force (reason). It stays for its own dates. |
 | `GET /kpis/:id/audit` | kpi.audit | The audit trail of every version of the KPI |
+| `GET /approvals` | approval.view | Change approvals, filtered in the database by the companies the reader covers |
+| `POST /approvals` | approval.record | Record a HISTORICAL_CHANGE `{subjectType, subjectCode, subjectVersionId?, earliestDay, decisionRef, description}` or a GAP_ELIGIBILITY `{batch, metric, decisionRef, description}` approval |
+| `POST /approvals/:id/verify` | approval.verify | `{decision: verify or reject, note}`. Never by the recorder (nor, for a gap, the person who accepted it). |
+| `POST /approvals/:id/revoke` | approval.verify | Revoke a recorded or verified approval (reason) |
 
 **For later tasks (server-side):**
 - `kpiAt(code, at)`: the version in force at an instant; retired versions still answer for their own dates.
@@ -131,7 +158,8 @@ Every evaluation returns a `contract`:
 - the formula version hash;
 - the Task 04 snapshot sequence (`asOfSeq`);
 - the policy key;
-- the period, level and entity.
+- the period, level and entity;
+- since the review: the pinned `dependencies` and the metric versions actually read (`metricVersionsRead`).
 
 Re-evaluating the same KPI version at the same `asOfSeq` returns the same result, whatever data arrives later. This is checked by the suite.
 
@@ -159,4 +187,4 @@ The **KPIs** sidebar item is active. The screens cover every item the brief list
 
 ## 6. Checks
 
-`npm run check:dpms-kpi` runs `scripts/dpms-kpi-check.sh`, 152 checks on a scratch database with a stand-in source. See [TASK-005-COMPLETION-REPORT.md](TASK-005-COMPLETION-REPORT.md) §3.
+`npm run check:dpms-kpi` runs `scripts/dpms-kpi-check.sh`, 204 checks (152 at delivery; section 17 for the review corrections) on a scratch database with a stand-in source. See [TASK-005-COMPLETION-REPORT.md](TASK-005-COMPLETION-REPORT.md) §3.

@@ -54,3 +54,10 @@ export const kpiAuditH = handle("KPI audit history", (req) => kpi.kpiAudit(accOf
 export const simulateKpiH = handle("Simulation (nothing saved)", (req) => kpi.simulate(accOf(req), body(req)));
 export const validateKpiH = handle("Validation", async (req) => ({ problems: await kpi.definitionProblems(body(req) as never, String(body(req).code ?? "").toUpperCase() || undefined) }));
 export const seedDemoKpisH = handle("Demonstration drafts created", (req) => kpi.seedDemonstrations(accOf(req)), 201);
+
+/* Task 05 review (A2, A4): change approvals, recorded by one person and verified by another. */
+import * as approvals from "../services/dpms/approvals.js";
+export const listApprovalsH = handle("Change approvals", (req) => approvals.listApprovals(accOf(req), req.query as Record<string, unknown>));
+export const recordApprovalH = handle("Change approval recorded (it authorizes nothing until verified)", (req) => approvals.recordApproval(accOf(req), body(req)), 201);
+export const verifyApprovalH = handle("Change approval decided", (req) => approvals.verifyApproval(accOf(req), req.params.id, body(req)));
+export const revokeApprovalH = handle("Change approval revoked", (req) => approvals.revokeApproval(accOf(req), req.params.id, body(req).reason));

@@ -8,7 +8,12 @@
 - **Not deployed.** DPMS is not deployed.
 - **Dependencies.** All dependencies stay open except DEP-23 (resolved in Task 04B, with evidence).
 
-**Commit:** not committed yet. Task 05 is waiting for your go-ahead to commit and push; the commit id will be added here.
+**Commit:** `a633f56` ("dpms task 005 completed"), on `main`.
+
+**Review corrections (A1–A6):** completed after the conditional approval, in their own commit. See [TASK-005-REVIEW-RESPONSE.md](TASK-005-REVIEW-RESPONSE.md). Where this report and the corrections differ, the corrections win:
+- §5.2 (zero counts) is replaced by A1.
+- §5.4 (backdating) is replaced by A2.
+- The "accepted gaps" rows (§1 item 7, §3) are replaced by A4.
 
 ---
 
@@ -55,7 +60,7 @@ These were taken from the local copy in grants mode, signed in as the local DPMS
 
 | Suite | Result |
 |---|---|
-| `check:dpms-kpi` (new) | **152 / 152** |
+| `check:dpms-kpi` (new) | **152 / 152** at `a633f56`; **204 / 204** after the review corrections (section 17 added, sections 8 and 10 updated) |
 | Task 01 `check:dpms` · Task 02 `check:dpms-settings` · Task 03 `check:dpms-access` | 207 · 206 · 169, all pass |
 | Task 04 `check:dpms-data` · `check:dpms-data04b` · `check:dpms-data-scale` | 212 · 114 · 20, all pass |
 | **All Root suites** | 39 suites: **37 pass, 2,894 checks**. commission-engine 165/167 and crm-commission 41/42 fail exactly as on code from before DPMS (`5360008`; DEP-09). **No new regressions.** |
@@ -97,9 +102,9 @@ Details: [TASK-005-PERFORMANCE-RESULTS.md](TASK-005-PERFORMANCE-RESULTS.md).
 ## 5. Design decisions worth reviewing
 
 1. **Achievement formulas.** If a formula's root is ACHIEVEMENT(…), its result *is* the achievement for scoring. It is never measured against the target again.
-2. **Count of zero events.** A metric with no official rows in a period is MISSING, not zero, even for counts: DPMS can't tell "no events" from "no data". A KPI can configure what missing means (pending, not applicable or blocked), never zero. A source that reports explicit zeros gives genuine ZERO.
+2. **Count of zero events.** *Superseded by A1:* a period without records is ZERO only when authoritative, complete, reconciled source coverage of the whole period confirms it (the metric declares which sources can prove it). Otherwise it stays MISSING. A source that reports explicit zeros still gives genuine ZERO.
 3. **Publication separation.** The reviewer may also be the publisher, but no author (creator, editor or submitter) may do either.
-4. **Backdating.** A past start date is allowed only with group-wide publication rights and a separate historical-change approval reference. Without them it is refused and audited.
+4. **Backdating.** *Superseded by A2:* a past start date needs group-wide publication rights and a verified historical-change approval record. One person records it and another, independent person verifies it. It is used once. A typed reference is refused.
 5. **Demonstrations are hard-blocked from publication** by a flag on the version, not by convention.
 6. **The local test KPI** ("Qualified lead % (local test only)") was published on the local scratch database only, to show versions and comparison. Its approval reference is LOCAL-TEST-ONLY. It is not a policy.
 

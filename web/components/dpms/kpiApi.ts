@@ -44,6 +44,7 @@ export interface KpiVersion extends Definition {
   _id: string; version: number; versionId: string; status: "draft" | "in_review" | "approved" | "published" | "retired"; open: boolean; live: boolean;
   effectiveFrom: string | null; effectiveTo: string | null; formulaText: string; formulaVersion: string; problems: Problem[];
   metricRefs: { metric: string; agg: string; metricVersionId: string | null }[]; policyVersionId: string | null;
+  dependencies?: { kind: "METRIC" | "KPI"; code: string; versionId: string; via: string }[]; historicalApprovalId?: string;
   createdByEmail: string; editors: string[]; submittedByEmail: string; reviewedByEmail: string; reviewNote: string; reviewedAt: string | null;
   publishedByEmail: string; publishedAt: string | null; changeReason: string; approvalRef: string; retiredByEmail: string; retireReason: string;
   revision: number; createdAt: string; updatedAt: string;
@@ -58,7 +59,7 @@ export interface SimResult {
   simulated: boolean; notice: string;
   contract: { kpi: string; version: string; formulaVersion: string; asOfSeq: number | null; policy: string; policyUnconfigured: boolean; period: { from: string; to: string; key: string }; level: string; entityId: string | null };
   formula: string;
-  inputs: Record<string, { value: string | null; state: string; reasons: string[]; rows: number; distinct: number; awaiting: number; fromAcceptedGaps: number; stale: boolean; excluded: Record<string, number> }>;
+  inputs: Record<string, { value: string | null; state: string; reasons: string[]; rows: number; distinct: number; awaiting: number; fromAcceptedGaps: number; acceptedGapBatches?: string[]; gapApproved?: string[]; zeroEvidence?: string[] | null; stale: boolean; excluded: Record<string, number> }>;
   target: { type: string; source: string; target: { value: string | null; state: string; reasons: string[] }; min: string | null; max: string | null; explanation: string };
   result: { value: string | null; state: string; reasons: string[] };
   steps: { path: string; text: string; value: string | null; state: string }[];

@@ -42,6 +42,8 @@ const SC = await import("../services/dpms/kpi/scoring.js");
 const TG = await import("../services/dpms/kpi/targets.js");
 const EL = await import("../services/dpms/kpi/eligibility.js");
 const K = await import("../services/dpms/kpi/service.js");
+const AP = await import("../services/dpms/approvals.js");
+const Z = await import("../services/dpms/kpi/zero.js");
 const { signAccessToken } = await import("../utils/jwt.js");
 const { default: dpmsRoutes } = await import("../routes/dpmsRoutes.js");
 const { errorHandler } = await import("../middleware/errorHandler.js");
@@ -83,6 +85,8 @@ const dataReader = (await authz.createRole(await accOf(sec), { name: "Reader", p
 await grant(mgmt2, dataReader.key, "GROUP", group);
 const revRole = (await authz.createRole(await accOf(sec), { name: "KPI reviewer", permissions: ["kpi.view", "kpi.review"], scopes: ["GROUP"] })) as { key: string };
 const rev = await mk("rev"); await grant(rev, revRole.key, "GROUP", group);
+const verRole = (await authz.createRole(await accOf(sec), { name: "Approval verifier", permissions: ["approval.view", "approval.verify"], scopes: ["GROUP"] })) as { key: string };
+await grant(rev, verRole.key, "GROUP", group);
 const viewer = await mk("viewer");
 const testerRole = (await authz.createRole(await accOf(sec), { name: "KPI tester", permissions: ["kpi.view", "kpi.test"], scopes: ["GROUP"] })) as { key: string };
 const tester = await mk("tester"); await grant(tester, testerRole.key, "GROUP", group);
@@ -277,7 +281,8 @@ const info = (o: Partial<import("../services/dpms/kpi/eligibility.js").InputInfo
 const el = (o: Partial<import("../services/dpms/kpi/eligibility.js").InputInfo>, r: Partial<import("../services/dpms/kpi/eligibility.js").DataRequirements> = {}, result = F.valueOf(Dm.dec("10"))) => EL.eligibility(result, [info(o)], { ...EL.DEFAULT_REQUIREMENTS, ...r });
 eq("complete, fresh, verified data: calculable and officially eligible", [el({}).calculation.eligible, el({}).official.eligible], [true, true]);
 eq("accepted coverage gaps don't make a KPI official automatically", [el({ fromAcceptedGaps: 1 }).official.eligible, el({ fromAcceptedGaps: 1 }).official.state], [false, "PROVISIONAL"]);
-eq("…unless the KPI allows them, with a reason", el({ fromAcceptedGaps: 1 }, { allowAcceptedGaps: true, allowAcceptedGapsReason: "Gaps are test users" }).official.eligible, true);
+eq("…nor does the KPI's authorization alone: each batch also needs an independently verified eligibility approval (A4)", [el({ fromAcceptedGaps: 1, acceptedGapBatches: ["b1"], gapApproved: [] }, { allowAcceptedGaps: true, allowAcceptedGapsReason: "Gaps are test users" }).official.state, el({ fromAcceptedGaps: 1, acceptedGapBatches: ["b1"], gapApproved: ["b1"] }, { allowAcceptedGaps: true, allowAcceptedGapsReason: "Gaps are test users" }).official.eligible], ["AWAITING_VERIFICATION", true]);
+eq("…and a verified approval without the KPI's authorization is still not official", el({ fromAcceptedGaps: 1, acceptedGapBatches: ["b1"], gapApproved: ["b1"] }).official.state, "PROVISIONAL");
 eq("insufficient sample, incomplete coverage, stale, awaiting verification", [el({ rows: 5, distinct: 5 }, { minSample: 30 }).official.state, el({ received: 50, placed: 40 }).official.state, el({ stale: true }).official.state, el({ awaiting: 3 }).official.state], ["INSUFFICIENT_SAMPLE", "INCOMPLETE", "STALE", "AWAITING_VERIFICATION"]);
 eq("missing: PENDING, NOT_APPLICABLE or BLOCKED as configured — never zero", (["PENDING", "NOT_APPLICABLE", "BLOCK"] as const).map((b) => el({ rows: 0 }, { missingBehaviour: b }, F.noValue("MISSING", "none")).calculation.state), ["MISSING", "NOT_APPLICABLE", "BLOCKED"]);
 check("every refusal says why", el({ rows: 5, distinct: 5, stale: true }, { minSample: 30 }).official.reasons.length >= 2);
@@ -333,7 +338,21 @@ eq("an author can't publish their own KPI (no self-approval)", await status(() =
 eq("someone without the publish permission is refused", await status(() => K.publish(acc.rev, String(d1.kpi._id), { effectiveFrom: "2027-01-01", reason: "Approved by management", approvalRef: "MGMT-2026-41" })), 403);
 eq("publishing needs a management approval reference", await status(() => K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2027-01-01", reason: "Approved by management", approvalRef: "" })), 422);
 eq("a start in the past needs a separate historical-change approval", await status(() => K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-01-01", reason: "Approved by management", approvalRef: "MGMT-2026-41" })), 403);
-const pub = await K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-09-01", reason: "Approved by management for the demo test", approvalRef: "MGMT-2026-41", historicalApprovalRef: "MGMT-2026-41-HIST" });
+// A2: a typed reference is not an approval. A record must be made by one person and verified by another.
+eq("A2: a typed historical-approval reference alone is refused", await status(() => K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-09-01", reason: "Approved by management", approvalRef: "MGMT-2026-41", historicalApprovalRef: "MGMT-2026-41-HIST" })), 403);
+const hist = async (who: typeof acc.m, more: Record<string, unknown> = {}) => (await AP.recordApproval(who, { kind: "HISTORICAL_CHANGE", subjectType: "kpi", subjectCode: "CPL", subjectVersionId: "CPL-V1", earliestDay: "2026-09-01", decisionRef: "MGMT-2026-41-HIST", description: "Management approved CPL from September 2026", ...more })) as { _id: unknown; approvalId: string };
+const h1 = await hist(acc.m2);
+eq("A2: a recorded but unverified approval is refused", await status(() => K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-09-01", reason: "Approved by management", approvalRef: "MGMT-2026-41", historicalApprovalId: h1.approvalId })), 403);
+eq("A2: whoever recorded it can't verify it", await status(() => AP.verifyApproval(acc.m2, String(h1._id), { decision: "verify", note: "Checked against the minutes" })), 403);
+const hPub = await hist(acc.m2);
+await AP.verifyApproval(acc.m, String(hPub._id), { decision: "verify", note: "Checked against the minutes" });
+eq("A2: an approval verified by the publisher isn't independent", await status(() => K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-09-01", reason: "Approved by management", approvalRef: "MGMT-2026-41", historicalApprovalId: hPub.approvalId })), 403);
+await AP.verifyApproval(acc.rev, String(h1._id), { decision: "verify", note: "Checked against the minutes" });
+const hLate = await hist(acc.m2, { earliestDay: "2026-10-01" }); await AP.verifyApproval(acc.rev, String(hLate._id), { decision: "verify", note: "Checked against the minutes" });
+const hOther = await hist(acc.m2, { subjectCode: "OTHER_KPI", subjectVersionId: "" }); await AP.verifyApproval(acc.rev, String(hOther._id), { decision: "verify", note: "Checked against the minutes" });
+eq("A2: an approval for a later day, or for another KPI, is refused", [await status(() => K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-09-01", reason: "Approved by management", approvalRef: "MGMT-2026-41", historicalApprovalId: hLate.approvalId })), await status(() => K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-09-01", reason: "Approved by management", approvalRef: "MGMT-2026-41", historicalApprovalId: hOther.approvalId }))], [403, 403]);
+const pub = await K.publish(acc.m, String(d1.kpi._id), { effectiveFrom: "2026-09-01", reason: "Approved by management for the demo test", approvalRef: "MGMT-2026-41", historicalApprovalId: h1.approvalId });
+eq("A2: backdated with an independently verified approval, which is then used up", [pub.historicalApprovalId, (await M.DpmsChangeApproval.findById(h1._id).lean())!.status, (await M.DpmsChangeApproval.findById(hLate._id).lean())!.status], [h1.approvalId, "USED", "VERIFIED"]);
 eq("published by an independent person, with the metric versions and policy it was published against", [pub.status, pub.live, pub.metricRefs.map((r: { metricVersionId: string | null }) => r.metricVersionId), pub.policyVersionId, pub.publishedByEmail], ["published", true, ["SPEND-V1", "LEADS-V1"], "DEFAULTS", mgmt.email]);
 
 step("11. Versions: immutable, non-overlapping, historical");
@@ -419,6 +438,123 @@ eq("the KPI audit history needs kpi.audit", [(await call("author", "GET", `/kpis
 for (const [path, who, want] of [["/kpis/options", "author", 200], ["/kpis", "author", 200], [`/kpis/${d1.kpi._id}`, "author", 200], [`/kpis/${d1.kpi._id}`, "hod", 404], ["/kpis", "nobody", 403]] as const) eq(`GET ${path} as ${who}`, (await call(who, "GET", path)).status, want);
 eq("POST /kpis/simulate as an author", (await call("author", "POST", "/kpis/simulate", { definition: cplDef("SIMAPI"), sim: { mode: "SIMULATED", values: { SPEND: { value: "500" }, LEADS: { value: "2" } } } })).status, 200);
 eq("POST /kpis/:id/publish as an author is refused", (await call("author", "POST", `/kpis/${bk.kpi._id}/publish`, { effectiveFrom: "2027-01-01", reason: "x".repeat(12), approvalRef: "MGMT-1" })).status, 403);
+
+step("17. Task 05 review corrections (A1–A6)");
+/* A1: a genuine zero needs authoritative, complete coverage of the whole period. */
+await metric({ code: "CALLS", name: "Calls", sourceField: "calls", zeroCoverageSources: ["SRC-ZSRC"] });
+await metric({ code: "CALLS_A", name: "Calls (Academy source)", sourceField: "callsa", zeroCoverageSources: ["SRC-ZSRCA"] });
+eq("A1: an average can't declare zero-proving sources", await status(() => R.createMetricDraft(acc.sec, { code: "AVGZ", name: "Average z", sourceField: "z", levels: ["EMPLOYEE"], dataType: "DECIMAL", unit: "hours", aggregation: "AVERAGE", attribution: "EMPLOYEE", sourceSystem: "KPI_FIX", zeroCoverageSources: ["SRC-ZSRC"] })), 422);
+const e4 = await person("e4", coA, sales); // no identity in the source system
+sets.zero = [rec("z1", "CALLS", "2026-09-05", "u-e1", { value: 2 }), rec("z2", "CALLS", "2026-09-06", "u-e1", { value: 1 })];
+sets.zeroa = [rec("za1", "CALLS_A", "2026-09-05", "u-e1", { value: 3 })];
+const seqBeforeZero = await C.visibleSeq();
+const zSrc = await source("ZSRC", "zero");
+const zaSrcDoc = await R.createSource(acc.sec, { name: "ZSRCA", code: "ZSRCA", adapterKey: "demo-sales-crm", connectionType: "INTERNAL_API", sourceSystem: "KPI_FIX", authorizedScopeType: "COMPANY", authorizedScope: String(coA._id), config: { dataset: "http", baseUrl: `${ST}/zeroa` }, sync: { pageSize: 500, rateLimitPerMinute: 6000, maxRetries: 0, retryBaseMs: 1, lookbackMinutes: 0 }, reason: "For the check" }) as unknown as { _id: string };
+await R.setSourceStatus(acc.sec, String(zaSrcDoc._id), "active", "For the check");
+const zb = await S.collect(acc.sec, zSrc, { mode: "FULL" });
+await S.collect(acc.sec, String(zaSrcDoc._id), { mode: "FULL" });
+eq("A1: the zero-proving collection is complete, ready and reconciled", [zb.readiness, zb.reconciliation.matched], ["READY", true]);
+const callsDef = (code: string, metricCode = "CALLS") => ({ ...cplDef(code), formula: { type: "metric", metric: metricCode, agg: "SUM" }, unit: "count", direction: "HIGHER", target: { type: "FIXED", value: "5" }, scoring: { method: "PASS_FAIL", maxPoints: "10" } }) as never;
+const callsAt = async (e: { _id: unknown }, more: Record<string, unknown> = {}, metricCode = "CALLS") => {
+  const r = await K.evaluateDefinition(null, callsDef("CL", metricCode), { mode: "SNAPSHOT", level: "EMPLOYEE", entityId: String(e._id), period, ...more }) as { result: { value: string | null; state: string; reasons: string[] }; inputs: Record<string, { zeroEvidence: string[] | null }> };
+  return { v: r.result.value, s: r.result.state, why: r.result.reasons.join(" "), ev: r.inputs[`${metricCode}|SUM`]?.zeroEvidence };
+};
+const z1 = await callsAt(e1), z2 = await callsAt(e2);
+eq("A1: e1's three calls; e2's zero confirmed by the complete collection (with the batch as evidence)", [z1.v, z2.v, z2.s, !!z2.ev?.length && /confirmed by SRC-ZSRC/.test(z2.why)], ["3", "0", "ZERO", true]);
+eq("A1: a person the source doesn't know (no verified identity) is MISSING, never zero", [(await callsAt(e4)).s, /no verified identity/.test((await callsAt(e4)).why)], ["MISSING", true]);
+eq("A1: at a snapshot before the collection committed it is MISSING", (await callsAt(e2, { asOfSeq: seqBeforeZero })).s, "MISSING");
+eq("A1: a period the collection didn't fully cover (still running when read) is MISSING", (await callsAt(e2, { period: { from: "2026-12-01", to: "2026-12-31" } })).s, "MISSING");
+eq("A1: a company-scoped source proves nothing about another company's person", [(await callsAt(e2, {}, "CALLS_A")).s, (await callsAt(e3, {}, "CALLS_A")).s, /another company/.test((await callsAt(e3, {}, "CALLS_A")).why)], ["ZERO", "MISSING", true]);
+await M.DpmsCollectionBatch.collection.updateOne({ _id: zb._id }, { $set: { "reconciliation.matched": false } });
+eq("A1: an unreconciled collection proves nothing", (await callsAt(e2)).s, "MISSING");
+await M.DpmsCollectionBatch.collection.updateOne({ _id: zb._id }, { $set: { "reconciliation.matched": true, metricCoverage: [{ metric: "CALLS", received: 2, placed: 1, excluded: 1, reasons: {}, status: "INCOMPLETE", acceptedByEmail: "", acceptReason: "" }] } });
+eq("A1: a collection with a coverage gap for the metric proves nothing", (await callsAt(e2)).s, "MISSING");
+await M.DpmsCollectionBatch.collection.updateOne({ _id: zb._id }, { $set: { metricCoverage: [{ metric: "CALLS", received: 2, placed: 2, excluded: 0, reasons: {}, status: "COMPLETE", acceptedByEmail: "", acceptReason: "" }] } });
+eq("A1: metrics without declared sources stay MISSING (SALES), and averages can't be zero", (await K.evaluateDefinition(null, salesDef, { mode: "SNAPSHOT", level: "EMPLOYEE", entityId: String(e2._id), period }) as { result: { state: string } }).result.state, "MISSING");
+const zm = (await M.DpmsMetricVersion.findOne({ code: "CALLS", live: true }).lean())!;
+eq("A1: a reader whose scope doesn't cover the person gets no zero", [(await Z.zeroEvidence(acc.hod, zm, "SUM", { level: "EMPLOYEE", entityId: String(e3._id), from: period.from, to: period.to, seq: await C.visibleSeq() })).ok, (await Z.zeroEvidence(null, zm, "AVG", { level: "EMPLOYEE", entityId: String(e2._id), from: period.from, to: period.to, seq: await C.visibleSeq() })).ok], [false, false]);
+eq("A1: a company-level zero needs the whole company covered (a group source covers it)", (await K.evaluateDefinition(null, callsDef("CL"), { mode: "SNAPSHOT", level: "COMPANY", entityId: String(coB._id), period }) as { result: { state: string } }).result.state, "ZERO");
+
+/* A2 is checked in section 10 (records, independent verification, single use). Revocation: */
+const hRev = await AP.recordApproval(acc.m2, { kind: "HISTORICAL_CHANGE", subjectType: "kpi", subjectCode: "CPL", earliestDay: "2026-01-01", decisionRef: "MGMT-REVOKE", description: "Recorded to be revoked" }) as { _id: unknown };
+await AP.revokeApproval(acc.rev, String(hRev._id), "Recorded against the wrong decision");
+eq("A2: a revoked approval can't be verified; approvals can't be rewritten or deleted", [await status(() => AP.verifyApproval(acc.rev, String(hRev._id), { decision: "verify", note: "Trying after revocation" })), await status(() => M.DpmsChangeApproval.updateOne({ _id: hRev._id }, { $set: { decisionRef: "CHANGED" } }).exec()), await status(() => M.DpmsChangeApproval.deleteOne({ _id: hRev._id }).exec())], [409, 409, 409]);
+eq("A2: approvals need the permission to record them", await status(() => AP.recordApproval(acc.a, { kind: "HISTORICAL_CHANGE", subjectType: "kpi", subjectCode: "CPL", earliestDay: "2026-01-01", decisionRef: "MGMT-X1", description: "No right to record this" })), 403);
+
+/* A3: exact dependency versions are pinned at publication and read at evaluation. */
+const pinnedCpl = await cur(d1.kpi._id);
+eq("A3: CPL-V1 pins the metric versions in force on its first day", pinnedCpl.dependencies.map((d) => `${d.kind}:${d.versionId}:${d.via}`), ["METRIC:SPEND-V1:formula", "METRIC:LEADS-V1:formula"]);
+const fullPublish = async (d: Record<string, unknown>, from: string) => {
+  const k = await K.createKpi(acc.a, d);
+  if (k.problems.length) throw new Error(JSON.stringify(k.problems));
+  await K.submitForReview(acc.a, String(k.kpi._id), "Ready");
+  await K.review(acc.rev, String(k.kpi._id), { decision: "approve", note: "Independent review done" });
+  return K.publish(acc.m, String(k.kpi._id), { effectiveFrom: from, reason: "Published for the check", approvalRef: "MGMT-CHECK-1" });
+};
+const leadsKpi = (code: string, more: Record<string, unknown> = {}) => ({ ...cplDef(code), formula: { type: "metric", metric: "LEADS", agg: "SUM" }, unit: "count", direction: "HIGHER", target: { type: "FIXED", value: "10" }, scoring: { method: "PROPORTIONAL", maxPoints: "10" }, ...more });
+await fullPublish(leadsKpi("LEADS_N"), "2027-01-01");
+await fullPublish(leadsKpi("SALES_N", { formula: { type: "metric", metric: "SALES", agg: "SUM" } }), "2027-01-01");
+const combo = await fullPublish(leadsKpi("COMBO", { scoring: { method: "COMPOSITE", maxPoints: "10", components: [{ kpi: "LEADS_N", weight: "60" }, { kpi: "SALES_N", weight: "40" }] } }), "2027-02-01");
+eq("A3: a composite pins its component KPI versions", combo.dependencies.filter((d: { kind: string }) => d.kind === "KPI").map((d: { versionId: string; via: string }) => `${d.versionId}:${d.via}`), ["LEADS_N-V1:composite", "SALES_N-V1:composite"]);
+const ftK = await fullPublish(leadsKpi("FTARGET", { target: { type: "FORMULA", formula: { type: "op", op: "mul", left: { type: "metric", metric: "SALES", agg: "SUM" }, right: { type: "const", value: "1.1" } } }, scoring: { method: "PASS_FAIL", maxPoints: "10" } }), "2027-01-01");
+eq("A3: a formula target pins its metric versions", ftK.dependencies.map((d: { kind: string; versionId: string; via: string }) => `${d.versionId}:${d.via}`), ["LEADS-V1:formula", "SALES-V1:target"]);
+const comboEarly = await K.createKpi(acc.a, leadsKpi("COMBO_EARLY", { scoring: { method: "COMPOSITE", maxPoints: "10", components: [{ kpi: "LEADS_N", weight: "50" }, { kpi: "SALES_N", weight: "50" }] } }));
+await K.submitForReview(acc.a, String(comboEarly.kpi._id), "Ready"); await K.review(acc.rev, String(comboEarly.kpi._id), { decision: "approve", note: "Independent review done" });
+eq("A3: publication is refused when a component has no published version in force on its first day", (await problemsOf(() => K.publish(acc.m, String(comboEarly.kpi._id), { effectiveFrom: "2026-12-25", reason: "Published for the check", approvalRef: "MGMT-CHECK-1" }))).some((m) => /No published version of KPI LEADS_N is in force on 2026-12-25/.test(m)), true);
+// A new SPEND version doesn't change what CPL-V1 reads.
+const spend2 = await R.createMetricDraft(acc.sec, { code: "SPEND", name: "Spend (v2)", sourceField: "spend", levels: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"], dataType: "MONEY", unit: "money", aggregation: "SUM", attribution: "EMPLOYEE", sourceSystem: "KPI_FIX", validation: { maxDecimals: 2 } }) as unknown as { _id: string };
+await R.publishMetric(acc.sec, String(spend2._id), { effectiveFrom: "2027-03-01", reason: "New spend definition" });
+const readV1 = await K.evaluateDefinition(null, pinnedCpl as never, { mode: "SNAPSHOT", level: "COMPANY", entityId: String(coA._id), period }) as { contract: { metricVersionsRead: Record<string, string>; dependencies: { versionId: string }[] } };
+const readDraft = await K.evaluateDefinition(null, { ...cplDef("UNPUB"), levels: ["COMPANY"] } as never, { mode: "SNAPSHOT", level: "COMPANY", entityId: String(coA._id), period }) as { contract: { metricVersionsRead: Record<string, string> } };
+eq("A3: the published version reads its pinned SPEND-V1 after SPEND-V2 exists; an unpublished draft reads the latest", [readV1.contract.metricVersionsRead.SPEND, readDraft.contract.metricVersionsRead.SPEND, readV1.contract.dependencies.length], ["SPEND-V1", "SPEND-V2", 2]);
+
+/* A4: accepted gaps are separate from official eligibility. */
+await M.DpmsCollectionBatch.collection.updateOne({ _id: zb._id }, { $set: { metricCoverage: [{ metric: "CALLS", received: 3, placed: 2, excluded: 1, reasons: { UNMAPPED: 1 }, status: "ACCEPTED", acceptedByEmail: sec.email, acceptReason: "One test user" }] } });
+const gapReq = { requirements: { minCompletenessPercent: 50, allowAcceptedGaps: true, allowAcceptedGapsReason: "Test users are excluded by policy" } };
+const gapDef = { ...(callsDef("GAP") as object), ...gapReq } as never;
+const gapEval = async (d = gapDef) => (await K.evaluateDefinition(null, d, { mode: "SNAPSHOT", level: "EMPLOYEE", entityId: String(e1._id), period }) as { eligibility: { official: { eligible: boolean; state: string; reasons: string[] } }; inputs: Record<string, { acceptedGapBatches: string[]; gapApproved: string[] }> });
+const g0 = await gapEval();
+eq("A4: data from an accepted gap, with the KPI's authorization but no eligibility approval, is not official", [g0.eligibility.official.eligible, g0.eligibility.official.state, g0.inputs["CALLS|SUM"].acceptedGapBatches.length], [false, "AWAITING_VERIFICATION", 1]);
+eq("A4: whoever accepted the gap can't record its eligibility", await status(() => AP.recordApproval(acc.sec, { kind: "GAP_ELIGIBILITY", subjectType: "batch_metric", batch: String(zb._id), metric: "CALLS", decisionRef: "MGMT-GAP-1", description: "The excluded record is a test user" })), 403);
+const ga = await AP.recordApproval(acc.m2, { kind: "GAP_ELIGIBILITY", subjectType: "batch_metric", batch: String(zb._id), metric: "CALLS", decisionRef: "MGMT-GAP-1", description: "The excluded record is a test user" }) as { _id: unknown };
+eq("A4: …nor verify it", await status(() => AP.verifyApproval(acc.sec, String(ga._id), { decision: "verify", note: "I accepted it myself" })), 403);
+eq("A4: recorded but unverified is still not official", (await gapEval()).eligibility.official.eligible, false);
+await AP.verifyApproval(acc.rev, String(ga._id), { decision: "verify", note: "Checked: the excluded user is a test account" });
+const g1 = await gapEval();
+eq("A4: with the KPI's authorization and an independently verified approval, it is official", [g1.eligibility.official.eligible, g1.inputs["CALLS|SUM"].gapApproved.length], [true, 1]);
+eq("A4: the verified approval without the KPI's authorization is still not official", (await gapEval({ ...(callsDef("NOGAP") as object), requirements: { minCompletenessPercent: 50 } } as never)).eligibility.official.state, "PROVISIONAL");
+eq("A4: a batch without an accepted gap can't get an eligibility approval", await status(() => AP.recordApproval(acc.m2, { kind: "GAP_ELIGIBILITY", subjectType: "batch_metric", batch: String(zb._id), metric: "LEADS", decisionRef: "MGMT-GAP-2", description: "Nothing accepted here" })), 409);
+await M.DpmsCollectionBatch.collection.updateOne({ _id: zb._id }, { $set: { metricCoverage: [{ metric: "CALLS", received: 2, placed: 2, excluded: 0, reasons: {}, status: "COMPLETE", acceptedByEmail: "", acceptReason: "" }] } });
+
+/* A5: deterministic override precedence; ambiguity and invalid overrides block. */
+const ovr = (map: Record<string, { id: string; target: unknown }[]>) => ({ find: (_c: string, layer: string) => (map[layer] ?? null) as never });
+const res5 = async (map: Record<string, { id: string; target: unknown }[]>, dir: "HIGHER" | "LOWER" = "HIGHER") => { const r = await TG.resolveTarget("X", { type: "FIXED", value: "100" }, { ...tctx, direction: dir }, ovr(map)); return [r.target.value ? Dm.str(r.target.value) : null, r.target.state, r.source, r.overrideIds.join(",")]; };
+eq("A5: employee beats team, department, company and template, whatever else exists", await res5({ TEMPLATE: [{ id: "t", target: { type: "FIXED", value: "1" } }], COMPANY: [{ id: "c", target: { type: "FIXED", value: "2" } }], EMPLOYEE: [{ id: "e", target: { type: "FIXED", value: "3" } }] }), ["3", "VALID", "OVERRIDE_EMPLOYEE", "e"]);
+eq("A5: two overrides at one layer are ambiguous: BLOCKED, neither applied (even with equal values)", [await res5({ DEPARTMENT: [{ id: "d1", target: { type: "FIXED", value: "80" } }, { id: "d2", target: { type: "FIXED", value: "90" } }], COMPANY: [{ id: "c", target: { type: "FIXED", value: "2" } }] }), (await res5({ DEPARTMENT: [{ id: "d1", target: { type: "FIXED", value: "80" } }, { id: "d2", target: { type: "FIXED", value: "80" } }] }))[1]], [[null, "BLOCKED", "OVERRIDE_DEPARTMENT", "d1,d2"], "BLOCKED"]);
+eq("A5: an invalid override is INVALID; it never falls through to a less specific one", await res5({ TEAM: [{ id: "bad", target: { type: "MIN_THRESHOLD", value: "5" } }], COMPANY: [{ id: "c", target: { type: "FIXED", value: "2" } }] }, "LOWER"), [null, "INVALID", "OVERRIDE_TEAM", "bad"]);
+eq("A5: the order candidates arrive in doesn't change the result", JSON.stringify(await res5({ COMPANY: [{ id: "c1", target: { type: "FIXED", value: "2" } }, { id: "c2", target: { type: "FIXED", value: "3" } }] })) === JSON.stringify((await res5({ COMPANY: [{ id: "c1", target: { type: "FIXED", value: "2" } }, { id: "c2", target: { type: "FIXED", value: "3" } }].reverse() })).map((x, i) => (i === 3 ? "c1,c2" : x))), true);
+
+/* A6: zeros, boundaries, rounding, caps and stretch across scoring methods. */
+const spz = (c: Record<string, unknown>, targetType: string, zero: boolean, d = "HIGHER") => SC.scoringProblems({ maxPoints: "20", ...c }, { direction: d as "HIGHER", targetType, targetIsZero: zero }).map((p) => p.message).join(" | ");
+check("A6: a zero target with achievement-based scoring is refused (proportional, slabs, threshold, conditional)", [{ method: "PROPORTIONAL" }, { ...slabCfg }, { method: "THRESHOLD", threshold: "50" }, condCfg].every((c) => /zero target has no achievement/.test(spz(c, "FIXED", true))));
+check("A6: …but scoring a zero target on the value, or pass/fail, is accepted", ["PASS_FAIL"].every((m) => spz({ method: m }, "FIXED", true) === "") && spz({ ...slabCfg, basis: "VALUE" }, "FIXED", true) === "");
+check("A6: zero tolerance can't use proportional or achievement slabs; pass/fail and value slabs are fine", /Zero tolerance has no achievement/.test(spz({ method: "PROPORTIONAL" }, "ZERO_TOLERANCE", false, "LOWER")) && /Zero tolerance/.test(spz(slabCfg, "ZERO_TOLERANCE", false, "LOWER")) && spz({ method: "PASS_FAIL" }, "ZERO_TOLERANCE", false, "LOWER") === "" && spz({ ...slabCfg, basis: "VALUE" }, "ZERO_TOLERANCE", false, "LOWER") === "");
+check("A6: a period-based target with a zero period counts as a zero target", (await K.definitionProblems({ ...cplDef("PZ"), target: { type: "PERIOD_BASED", value: "250", periods: [{ period: "2026-09", value: "0" }] } } as never)).some((p) => /zero target/.test(p.message)));
+const zt = { type: "ZERO_TOLERANCE" }, low5 = { type: "MAX_THRESHOLD", value: "5" };
+const vslabs = { method: "SLABS", basis: "VALUE", slabs: [{ from: "0", to: "1", fromInclusive: true, toInclusive: false, points: "20" }, { from: "1", to: "3", fromInclusive: true, toInclusive: false, points: "5" }, { from: "3", to: null, fromInclusive: true, toInclusive: false, points: "0" }] };
+eq("A6: zero tolerance: 0 incidents pass (20), 1 fails (0); value slabs 0 → 20, 1 → 5, 2.999 → 5, 3 → 0", [(await sc({ method: "PASS_FAIL" }, "0", zt, "LOWER")).points, (await sc({ method: "PASS_FAIL" }, "1", zt, "LOWER")).points, ...(await Promise.all(["0", "1", "2.999", "3"].map(async (v) => (await sc(vslabs, v, zt, "LOWER")).points)))], ["20.00", "0.00", "20.00", "5.00", "5.00", "0.00"]);
+const condAch = { method: "CONDITIONAL", rules: [{ when: [{ variable: "ACHIEVEMENT", op: "gte", than: "100" }], scoring: { method: "PASS_FAIL", maxPoints: "20" } }], default: { method: "PASS_FAIL", maxPoints: "20" } };
+eq("A6: zero actual, lower is better (target 5): best possible result in proportional, slabs, threshold and pass/fail; a condition on achievement can't be decided", [(await sc({ method: "PROPORTIONAL" }, "0", low5, "LOWER")).points, (await sc(slabCfg, "0", low5, "LOWER")).points, (await sc({ method: "THRESHOLD", threshold: "50" }, "0", low5, "LOWER")).points, (await sc({ method: "PASS_FAIL" }, "0", low5, "LOWER")).points, (await sc(condAch, "0", low5, "LOWER")).state], ["20.00", "20.00", "20.00", "20.00", "NOT_APPLICABLE"]);
+eq("A6: zero actual, higher is better: proportional 0 points (state ZERO), slabs 0, threshold 0, pass/fail fail; raised to minimum points when set", [(await sc({ method: "PROPORTIONAL" }, "0")).points, (await sc({ method: "PROPORTIONAL" }, "0")).state, (await sc(slabCfg, "0")).points, (await sc({ method: "THRESHOLD", threshold: "60" }, "0")).points, (await sc({ method: "PASS_FAIL" }, "0")).points, (await sc({ method: "PROPORTIONAL", minPoints: "2" }, "0")).points, (await sc({ method: "PROPORTIONAL", minPoints: "2" }, "0")).capped], ["0.00", "ZERO", "0.00", "0.00", "0.00", "2.00", "AT_MIN"]);
+eq("A6: a zero target scored on the value: pass/fail at 0 ≥ 0 passes; value slabs read 0", [(await sc({ method: "PASS_FAIL" }, "0", { type: "FIXED", value: "0" })).points, (await sc(vslabs, "0", { type: "FIXED", value: "0" })).points], ["20.00", "20.00"]);
+eq("A6: boundaries — slab 89.999999 → 10; threshold exactly 60 → minimum; exactly at target → maximum; range ends inclusive; linear tolerance edge → 0", [(await sc(slabCfg, "89.999999")).points, (await sc({ method: "THRESHOLD", threshold: "60" }, "60")).points, (await sc({ method: "THRESHOLD", threshold: "60" }, "100")).points, (await sc({ method: "RANGE" }, "40", { type: "RANGE", min: "40", max: "60" }, "RANGE")).points, (await sc({ method: "RANGE" }, "60", { type: "RANGE", min: "40", max: "60" }, "RANGE")).points, (await sc({ method: "RANGE", rangeOutside: "LINEAR", tolerance: "10" }, "70", { type: "RANGE", min: "40", max: "60" }, "RANGE")).points, (await sc({ method: "RANGE", rangeOutside: "LINEAR", tolerance: "10" }, "30", { type: "RANGE", min: "40", max: "60" }, "RANGE")).points], ["10.00", "0.00", "20.00", "20.00", "20.00", "0.00", "0.00"]);
+eq("A6: rounding a tie (12.345 points): HALF_UP 12.35, HALF_EVEN 12.34, FLOOR 12.34, CEIL 12.35; the unrounded value is kept exactly", [...(await Promise.all(["HALF_UP", "HALF_EVEN", "FLOOR", "CEIL"].map(async (m) => (await sc({ method: "PROPORTIONAL", rounding: m }, "61.725")).points))), (await sc({ method: "PROPORTIONAL" }, "61.725")).unrounded], ["12.35", "12.34", "12.34", "12.35", "12.345"]);
+eq("A6: rounding takes the policy's precision when the KPI sets none (4 places from the policy)", (await (async () => { const t = await TG.resolveTarget("X", { type: "FIXED", value: "3" } as never, tctx); return SC.score({ method: "PROPORTIONAL", maxPoints: "20" } as never, { result: F.valueOf(Dm.dec("1")), target: t, direction: "HIGHER", policy: { precision: 4, rounding: "HALF_EVEN", policyVersionId: "GROUP-V1" } }).points; })()), "6.6667");
+const st = (v: string, cfg: Record<string, unknown> = {}) => sc({ method: "PROPORTIONAL", overachievement: "STRETCH", stretchCapPercent: "120", aboveMaxAuthorization: "POLICY-2026-STRETCH", ...cfg }, v);
+eq("A6: caps — exactly 120% reaches the stretch cap uncapped; 119.999% stays below; 150% is held at the cap; without authorization the maximum holds", [(await st("120")).points, (await st("120")).capped, (await st("119.999")).points, (await st("150")).capped, (await st("150", { aboveMaxAuthorization: "" })).points, (await st("150", { aboveMaxAuthorization: "" })).capped], ["24.00", null, "24.00", "AT_STRETCH_CAP", "20.00", "AT_MAX"]);
+check("A6: slab points above the maximum need an authorized stretch; within the stretch cap they are accepted", /more than possible/.test(SC.scoringProblems({ method: "SLABS", maxPoints: "20", slabs: [{ from: null, to: null, fromInclusive: true, toInclusive: false, points: "24" }] }, { direction: "HIGHER" }).map((p) => p.message).join()) && SC.scoringProblems({ method: "SLABS", maxPoints: "20", overachievement: "STRETCH", stretchCapPercent: "120", aboveMaxAuthorization: "POLICY-2026-STRETCH", slabs: [{ from: null, to: null, fromInclusive: true, toInclusive: false, points: "24" }] }, { direction: "HIGHER" }).length === 0);
+eq("A6: stretch slabs score above the maximum only up to the authorized cap", (await sc({ method: "SLABS", overachievement: "STRETCH", stretchCapPercent: "120", aboveMaxAuthorization: "POLICY-2026-STRETCH", slabs: [{ from: null, to: "100", fromInclusive: true, toInclusive: false, points: "10" }, { from: "100", to: null, fromInclusive: true, toInclusive: false, points: "24" }] }, "130")).points, "24.00");
+eq("A6: no method gives negative points, and checklist/manual/composite stay within the maximum", [(await sc({ method: "RANGE", rangeOutside: "LINEAR", tolerance: "10" }, "1000", { type: "RANGE", min: "40", max: "60" }, "RANGE")).points, (await sc({ method: "MANUAL" }, null, { type: "FIXED", value: "1" }, "HIGHER", { manual: { points: "-1", enteredBy: "a", verifiedBy: "b" } })).state, (await sc({ method: "COMPOSITE", components: [{ kpi: "K1", weight: "60" }, { kpi: "K2", weight: "40" }] }, null, { type: "FIXED", value: "1" }, "HIGHER", { components: new Map([["K1", { points: Dm.dec("10"), maxPoints: Dm.dec("10"), state: "VALID" as const }], ["K2", { points: Dm.dec("20"), maxPoints: Dm.dec("20"), state: "VALID" as const }]]) })).points], ["0.00", "INVALID", "20.00"]);
 
 step("16. Performance with realistic synthetic volumes");
 const N = 20000, PEOPLE = 200;

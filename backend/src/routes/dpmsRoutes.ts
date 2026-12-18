@@ -143,5 +143,9 @@ router.post("/kpis/:id/review", need("kpi.review"), kpi.reviewKpiH);
 router.post("/kpis/:id/publish", need("kpi.publish"), kpi.publishKpiH);
 router.post("/kpis/:id/retire", need("kpi.retire"), kpi.retireKpiH);
 router.get("/kpis/:id/audit", need("kpi.audit"), kpi.kpiAuditH);
+router.get("/approvals", need("approval.view"), kpi.listApprovalsH);
+router.post("/approvals", need("approval.record"), kpi.recordApprovalH);
+router.post("/approvals/:id/verify", need("approval.verify"), kpi.verifyApprovalH);
+router.post("/approvals/:id/revoke", need("approval.verify"), kpi.revokeApprovalH);
 
 export default router;

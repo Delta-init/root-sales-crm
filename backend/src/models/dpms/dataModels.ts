@@ -194,6 +194,11 @@ export interface IDpmsMetricVersion {
   sourceField: string;
   /** Source of truth (Task 04B, A9): when sources report the same business event, the first source listed wins. */
   sourcePrecedence: string[];
+  /**
+   * Task 05 review (A1): sources whose READY, COMPLETE, reconciled collection covering a whole period proves that a
+   * period without records had no events (a genuine zero). Empty: no source can prove it, so no records is MISSING.
+   */
+  zeroCoverageSources: string[];
   businessKeyed: boolean;
   dataType: (typeof METRIC_DATA_TYPES)[number];
   /** count, hours, minutes, days, percent, or "money" (the currency is on each observation). */
@@ -234,6 +239,7 @@ const metricSchema = new Schema<IDpmsMetricVersion>(
     sourceSystem: { type: String, required: true, match: /^[A-Z][A-Z0-9_]{1,40}$/ },
     sourceField: { type: String, required: true, trim: true, maxlength: 120 },
     sourcePrecedence: { type: [String], default: [] },
+    zeroCoverageSources: { type: [String], default: [] },
     /** Task 05: the metric's records carry a business key, so distinct events can be counted. */
     businessKeyed: { type: Boolean, default: false },
     dataType: { type: String, enum: METRIC_DATA_TYPES, required: true },

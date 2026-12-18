@@ -18,7 +18,11 @@ export interface DataRequirements {
   minCompletenessPercent: number;
   /** Collected no longer ago than this, or the result is stale. Null: each metric's own freshness. */
   maxAgeHours: number | null;
-  /** Inputs from batches whose coverage gaps an approver accepted. Never automatic: off unless set with a reason. */
+  /**
+   * The KPI's policy authorization for data from batches whose coverage gaps were accepted for collection. Never
+   * automatic: off unless set with a reason. Even when on, each such batch also needs an independently verified
+   * official-eligibility approval (A4): accepting a gap for collection is not the same as making it official.
+   */
   allowAcceptedGaps: boolean;
   allowAcceptedGapsReason?: string;
   /** What a missing input makes the KPI: PENDING (wait), NOT_APPLICABLE (excluded per policy) or BLOCK. Never zero. */
@@ -41,8 +45,15 @@ export interface InputInfo {
   awaiting: number;
   received: number;
   placed: number;
-  /** Rows that come from batches whose gap for this metric was accepted. */
+  /** The exact metric version read (A3). */
+  metricVersionId?: string | null;
+  /** Batches behind the rows whose gap for this metric was accepted for collection (a count). */
   fromAcceptedGaps: number;
+  /** Those batches, and the ones among them with a verified official-eligibility approval (A4). */
+  acceptedGapBatches?: string[];
+  gapApproved?: string[];
+  /** A1: the batches whose complete coverage proved a genuine zero, when the value is a zero without records. */
+  zeroEvidence?: string[];
   lastCollectedAt: string | null;
   stale: boolean;
   simulated?: boolean;
@@ -74,7 +85,14 @@ export function eligibility(result: Operand, inputs: InputInfo[], req: DataRequi
     if (i.awaiting > 0) flag("AWAITING_VERIFICATION", `${i.metric}: ${i.awaiting} record(s) wait for verification or readiness`);
     const pct = i.received ? (i.placed * 100) / i.received : 100;
     if (pct < req.minCompletenessPercent) flag("INCOMPLETE", `${i.metric}: ${pct.toFixed(1)}% of received records placed, ${req.minCompletenessPercent}% required`);
-    if (i.fromAcceptedGaps > 0 && !req.allowAcceptedGaps) flag("PROVISIONAL", `${i.metric}: ${i.fromAcceptedGaps} record(s) come from batches whose coverage gaps were accepted; accepted gaps don't make a KPI official unless its definition allows it`);
+    if (i.fromAcceptedGaps > 0) {
+      if (!req.allowAcceptedGaps) flag("PROVISIONAL", `${i.metric}: data from ${i.fromAcceptedGaps} batch(es) whose coverage gaps were accepted for collection; the KPI's definition doesn't authorize accepted gaps for official assessment`);
+      else {
+        const approved = new Set(i.gapApproved ?? []);
+        const pending = (i.acceptedGapBatches ?? []).filter((b) => !approved.has(b)).length || (i.acceptedGapBatches ? 0 : i.fromAcceptedGaps);
+        if (pending) flag("AWAITING_VERIFICATION", `${i.metric}: ${pending} batch(es) with accepted coverage gaps have no independently verified official-eligibility approval; the KPI's authorization alone isn't enough`);
+      }
+    }
     if (i.stale) flag("STALE", `${i.metric}: the data is older than allowed (last collected ${i.lastCollectedAt ?? "never"})`);
     for (const [q, n] of Object.entries(i.excludedByQuality)) {
       if (["INVALID"].includes(q) && n) flag("INVALID", `${i.metric}: ${n} invalid record(s) were excluded`);

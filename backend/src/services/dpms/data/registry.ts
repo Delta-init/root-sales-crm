@@ -278,10 +278,13 @@ export function metricProblems(m: Partial<IDpmsMetricVersion>): string[] {
     if (m.dataType === "INTEGER" && v.maxDecimals !== 0) p.push("A whole-number metric allows 0 decimal places");
   }
   if (m.periodGranularity === "MONTH" && m.dateBasis !== "PERIOD") p.push("A monthly value is a PERIOD metric");
+  // Task 05 review (A1): only events that are counted or summed can be genuinely zero over a period.
+  if (m.zeroCoverageSources?.length && m.aggregation !== "SUM") p.push("Only a summed (event) metric can declare sources whose complete coverage proves a zero");
+  if (m.zeroCoverageSources?.length && m.dateBasis === "PERIOD") p.push("A period value is reported, not counted: a missing period value is never zero");
   return p;
 }
 
-const METRIC_FIELDS = ["name", "description", "sourceSystem", "sourceField", "sourcePrecedence", "businessKeyed", "dataType", "unit", "aggregation", "numeratorLabel", "denominatorLabel", "attribution", "levels", "dateBasis", "periodGranularity", "freshnessHours", "validation"] as const;
+const METRIC_FIELDS = ["name", "description", "sourceSystem", "sourceField", "sourcePrecedence", "zeroCoverageSources", "businessKeyed", "dataType", "unit", "aggregation", "numeratorLabel", "denominatorLabel", "attribution", "levels", "dateBasis", "periodGranularity", "freshnessHours", "validation"] as const;
 function pickMetric(input: Record<string, unknown>, base: Partial<IDpmsMetricVersion> = {}) {
   const out: Record<string, unknown> = { ...base };
   for (const k of METRIC_FIELDS) if (input[k] !== undefined) out[k] = input[k];
@@ -289,6 +292,10 @@ function pickMetric(input: Record<string, unknown>, base: Partial<IDpmsMetricVer
   if (out.sourcePrecedence !== undefined) {
     if (!Array.isArray(out.sourcePrecedence) || out.sourcePrecedence.some((x) => !/^SRC-[A-Z0-9-]{2,40}$/.test(String(x)))) throw httpError("Source precedence is a list of source codes (SRC-…), most trusted first");
     out.sourcePrecedence = [...new Set((out.sourcePrecedence as string[]).map((x) => String(x).toUpperCase()))];
+  }
+  if (out.zeroCoverageSources !== undefined) {
+    if (!Array.isArray(out.zeroCoverageSources) || out.zeroCoverageSources.some((x) => !/^SRC-[A-Z0-9-]{2,40}$/.test(String(x)))) throw httpError("Zero-coverage sources are a list of source codes (SRC-…)");
+    out.zeroCoverageSources = [...new Set((out.zeroCoverageSources as string[]).map((x) => String(x).toUpperCase()))];
   }
   out.additive = out.aggregation === "SUM";
   const v = (out.validation ?? {}) as Record<string, unknown>;

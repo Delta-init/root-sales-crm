@@ -1,4 +1,5 @@
-DPMS Task 05 test evidence, 18 Dec 2026 13:16 +04. Scratch database and a stand-in source on 127.0.0.1 only.
+DPMS Task 05 test evidence after the review corrections (A1–A6), 18 Dec 2026 20:50 +04. Scratch database and a stand-in source on 127.0.0.1 only.
+Run on the exact corrections commit tree. Section 17 holds the A1–A6 checks.
 
 === check:dpms-kpi ===
   ✓ fixture data collected and committed through the Task 04 engine
@@ -88,7 +89,8 @@ DPMS Task 05 test evidence, 18 Dec 2026 13:16 +04. Scratch database and a stand-
 8. Eligibility: calculation versus official
   ✓ complete, fresh, verified data: calculable and officially eligible
   ✓ accepted coverage gaps don't make a KPI official automatically
-  ✓ …unless the KPI allows them, with a reason
+  ✓ …nor does the KPI's authorization alone: each batch also needs an independently verified eligibility approval (A4)
+  ✓ …and a verified approval without the KPI's authorization is still not official
   ✓ insufficient sample, incomplete coverage, stale, awaiting verification
   ✓ missing: PENDING, NOT_APPLICABLE or BLOCKED as configured — never zero
   ✓ every refusal says why
@@ -120,6 +122,12 @@ DPMS Task 05 test evidence, 18 Dec 2026 13:16 +04. Scratch database and a stand-
   ✓ someone without the publish permission is refused
   ✓ publishing needs a management approval reference
   ✓ a start in the past needs a separate historical-change approval
+  ✓ A2: a typed historical-approval reference alone is refused
+  ✓ A2: a recorded but unverified approval is refused
+  ✓ A2: whoever recorded it can't verify it
+  ✓ A2: an approval verified by the publisher isn't independent
+  ✓ A2: an approval for a later day, or for another KPI, is refused
+  ✓ A2: backdated with an independently verified approval, which is then used up
   ✓ published by an independent person, with the metric versions and policy it was published against
 11. Versions: immutable, non-overlapping, historical
   ✓ a published definition can't be edited through the service
@@ -159,16 +167,62 @@ DPMS Task 05 test evidence, 18 Dec 2026 13:16 +04. Scratch database and a stand-
   ✓ the KPI audit history needs kpi.audit
   ✓ GET /kpis/options as author
   ✓ GET /kpis as author
-  ✓ GET /kpis/6b24f9519013bd17db869c66 as author
-  ✓ GET /kpis/6b24f9519013bd17db869c66 as hod
+  ✓ GET /kpis/6b25643d3b72779e3263056b as author
+  ✓ GET /kpis/6b25643d3b72779e3263056b as hod
   ✓ GET /kpis as nobody
   ✓ POST /kpis/simulate as an author
   ✓ POST /kpis/:id/publish as an author is refused
+17. Task 05 review corrections (A1–A6)
+  ✓ A1: an average can't declare zero-proving sources
+  ✓ A1: the zero-proving collection is complete, ready and reconciled
+  ✓ A1: e1's three calls; e2's zero confirmed by the complete collection (with the batch as evidence)
+  ✓ A1: a person the source doesn't know (no verified identity) is MISSING, never zero
+  ✓ A1: at a snapshot before the collection committed it is MISSING
+  ✓ A1: a period the collection didn't fully cover (still running when read) is MISSING
+  ✓ A1: a company-scoped source proves nothing about another company's person
+  ✓ A1: an unreconciled collection proves nothing
+  ✓ A1: a collection with a coverage gap for the metric proves nothing
+  ✓ A1: metrics without declared sources stay MISSING (SALES), and averages can't be zero
+  ✓ A1: a reader whose scope doesn't cover the person gets no zero
+  ✓ A1: a company-level zero needs the whole company covered (a group source covers it)
+  ✓ A2: a revoked approval can't be verified; approvals can't be rewritten or deleted
+  ✓ A2: approvals need the permission to record them
+  ✓ A3: CPL-V1 pins the metric versions in force on its first day
+  ✓ A3: a composite pins its component KPI versions
+  ✓ A3: a formula target pins its metric versions
+  ✓ A3: publication is refused when a component has no published version in force on its first day
+  ✓ A3: the published version reads its pinned SPEND-V1 after SPEND-V2 exists; an unpublished draft reads the latest
+  ✓ A4: data from an accepted gap, with the KPI's authorization but no eligibility approval, is not official
+  ✓ A4: whoever accepted the gap can't record its eligibility
+  ✓ A4: …nor verify it
+  ✓ A4: recorded but unverified is still not official
+  ✓ A4: with the KPI's authorization and an independently verified approval, it is official
+  ✓ A4: the verified approval without the KPI's authorization is still not official
+  ✓ A4: a batch without an accepted gap can't get an eligibility approval
+  ✓ A5: employee beats team, department, company and template, whatever else exists
+  ✓ A5: two overrides at one layer are ambiguous: BLOCKED, neither applied (even with equal values)
+  ✓ A5: an invalid override is INVALID; it never falls through to a less specific one
+  ✓ A5: the order candidates arrive in doesn't change the result
+  ✓ A6: a zero target with achievement-based scoring is refused (proportional, slabs, threshold, conditional)
+  ✓ A6: …but scoring a zero target on the value, or pass/fail, is accepted
+  ✓ A6: zero tolerance can't use proportional or achievement slabs; pass/fail and value slabs are fine
+  ✓ A6: a period-based target with a zero period counts as a zero target
+  ✓ A6: zero tolerance: 0 incidents pass (20), 1 fails (0); value slabs 0 → 20, 1 → 5, 2.999 → 5, 3 → 0
+  ✓ A6: zero actual, lower is better (target 5): best possible result in proportional, slabs, threshold and pass/fail; a condition on achievement can't be decided
+  ✓ A6: zero actual, higher is better: proportional 0 points (state ZERO), slabs 0, threshold 0, pass/fail fail; raised to minimum points when set
+  ✓ A6: a zero target scored on the value: pass/fail at 0 ≥ 0 passes; value slabs read 0
+  ✓ A6: boundaries — slab 89.999999 → 10; threshold exactly 60 → minimum; exactly at target → maximum; range ends inclusive; linear tolerance edge → 0
+  ✓ A6: rounding a tie (12.345 points): HALF_UP 12.35, HALF_EVEN 12.34, FLOOR 12.34, CEIL 12.35; the unrounded value is kept exactly
+  ✓ A6: rounding takes the policy's precision when the KPI sets none (4 places from the policy)
+  ✓ A6: caps — exactly 120% reaches the stretch cap uncapped; 119.999% stays below; 150% is held at the cap; without authorization the maximum holds
+  ✓ A6: slab points above the maximum need an authorized stretch; within the stretch cap they are accepted
+  ✓ A6: stretch slabs score above the maximum only up to the authorized cap
+  ✓ A6: no method gives negative points, and checklist/manual/composite stay within the maximum
 16. Performance with realistic synthetic volumes
   ✓ 20,000 synthetic observations collected
   ✓ group CPL over 20,000 rows computed (value)
   ✓ every employee's CPL in one pass per metric (203 people)
-  ⏱  collect 20000: 4663 ms · group KPI: 275 ms · 203 employees in bulk: 275 ms
-  KPI_TIMINGS_JSON {"n":20000,"people":200,"collectMs":4663,"groupKpiMs":275,"bulkEmployeesMs":275,"employees":203}
+  ⏱  collect 20000: 8488 ms · group KPI: 342 ms · 203 employees in bulk: 349 ms
+  KPI_TIMINGS_JSON {"n":20000,"people":200,"collectMs":8488,"groupKpiMs":342,"bulkEmployeesMs":349,"employees":203}
   ✓ the group KPI answers in under 2 seconds at this volume
-All 152 checks passed
+All 204 checks passed

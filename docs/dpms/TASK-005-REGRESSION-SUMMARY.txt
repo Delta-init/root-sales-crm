@@ -1,45 +1,57 @@
-Root backend check suites, Task 05 code (before commit), 18 Dec 2026. Each suite on its own throwaway database.
-dpms-settings, dpms-kpi, dpms-data04b and dpms-data-scale were rerun after the new suites got their own database ports (the first run's dpms-settings found its port still held by the KPI suite's database).
+Root backend check suites after the Task 05 review corrections (A1–A6), 18 Dec 2026. Each suite on its own throwaway database.
 
-access-check exit=0 All 115 checks passed
-backups-check exit=0 106/106 checks passed
-bangalore-revenue-check exit=0 15/15 passed
-booked-meetings-check exit=0 15/15 checks passed
-calls-check exit=0 27/27 checks passed
-class-tv-check exit=0 53/53 checks passed
-commission-engine-check exit=1 165/167 checks passed
-commission-plan-check exit=0 57/57 checks passed
-crm-commission-check exit=1 41/42 checks passed
-crm-lead-moves-check exit=0 50/50 checks passed
-crm-leads-check exit=0 27/27 checks passed
-cs-mentors-tv-check exit=0 21/21 checks passed
-cs-tv-amounts-check exit=0 56/56 checks passed
-cses-check exit=0 56/56 checks passed
-dgo-achievers-check exit=0 41/41 checks passed
-dgo-kpi-facts-check exit=0 37/37 checks passed
-dpms-access-check exit=0 All 169 checks passed
-dpms-check exit=0 All 207 checks passed
-dpms-data-check exit=0 All 212 checks passed
-dpms-data-scale-check exit=0 All 20 checks passed
-dpms-data04b-check exit=0 All 114 checks passed
-dpms-kpi-check exit=0 All 152 checks passed
-dpms-settings-check exit=0 All 206 checks passed
-enrolment-flow-check exit=0 7/7 checks passed
-meetings-report-check exit=0 34/34 checks passed
-mentor-kpi-check exit=0 94/94 checks passed
-mentors-tv-check exit=0 19/19 checks passed
-move-close-to-draw-check exit=0 28/28 checks passed
-office-lock-check exit=0 138/138 checks passed
-old-books-check exit=0 16/16 passed
-pending-check exit=0 31/31 checks passed
-pocket-check exit=0 86/86 checks passed
-sales-pending-check exit=0 111/111 checks passed
-sales-report-check exit=0 29/29 checks passed
-sales-tv-check exit=0 124/124 checks passed
-salespeople-check exit=0 39/39 checks passed
-traffic-check exit=0 305/305 checks passed
-traffic-lead-detail-check exit=0 47/47 passed
-tv-media-check exit=0 30/30 checks passed
-DONE
+1. The exact Task 05 corrections commit tree (git write-tree of the staged files, exported with git archive; no worktree, no branch switch):
+   type-checks: backend clean; web clean.
+   dpms-check exit=0 All 207 checks passed
+   dpms-access-check exit=0 All 169 checks passed
+   dpms-settings-check exit=0 All 206 checks passed
+   dpms-data-check exit=0 All 212 checks passed
+   dpms-data04b-check exit=0 All 114 checks passed
+   dpms-data-scale-check exit=0 All 20 checks passed
+   dpms-kpi-check exit=0 All 204 checks passed
 
-Type-checks: backend clean; web clean.
+2. Every Root suite, on the working tree as it stood (the Task 05 corrections plus Task 06 work in progress, which adds files and routes but changes no Task 05 behaviour):
+   access-check exit=0 All 115 checks passed
+   backups-check exit=0 106/106 checks passed
+   bangalore-revenue-check exit=0 15/15 passed
+   booked-meetings-check exit=0 15/15 checks passed
+   calls-check exit=0 27/27 checks passed
+   class-tv-check exit=0 53/53 checks passed
+   commission-engine-check exit=1 165/167 checks passed
+   commission-plan-check exit=0 57/57 checks passed
+   crm-commission-check exit=1 41/42 checks passed
+   crm-lead-moves-check exit=0 50/50 checks passed
+   crm-leads-check exit=0 27/27 checks passed
+   cs-mentors-tv-check exit=0 21/21 checks passed
+   cs-tv-amounts-check exit=0 56/56 checks passed
+   cses-check exit=0 56/56 checks passed
+   dgo-achievers-check exit=0 41/41 checks passed
+   dgo-kpi-facts-check exit=0 37/37 checks passed
+   dpms-access-check exit=0 All 169 checks passed
+   dpms-check exit=0 All 207 checks passed
+   dpms-data-check exit=0 All 212 checks passed
+   dpms-data-scale-check exit=0 All 20 checks passed
+   dpms-data04b-check exit=0 All 114 checks passed
+   dpms-kpi-check exit=0 All 204 checks passed
+   dpms-settings-check exit=0 All 206 checks passed
+   enrolment-flow-check exit=0 7/7 checks passed
+   meetings-report-check exit=0 34/34 checks passed
+   mentor-kpi-check exit=0 94/94 checks passed
+   mentors-tv-check exit=0 19/19 checks passed
+   move-close-to-draw-check exit=0 28/28 checks passed
+   office-lock-check exit=0 138/138 checks passed
+   old-books-check exit=0 16/16 passed
+   pending-check exit=0 31/31 checks passed
+   pocket-check exit=0 86/86 checks passed
+   sales-pending-check exit=0 111/111 checks passed
+   sales-report-check exit=0 29/29 checks passed
+   sales-tv-check exit=0 124/124 checks passed
+   salespeople-check exit=0 39/39 checks passed
+   traffic-check exit=0 305/305 checks passed
+   traffic-lead-detail-check exit=0 47/47 passed
+   tv-media-check exit=0 30/30 checks passed
+   DONE
+
+commission-engine (165/167) and crm-commission (41/42) fail on pre-DPMS code, exactly as at the Task 05 baseline (DEP-09). Every other suite passes.
+
+Previous (a633f56): dpms-kpi-check 152/152. Now 204/204: section 17 adds the A1–A6 checks.
