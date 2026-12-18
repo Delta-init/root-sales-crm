@@ -22,7 +22,8 @@
     "check:dpms-data": "./scripts/dpms-data-check.sh",
     "check:dpms-data04b": "./scripts/dpms-data04b-check.sh",
     "check:dpms-data-scale": "./scripts/dpms-data-scale-check.sh",
-    "check:dpms-kpi": "./scripts/dpms-kpi-check.sh"
+    "check:dpms-kpi": "./scripts/dpms-kpi-check.sh",
+    "check:dpms-scorecard": "./scripts/dpms-scorecard-check.sh"
   },
   "dependencies": {
     "axios": "^1.18.1",

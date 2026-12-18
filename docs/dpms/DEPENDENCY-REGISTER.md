@@ -1,6 +1,6 @@
 # DPMS technical dependency register
 
-**Status at Task 05 delivery (18 Dec 2026).** One item is resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes. Every other item is **open**. Task 05 adds DEP-32 to DEP-35. Progress on DEP-02, DEP-06 and DEP-07 is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
+**Status at Task 06 delivery (18 Dec 2026).** One item is resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes. Every other item is **open**. Task 05 added DEP-32 to DEP-35; Task 06 adds DEP-36. Progress is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
 
 **Severity:**
 - **Blocker:** must be resolved before official KPI calculations or production use.
@@ -70,7 +70,23 @@
 | DEP-34 | **Scheduled calculation engine** | `evaluateAtLevel` and bulk `readInputs` exist and are tested; nothing runs on a schedule. | KPI results are only produced on demand (simulator). | DPMS (Task 07) | High | Periodic results |
 | DEP-35 | **Verified metrics for blocked demonstration KPIs** | 11 of 16 demonstrations are blocked: sales conversion, revenue, follow-ups, media tasks, collections, mentor punctuality and attendance, CS first response, IT incidents and milestones. | Those departments' KPIs can't be calculated, even provisionally. Each needs a verified source (see DEP-18, DEP-25, DEP-26, DEP-29, DEP-31). | Each system's owner | High | Those departments' KPIs |
 
+### Added with Task 06 (Scorecard Templates and KPI Assignment Engine)
+
+| ID | Dependency | Current state | Effect on DPMS | Owner | Severity | Needed before |
+|---|---|---|---|---|---|---|
+| DEP-36 | **Management approval of scorecard templates and plan assignments** | The registry, workflow, assignment engine and 8 demonstration templates exist. No real template is published and nobody real is assigned. Demonstrations can't be published or assigned. Publication needs a management approval reference; assignments and overrides need a second person. | Nobody has an official KPI plan until each department's templates are approved, published and assigned. | Management, each department head, HR | **Blocker** | Any official scorecard |
+
 ### Progress notes (items still open)
+
+- **Task 06 (Scorecard Templates and KPI Assignment Engine).** No dependency closes.
+  - **DEP-33, assignments, overrides and weights:** built. Templates set categories, weights and template targets; assignment rules decide who gets which template; approved, expiring overrides layer targets and weights (company, department, team, employee). Plans show every layer. It stays open until Task 07's scoring reads the resolved plan's final targets: the Task 05 evaluator's own override provider is still empty.
+  - **DEP-11, scorecards cite versions:** a resolved plan cites the template version, each pinned KPI version, the assignment rule and override versions, the HRMS organization records and the policy key, with a hash. Frozen plans store it and reproduce it "as known" at their instant (checked after templates, KPIs, overrides, assignments and HRMS change). It stays open until Task 07's scorecards also store the data commit sequence (`asOfSeq`) they read at.
+  - **DEP-02, team IDs:** team assignment rules and team overrides are refused while teams are derived; their people fall to the next level. Team-level plans wait for permanent team IDs.
+  - **DEP-04, cadres:** cadre rules and template cadre filters are refused.
+  - **DEP-05, status and leaving dates:** a resigned or terminated person's plan is BLOCKED, because the days they worked can't be told apart. Effective-dated status in HRMS would let their worked days resolve.
+  - **DEP-01 and DEP-22, history:** organization history before DPMS's first record, or dated by the sync day, makes a plan PROVISIONAL; a gap makes it BLOCKED. Nothing is guessed.
+  - **DEP-10, policy approval:** template weights are checked against the published Task 02 policy, or the built-in defaults while none is published ("DEFAULTS", shown on every plan).
+  - **DEP-12, template-level policy scope:** still reserved. Templates pin the group or company policy they were checked against; they don't carry their own policy.
 
 - **Task 05 review corrections (A1–A6).** No dependency closes.
   - **DEP-11:** pinned dependency versions are now stored on every published KPI and cited in every evaluation contract. Still open until scorecards store them.

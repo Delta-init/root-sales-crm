@@ -45,6 +45,7 @@ export default function ApprovalsPage() {
       </Notice>
       {open && (
         <FormCard title="Record a management approval" onClose={() => setOpen(false)}>
+          <div className="space-y-3 md:col-span-2">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Kind"><select className={selectClass} value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="HISTORICAL_CHANGE">Historical change (a start date in the past)</option><option value="GAP_ELIGIBILITY">Accepted gap may count officially</option></select></Field>
             {f.kind === "HISTORICAL_CHANGE" ? <>
@@ -60,6 +61,7 @@ export default function ApprovalsPage() {
             <Field label="What it decided" className="sm:col-span-2"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="At least 10 characters" /></Field>
           </div>
           <Button size="sm" className="mt-3" disabled={record.isPending} onClick={() => record.mutate(undefined, { onSuccess: () => { setOpen(false); list.refetch(); } })}>Record</Button>
+        </div>
         </FormCard>
       )}
       <Card>

@@ -33,6 +33,7 @@ const ALL_SECTIONS = [
   { href: "/dpms/settings", label: "Settings and grades", icon: SlidersHorizontal, needs: "policy.view" },
   { href: "/dpms/data-sources", label: "Data sources", icon: Database, needs: "datasource.view" },
   { href: "/dpms/kpis", label: "KPIs", icon: Target, needs: "kpi.view" },
+  { href: "/dpms/scorecards", label: "Scorecards", icon: ClipboardList, needs: "template.view" },
   { href: "/dpms/approvals", label: "Change approvals", icon: FileSignature, needs: "approval.view" },
   { href: "/dpms/permissions", label: "Permissions", icon: ShieldCheck, needs: "security.manage" },
   { href: "/dpms/audit", label: "Audit history", icon: History, needs: "audit.view" },
@@ -40,7 +41,6 @@ const ALL_SECTIONS = [
 
 /** Reserved for the phases after this one: shown, so the shape is clear, and not clickable. */
 const LATER = [
-  { label: "Scorecards", icon: ClipboardList },
   { label: "Report cards", icon: FileCheck2 },
 ];
 

@@ -9,6 +9,7 @@ import {
 } from "../controllers/dpmsController.js";
 import * as data from "../controllers/dpmsDataController.js";
 import * as kpi from "../controllers/dpmsKpiController.js";
+import * as sc from "../controllers/dpmsScorecardController.js";
 import { authenticate } from "../middleware/auth.js";
 import { dpmsAccess, notImpersonating, requirePermission as need } from "../middleware/dpmsAuth.js";
 
@@ -147,5 +148,40 @@ router.get("/approvals", need("approval.view"), kpi.listApprovalsH);
 router.post("/approvals", need("approval.record"), kpi.recordApprovalH);
 router.post("/approvals/:id/verify", need("approval.verify"), kpi.verifyApprovalH);
 router.post("/approvals/:id/revoke", need("approval.verify"), kpi.revokeApprovalH);
+
+// Task 06: scorecard templates, plan assignment, overrides and resolved plans. No scoring.
+router.get("/scorecards/options", need("template.view"), sc.options);
+router.get("/scorecards/templates", need("template.view"), sc.listTemplatesH);
+router.post("/scorecards/templates", need("template.create"), sc.createTemplateH);
+router.post("/scorecards/templates/validate", need("template.view"), sc.validateTemplateH);
+router.post("/scorecards/templates/demonstrations", need("template.create"), sc.seedDemoTemplatesH);
+router.get("/scorecards/templates/compare", need("template.history"), sc.compareTemplatesH);
+router.get("/scorecards/templates/:id", need("template.view"), sc.getTemplateH);
+router.put("/scorecards/templates/:id", need("template.edit"), sc.updateTemplateH);
+router.delete("/scorecards/templates/:id", need("template.edit"), sc.discardTemplateH);
+router.post("/scorecards/templates/:id/clone", need("template.create"), sc.cloneTemplateH);
+router.post("/scorecards/templates/:id/submit", need("template.edit"), sc.submitTemplateH);
+router.post("/scorecards/templates/:id/review", need("template.review"), sc.reviewTemplateH);
+router.post("/scorecards/templates/:id/publish", need("template.publish"), sc.publishTemplateH);
+router.post("/scorecards/templates/:id/retire", need("template.publish"), sc.retireTemplateH);
+router.get("/scorecards/templates/:id/audit", need("template.history"), sc.templateAuditH);
+router.get("/scorecards/assignments", need("assignment.view"), sc.listAssignmentsH);
+router.post("/scorecards/assignments", need("assignment.assign"), sc.createAssignmentH);
+router.post("/scorecards/assignments/bulk/preview", need("assignment.assign"), sc.bulkPreviewH);
+router.post("/scorecards/assignments/bulk", need("assignment.assign"), sc.bulkCommitH);
+router.post("/scorecards/assignments/:id/decide", need("assignment.approve"), sc.decideAssignmentH);
+router.post("/scorecards/assignments/:id/end", need("assignment.assign"), sc.endAssignmentH);
+router.get("/scorecards/overrides", need("plan.view"), sc.listOverridesH);
+router.post("/scorecards/overrides", need("override.manage"), sc.requestOverrideH);
+router.post("/scorecards/overrides/:id/decide", need("override.approve"), sc.decideOverrideH);
+router.post("/scorecards/overrides/:id/revoke", need("override.manage"), sc.revokeOverrideH);
+router.get("/scorecards/coverage", need("assignment.view"), sc.coverageH);
+router.get("/scorecards/plans/employees/:id", need("plan.view"), sc.employeePlanH);
+router.get("/scorecards/plans/units/:id", need("plan.view"), sc.unitPlanH);
+router.get("/scorecards/snapshots", need("plan.view"), sc.listSnapshotsH);
+router.post("/scorecards/snapshots", need("assignment.assign"), sc.freezePlanH);
+router.get("/scorecards/snapshots/:id", need("plan.view"), sc.getSnapshotH);
+router.post("/scorecards/snapshots/:id/reproduce", need("plan.view"), sc.reproduceSnapshotH);
+router.get("/scorecards/audit", need("template.history"), sc.scorecardAuditH);
 
 export default router;

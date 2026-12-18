@@ -1,0 +1,187 @@
+DPMS Task 06 test evidence, 18 Dec 2026. Scratch MongoDB on 127.0.0.1 only (bun --no-env-file, grants mode, DPMS_TENANT=e2e), 5,000 synthetic employees (DPMSSC_PEOPLE default).
+Run as part of the full Root regression on the working tree that is committed as Task 06.
+
+=== check:dpms-scorecard ===
+1. Template registry and validation (exact weights, KPIs, levels, targets)
+  ✓ a valid draft: no problems; version 1; a draft
+  ✓ a draft built on KPIs that start later says so
+  ✓ data readiness is reported: no complete collection of CALLS yet
+  ✓ category weights must add up to the policy's 100
+  ✓ a category's KPIs must add up to its weight
+  ✓ the policy's tolerance is honoured exactly: 99.99 passes, 99.98 doesn't (tolerance 0.01)
+  ✓ weights are exact decimals: 33.3333 + 33.3333 + 33.3334 = 100
+  ✓ …and never floats: 0.1 + 0.2 style sums are exact (10.1 + 19.9 + 70)
+  ✓ more than 4 decimal places is refused
+  ✓ negative weights are refused
+  ✓ a KPI can't appear twice
+  ✓ an unknown KPI is refused
+  ✓ an unpublished KPI is refused
+  ✓ a demonstration KPI is refused, as the dependency it is
+  ✓ a KPI not assessed at the template's level is refused
+  ✓ an invalid target is refused (a minimum for a lower-is-better KPI)
+  ✓ a zero target the KPI's scoring can't read is refused (proportional needs an achievement)
+  ✓ a mandatory KPI can't weigh 0
+  ✓ at least one KPI must be mandatory
+  ✓ a KPI in a category that doesn't exist is refused
+  ✓ cadres are refused until a cadre master exists (DEP-04)
+  ✓ designations must be in the HRMS master
+  ✓ total points must match the KPIs' maximum points
+  ✓ an incomplete draft is saved, its problems visible
+  ✓ the template code is permanent and unique
+  ✓ templates aren't hardcoded per department: the registry holds only what was created
+2. Workflow, separation of duties, publication and immutability
+  ✓ a draft with problems can't be submitted
+  ✓ its author can't review it
+  ✓ two reviewers required: one approval keeps it in review
+  ✓ the same reviewer can't approve twice
+  ✓ a second, different reviewer approves it
+  ✓ its author can't publish it
+  ✓ publication needs a management approval reference
+  ✓ unready data needs a recorded acknowledgement to publish
+  ✓ KPIs not in force on the template's first day refuse publication
+  ✓ published, pinned to the exact KPI versions and policy of its first day
+  ✓ a published template can't be edited, through the service or the database
+  ✓ a new version is a new draft cloned from it
+  ✓ an edit on a stale revision is refused
+  ✓ versions can't overlap: V2 can't start on or before V1
+  ✓ V2 from February closes V1 at the end of January; V1 is unchanged otherwise
+  ✓ version comparison shows every changed weight
+  ✓ cloning into a new template keeps where it came from
+  ✓ the old version stays in history with its own audit trail
+  ✓ a past start without a verified approval is refused
+  ✓ with a verified, independent approval it is published, and the approval is used
+  ✓ a demonstration template is never published
+3. Assignment engine: precedence, conflicts, exclusions, scope
+  ✓ templates published for the assignment checks
+  ✓ before any rule, everyone is unassigned
+  ✓ a company rule reaches everyone in the company
+  ✓ a department rule beats the company's; the deepest department wins (sub-department over department)
+  ✓ rules lower in precedence are reported as shadowed, never silently dropped
+  ✓ a designation rule beats departments
+  ✓ a permanent team's rule beats designations
+  ✓ a derived team can't carry a rule (DEP-02); its people fall to the next level
+  ✓ …and the plan says the team is derived
+  ✓ an employee's own rule beats everything
+  ✓ cadre rules are refused until a cadre master exists (DEP-04)
+  ✓ two rules at the winning level are a CONFLICT: never combined, never picked at random
+  ✓ people with a rule above the clash are unaffected (e1 own rule, e4 team rule)
+  ✓ Bangalore's executive gets the group-wide designation rule
+  ✓ cancelling the clashing rule (it never started) resolves the conflict
+  ✓ a template for named designations EXCLUDES someone else, visibly; it never falls through to a lower rule
+  ✓ assigning the same target twice for the same days is refused: rules never silently replace each other
+  ✓ a company-owned template can't be assigned to another company
+  ✓ a company administrator can't assign in another company
+  ✓ a group-wide rule needs group rights
+  ✓ nobody assigns their own plan
+  ✓ a template must suit the target's level (a company-level template to a person)
+  ✓ an unpublished template (a demonstration, a draft) can't be assigned
+  ✓ an assignment starting in the past needs a verified historical-change approval
+  ✓ …with one, it is recorded and cites it
+  ✓ assignment records are never edited or deleted
+  ✓ a department-level template assigned to a company reaches its departments' own plans
+  ✓ a derived team has no plan of its own
+4. Additional responsibilities (explicitly approved, no double counting)
+  ✓ an additional responsibility waits for a second person's approval, and doesn't apply until then
+  ✓ whoever recorded it can't approve it
+  ✓ an additional share must leave the primary plan something
+  ✓ approved: two plans, the primary keeps 70% and the additional has 30%
+  ✓ a KPI in two of a person's plans is double counting: BLOCKED
+  ✓ removing the double-counted plan resolves it
+  ✓ the person it is for can't approve it
+  ✓ a rejected assignment never applies
+5. Overrides (approved, layered, expiring; never the published KPI)
+  ✓ requested: pending, and not applied
+  ✓ the requester can't approve it
+  ✓ someone whose own targets it changes can't approve it (self works in Sales)
+  ✓ approved: the plan shows the KPI's value, the template's, the inherited department value and the final one
+  ✓ an individual override wins over the inherited one; both are shown
+  ✓ the published KPI and template are untouched
+  ✓ overrides expire: February uses the template again
+  ✓ overlapping overrides are refused
+  ✓ an override must expire
+  ✓ an invalid target is refused
+  ✓ a KPI that isn't in the template is refused
+  ✓ nobody requests an override of their own targets
+  ✓ …nor for their own department
+  ✓ …nor for their own company (self works in it, and holds override rights over it)
+  ✓ another company's administrator can't override here
+  ✓ a weight override must reconcile like the template (categories to 100)
+  ✓ …KPIs to their category
+  ✓ …and give every KPI a weight, no more and no fewer
+  ✓ …never 0 for a mandatory KPI
+  ✓ approved weights: template, override and final shown per category and KPI; still 100
+  ✓ a revoked override stops applying; the inherited one applies again
+  ✓ two overrides at one layer are ambiguous: the plan is BLOCKED, neither applied
+  ✓ a past override needs a verified approval when approved
+  ✓ override records are never edited
+6. Lifecycle from HRMS history (nothing guessed)
+  ✓ a joiner's plan starts on the joining day
+  ✓ someone joining after the period isn't in it
+  ✓ a department transfer mid-period splits the period: each part has its own template
+  ✓ a company transfer splits too; the second company's part has its own rules (none yet: unassigned)
+  ✓ a resignation is BLOCKED: HRMS gives no leaving date (DEP-05), so nothing is guessed
+  ✓ a termination likewise
+  ✓ a gap in the organization record blocks those days
+  ✓ organization history that starts after the period does: PROVISIONAL (DEP-01, DEP-22)
+  ✓ a change dated by the sync day is PROVISIONAL (DEP-01)
+  ✓ a template that blocks mid-period changes blocks the period; the days' shares and the minimum are worked out
+  ✓ a joiner's share of the period by days (12 of 31)
+  ✓ missing data never redistributes weight: the plan carries every KPI's weight
+7. Versioning and reproducibility of frozen plans
+  ✓ a resolved plan is frozen with a hash
+  ✓ it cites the exact template, KPI, policy, assignment rule, override and HRMS records
+  ✓ freezing again isn't allowed without an explicit supersede
+  ✓ nobody freezes their own plan
+  ✓ a conflicted or blocked plan can't be frozen
+  ✓ a provisional plan can't be frozen where the template doesn't allow provisional history
+  ✓ frozen plans never change
+  ✓ after new KPI, template and policy versions and an HRMS correction, the frozen plan reproduces exactly
+  ✓ …and DPMS says the plan would be different if resolved today (the frozen one stands)
+  ✓ today's plan follows the corrected HRMS record (Marketing: the company rule)
+  ✓ a re-freeze supersedes explicitly; both stay
+  ✓ a frozen plan for an ended period is never auto-replaced: re-freezing needs supersede, and then a verified approval
+  ✓ retiring a template doesn't change plans already frozen
+8. Permissions and isolation (database-level scope)
+  ✓ another company's administrator sees only their company's and group-wide rules
+  ✓ a department head sees their department's rules and group-wide ones, not the company's other departments
+  ✓ coverage for Bangalore's administrator counts only Bangalore's people
+  ✓ employees see their own plan and nobody else's
+  ✓ employees can't assign or override anything
+  ✓ a company KPI administrator can't create a group template
+  ✓ …but can create one for their company
+  ✓ …which the other company's people can't even see
+  ✓ routes: nobody gets 403 everywhere; reviewers can't assign
+  ✓ routes: the API lists templates, coverage and a plan
+  ✓ routes: a bad period is refused
+  ✓ refusals are audited
+  ✓ everything is audited: drafts, reviews, publication, assignments, approvals, overrides, freezes
+  ✓ plan history needs its permission
+9. Concurrency
+  ✓ three simultaneous assignments of one person: exactly one stands
+  ✓ two simultaneous overrides of the same thing: exactly one stands
+  ✓ two simultaneous publications: one wins, one live version
+10. Bulk assignment: preview, then all or nothing
+  ✓ the preview shows what would be created and the people reached, before and after
+  ✓ nothing is written by a preview
+  ✓ committing needs the preview's token
+  ✓ a target outside the actor's scope is refused in the preview…
+  ✓ …and the whole bulk is refused
+  ✓ committed: every rule carries the bulk id
+  ✓ previewing the same again shows the clashes
+  ✓ a rule-based bulk preview reaches everyone in the department; a designation rule still outranks it, and the preview says so
+11. Demonstration templates (never published, dependencies shown)
+  ✓ eight department demonstrations: employee, department and company examples
+  ✓ each is flagged demonstration-only and names what it depends on
+  ✓ each shows its dependency as a problem, instead of inventing a value
+  ✓ a demonstration can't be submitted, published or assigned
+  ✓ demonstration weights still reconcile (only the KPI dependency is missing)
+12. Performance at realistic synthetic volumes
+  ✓ a rule-based bulk preview over 5000 people resolves every one, before and after
+  ✓ an individual bulk assignment of 2000 people commits all of them
+  ✓ coverage of every person (5021) in one call, with states that add up
+  ✓ resigned synthetic people are blocked, joiners resolved from their joining day
+  ✓ a single person's plan
+  ✓ performance within bounds (preview 727 ms, coverage 1709 ms, single plan 43 ms)
+  ⏱  {"seedPeople":666,"bulkPreviewDepartments":727,"bulkPreviewEmployees":782,"bulkCommitEmployees":1571,"bulkCommitDepartments":6862,"coverageAll":1709,"singlePlan":43}
+  SCORECARD_TIMINGS_JSON {"people":5000,"seedPeople":666,"bulkPreviewDepartments":727,"bulkPreviewEmployees":782,"bulkCommitEmployees":1571,"bulkCommitDepartments":6862,"coverageAll":1709,"singlePlan":43}
+All 168 checks passed
