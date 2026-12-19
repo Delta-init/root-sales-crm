@@ -1,0 +1,114 @@
+{
+  "desktop:01-directory-group": [
+    1434,
+    1440
+  ],
+  "desktop:02-directory-department-head-partial": [
+    1440,
+    1440
+  ],
+  "desktop:03-compare": [
+    1440,
+    1440
+  ],
+  "desktop:04-compare-refused": [
+    1440,
+    1440
+  ],
+  "desktop:05-my-history-improving": [
+    1434,
+    1440
+  ],
+  "desktop:06-history-gap-declining": [
+    1434,
+    1440
+  ],
+  "desktop:07-scorecard-multiple-responsibilities": [
+    1434,
+    1440
+  ],
+  "desktop:08-history-not-comparable": [
+    1434,
+    1440
+  ],
+  "desktop:09-scorecard-joiner": [
+    1434,
+    1440
+  ],
+  "desktop:10-scorecard-designation-change": [
+    1434,
+    1440
+  ],
+  "desktop:11-manager-scorecard-transfer-partial": [
+    1434,
+    1440
+  ],
+  "desktop:12-scorecard-revisions": [
+    1434,
+    1440
+  ],
+  "desktop:13-scorecard-insights-improving": [
+    1434,
+    1440
+  ],
+  "desktop:14-direct-url-other-history-refused": [
+    1440,
+    1440
+  ],
+  "mobile:01-directory-group": [
+    390,
+    390
+  ],
+  "mobile:02-directory-department-head-partial": [
+    390,
+    390
+  ],
+  "mobile:03-compare": [
+    390,
+    390
+  ],
+  "mobile:04-compare-refused": [
+    390,
+    390
+  ],
+  "mobile:05-my-history-improving": [
+    390,
+    390
+  ],
+  "mobile:06-history-gap-declining": [
+    390,
+    390
+  ],
+  "mobile:07-scorecard-multiple-responsibilities": [
+    390,
+    390
+  ],
+  "mobile:08-history-not-comparable": [
+    390,
+    390
+  ],
+  "mobile:09-scorecard-joiner": [
+    390,
+    390
+  ],
+  "mobile:10-scorecard-designation-change": [
+    390,
+    390
+  ],
+  "mobile:11-manager-scorecard-transfer-partial": [
+    390,
+    390
+  ],
+  "mobile:12-scorecard-revisions": [
+    390,
+    390
+  ],
+  "mobile:13-scorecard-insights-improving": [
+    390,
+    390
+  ],
+  "mobile:14-direct-url-other-history-refused": [
+    390,
+    390
+  ]
+}

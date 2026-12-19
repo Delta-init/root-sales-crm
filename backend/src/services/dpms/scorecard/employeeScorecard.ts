@@ -40,7 +40,7 @@ const notFound = () => httpError("Scorecard not found", 404);
 export const SCORECARD_STATUSES = ["ELIGIBLE_FOR_REVIEW", "MONITORING", "PROVISIONAL", "INCOMPLETE", "BLOCKED"] as const;
 export type ScorecardStatus = (typeof SCORECARD_STATUSES)[number];
 
-const STATUS_TEXT: Record<ScorecardStatus, { label: string; meaning: string }> = {
+export const STATUS_TEXT: Record<ScorecardStatus, { label: string; meaning: string }> = {
   ELIGIBLE_FOR_REVIEW: { label: "Eligible for review", meaning: "Fully calculated and eligible for a future official review. It is not an approved assessment yet." },
   MONITORING: { label: "Monitoring only", meaning: "Fully calculated, for tracking progress. It is not an official result." },
   PROVISIONAL: { label: "Provisional", meaning: "Calculated on inputs that may still change. It is not an official result." },
@@ -59,11 +59,11 @@ export function statusOf(r: Pick<IDpmsCalcResult, "state" | "official">): Scorec
 /* ── Scope ─────────────────────────────────────────────────────────────────── */
 
 /** The reader's scope as a database filter on results (who could possibly be shown); segments are checked after. */
-async function scopeFilter(acc: Access): Promise<Record<string, unknown>> {
-  if (acc.bypass || acc.hasGroup(PERMISSION)) return {};
+export async function scopeFilter(acc: Access, permission = PERMISSION): Promise<Record<string, unknown>> {
+  if (acc.bypass || acc.hasGroup(permission)) return {};
   const or: Record<string, unknown>[] = [];
   let org: OrgAt | null = null;
-  for (const g of acc.grantsFor(PERMISSION)) {
+  for (const g of acc.grantsFor(permission)) {
     if (g.scopeType === "SELF") { if (acc.principal.employee) or.push({ entity: oidOf(acc.principal.employee.id) }); continue; }
     if (!g.scope) continue;
     if (g.scopeType === "EMPLOYEE") { or.push({ entity: oidOf(g.scope) }); continue; }
@@ -80,19 +80,19 @@ async function scopeFilter(acc: Access): Promise<Record<string, unknown>> {
 }
 
 /** Which segments of a result the reader may see, each by its own first day (the organization it was cut on). */
-async function visibleSegments(acc: Access, r: Pick<IDpmsCalcResult, "entity" | "segments" | "references">): Promise<boolean[]> {
+export async function visibleSegments(acc: Access, r: Pick<IDpmsCalcResult, "entity" | "segments" | "references">, permission = PERMISSION): Promise<boolean[]> {
   const emp = String(r.entity);
   const zone = r.references?.timeZone ?? "Asia/Dubai";
   const { startOfDayInZone } = await import("./common.js");
-  if (!r.segments.length) return [(await acc.employeeAt(PERMISSION, emp, new Date())).allowed];
+  if (!r.segments.length) return [(await acc.employeeAt(permission, emp, new Date())).allowed];
   const out: boolean[] = [];
-  for (const s of r.segments) out.push((await acc.employeeAt(PERMISSION, emp, startOfDayInZone(s.from, zone))).allowed);
+  for (const s of r.segments) out.push((await acc.employeeAt(permission, emp, startOfDayInZone(s.from, zone))).allowed);
   return out;
 }
 
 /* ── Shared lookups ────────────────────────────────────────────────────────── */
 
-const unitNames = async (ids: (string | null | undefined)[]) => {
+export const unitNames = async (ids: (string | null | undefined)[]) => {
   const want = [...new Set(ids.filter((x): x is string => !!x && mongoose.isValidObjectId(x)))];
   const rows = want.length ? await DpmsOrgUnit.find({ tenant: tenant(), _id: { $in: want.map(oidOf) } }).select("name type code").lean() : [];
   return new Map(rows.map((u) => [String(u._id), u.name]));
@@ -126,7 +126,7 @@ function measurementMethod(v: { aggregation?: { method: string }; measurementFre
 const pct = (x: string | null) => (x === null ? null : String(Number((Number(x) * 100).toFixed(2))));
 
 /** A designation is its own record (DpmsDesignation), not an organization unit. */
-async function designationName(id: string | null | undefined) {
+export async function designationName(id: string | null | undefined) {
   if (!id || !mongoose.isValidObjectId(id)) return null;
   const { DpmsDesignation } = await import("../../../models/dpms/index.js");
   return (await DpmsDesignation.findOne({ tenant: tenant(), _id: oidOf(id) }).select("name").lean())?.name ?? null;
@@ -164,7 +164,7 @@ export async function myPerformance(acc: Access) {
 }
 
 /** What a list shows of one result: never a grade unless eligible for review, never a score unless it has one to give. */
-function summaryOf(r: IDpmsCalcResult, whole: boolean) {
+export function summaryOf(r: IDpmsCalcResult, whole: boolean) {
   const status = statusOf(r)!;
   const scoreShown = whole && (status === "ELIGIBLE_FOR_REVIEW" || status === "MONITORING" || status === "PROVISIONAL") && r.score.rounded !== null;
   return {
@@ -277,12 +277,17 @@ export async function getScorecard(acc: Access, resultId: string, opts: { self?:
     },
     partial: whole ? null : { hiddenSegments: vis.filter((v) => !v).length, note: "Part of this period is outside what you may see, so the overall score, grade and coverage are hidden. Only the KPIs of the part you may see are listed, without totals." },
     segments, missing,
+    // Task 08B: each responsibility, the period's segments explained, and automated indicators.
+    ...(await (async () => {
+      const P = await import("./performance.js");
+      return { responsibilities: await P.responsibilities(r, vis, whole), lifecycle: await P.lifecycle(r, vis), insights: await P.insights(acc, r, vis, whole, PERMISSION) };
+    })()),
     permissions: { canEdit: false, canApprove: false, note: "Scorecards are read-only: results, targets, weights and grades can't be changed here, and nobody approves their own performance." },
   };
 }
 
 /** This result's revision: its place, oldest first, among the completed calculations of the same person and period. */
-async function revisionOf(r: IDpmsCalcResult) {
+export async function revisionOf(r: Pick<IDpmsCalcResult, "entity" | "entityType" | "periodFrom" | "periodTo" | "mode" | "runSeq">) {
   const all = await DpmsCalcResult.find({ tenant: tenant(), entity: r.entity, entityType: r.entityType, periodFrom: r.periodFrom, periodTo: r.periodTo, mode: r.mode, state: { $ne: "FAILED" } }).select("runId runSeq").lean();
   const done = new Set((await DpmsCalcRun.find({ tenant: tenant(), runId: { $in: all.map((e) => e.runId) }, status: "COMPLETED" }).select("runId").lean()).map((x) => x.runId));
   const valid = all.filter((x) => done.has(x.runId));

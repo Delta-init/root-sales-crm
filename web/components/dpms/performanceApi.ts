@@ -56,7 +56,7 @@ export type ScorecardSegment =
   | { from: string; to: string; days: number; hidden: true; reason: string }
   | { from: string; to: string; days: number; hidden: false; share: string | null; score: string | null; scored: boolean; reasons: string[]; plans: ScorecardPlan[]; companyName?: string | null; departmentName?: string | null };
 
-export interface Scorecard extends Omit<PerformanceItem, "calculatedAt" | "coverage" | "period" | "partial"> {
+export interface Scorecard extends Omit<PerformanceItem, "calculatedAt" | "coverage" | "period" | "partial">, Partial<ScorecardExtras> {
   reference: {
     resultId: string; runId: string; runSeq: number; revision: number; revisions: number; engineVersion: string; hash: string;
     kpiVersions: string[]; templateVersions: string[]; orgSnapshotId: string | null; timeZone: string;
@@ -101,3 +101,61 @@ export function periodText(p: { type: string; from: string; to: string }) {
 }
 /** Up to two decimals, no trailing zeros: "8", "8.5", "88.13". */
 export const num = (x: string | null | undefined) => (x === null || x === undefined || x === "" ? "—" : Number(x).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+
+/* ── Task 08B ──────────────────────────────────────────────────────────────── */
+
+export interface Responsibility {
+  template: string; name: string; role: string; primary: boolean; allocationPercent: string | null; allocations: string[];
+  kpis: { kpi: string; name: string }[]; score: string | null;
+  parts: { from: string; to: string; score: string | null; allocation: string; share: string | null }[];
+  contribution: string | null;
+}
+export type LifecycleSegment =
+  | { from: string; to: string; hidden: true; events: []; prorating: [] }
+  | { from: string; to: string; hidden: false; days: number; ofDays: number; sharePercent: string | null; company: string | null; department: string | null; team: string | null; designation: string | null; templates: { template: string; versionId: string | null; role: string; allocationPercent: string }[]; events: { kind: string; text: string }[]; prorating: { kpi: string; name: string; text: string; reasons: string[] }[] };
+export interface Insight { kind: string; tone: "good" | "attention" | "info"; title: string; evidence: string[] }
+export interface ScorecardExtras { responsibilities: Responsibility[]; lifecycle: LifecycleSegment[]; insights: { items: Insight[]; note: string } }
+
+export type VisibleStatus = ScorecardStatus | "PARTIAL";
+export interface Change { points: string; percent: string | null; direction: "IMPROVING" | "DECLINING" | "STEADY"; warnings: string[] }
+export interface HistoryPoint extends Omit<PerformanceItem, "status"> {
+  status: ScorecardStatus;
+  previous: { resultId: string; period: { from: string; to: string }; score: ScoreShown | null } | null;
+  gapBefore: { from: string; to: string } | null; comparable: boolean; notComparableBecause: string[]; change: Change | null;
+  changes: { kind: string; text: string }[];
+  kpis: { kpi: string; name: string; target: string | null; actual: string | null; achievementPercent: string | null; weight: string }[];
+}
+export interface KpiTrend { kpi: string; name: string; unit: string; points: { period: string; target: string | null; actual: string | null; achievementPercent: string | null; comparable: boolean; gapBefore: boolean; changed: boolean; kpiVersionId: string }[] }
+export interface History {
+  employee: { id: string; name: string | null; code: string | null; self: boolean };
+  series: { periodType: string; mode: string; points: HistoryPoint[]; kpiTrends: KpiTrend[] }[];
+  rules: { comparable: string; steady: string; missing: string };
+}
+export interface Revision {
+  resultId: string | null; runId: string; runSeq: number; kind: string; reason: string | null; causes: { kind: string; detail: string }[];
+  revision: number | null; current: boolean; superseded: boolean; failed: boolean; status: string; statusLabel: string;
+  score: ScoreShown | null; grade: GradeShown | null; calculatedAt: string; opened: boolean;
+}
+export interface Revisions { period: { type: string; from: string; to: string; mode: string }; items: Revision[]; note: string }
+export interface DirectoryRow extends Omit<PerformanceItem, "status"> {
+  status: VisibleStatus; employee: { id: string; name: string; code: string };
+  org: { company: string | null; department: string | null; designation: string | null; companyName: string | null; departmentName: string | null; designationName: string | null };
+}
+export interface Directory {
+  items: DirectoryRow[]; total: number; page: number; pageSize: number; pages: number;
+  period: { type: string; from: string; to: string; mode: string } | null;
+  byStatus: Record<string, number>; byGrade: Record<string, number>; note: string;
+}
+export interface DirectoryOptions {
+  companies: { id: string; name: string }[]; departments: { id: string; name: string }[]; designations: { id: string; name: string }[];
+  periods: { type: string; from: string; to: string; mode: string }[]; grades: { code: string; label: string }[]; statuses: { code: string; label: string }[];
+  canCompare: boolean; canSeeHistory: boolean;
+}
+export interface Comparison {
+  period: { type: string; from: string; to: string; mode: string };
+  employees: (PerformanceItem & { employee: { id: string; name: string; code: string }; segments: number })[];
+  kpis: { kpi: string; name: string; values: ({ target: string | null; actual: string | null; achievementPercent: string | null; points: string | null; maxPoints: string; weight: string; included: string } | null)[] }[];
+  warnings: string[]; note: string;
+}
+export const PARTIAL_LOOK = { variant: "outline" as const, short: "Partly in your scope" };
+export const PERIOD_LABEL: Record<string, string> = { DAILY: "Daily", WEEKLY: "Weekly", MONTHLY: "Monthly", QUARTERLY: "Quarterly", HALF_YEARLY: "Half-yearly", ANNUAL: "Annual", YTD: "Year to date", CUSTOM: "Custom" };

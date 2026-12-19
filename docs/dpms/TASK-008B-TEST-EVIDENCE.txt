@@ -1,0 +1,177 @@
+DPMS Task 08B — test evidence (19 Dec 2026)
+
+=== check:dpms-performance (Task 08B, incl. 5,000-employee scale run) ===
+
+1. History and trends (the employee's own)
+  ✓ Nadia's monthly history, oldest first: August to November
+  ✓ …each score is the stored one
+  ✓ …improving each month, the change in points from the stored unrounded scores
+  ✓ …with a percentage only where comparable, and the first month has none
+  ✓ a quarterly result is its own series, never mixed with months
+  ✓ KPI trend: target and actual per month
+  ✓ history shows no grade for results that aren't eligible for review
+
+2. Missing periods are missing, never zero; non-comparable periods say why
+  ✓ Omar: August, October, November (September was never calculated)
+  ✓ October: a gap before it, no change, and why
+  ✓ November: declining against October
+  ✓ Lena's November is on a new template version: not comparable, no change, the reason given
+  ✓ …and what changed: the template and the classes target
+  ✓ …the KPI trend marks the changed target as not comparable
+
+3. Multiple responsibilities
+  ✓ two responsibilities, with names, roles and allocations
+  ✓ …each with its KPIs and score
+  ✓ …and contributions (score × allocation) adding up to the stored score
+
+4. Lifecycle: joiners, leavers, transfers, designation changes, prorating
+  ✓ a joiner: assessed from the joining day, targets prorated and explained
+  ✓ a leaver (resigned): assessed to the last day, said plainly
+  ✓ a designation change: two segments, the change on the day, each with its original designation
+  ✓ a transfer, seen by the employee: Sales, then Marketing, as stored (not today's department)
+  ✓ …seen by the Marketing head: the Sales half hidden, and the transfer not described (it would reveal it)
+
+5. Automated insights: evidence, never judgement
+  ✓ improving against the comparable previous month, with both scores as evidence
+  ✓ KPIs met and below target, each with its achievement
+  ✓ Omar, November: declining
+  ✓ Riley: missing data and an incomplete assessment, no trend
+  ✓ Lena, November: no trend, because the previous month isn't comparable
+  ✓ the Marketing head's partial view of Taylor: KPI-level indicators only (no trend, no assessment status)
+  ✓ no indicator speaks of attitude, effort, conduct or motivation
+  ✓ each indicator is labelled as automated, not feedback or a review
+
+6. Calculation revisions
+  ✓ Alex's November: the failed attempt, revision 2 (current), revision 1 (superseded), newest first
+  ✓ …the failed attempt has no figures and can't be opened
+  ✓ …each revision keeps its own stored id, and opening the old one shows the old one
+  ✓ an employee doesn't see why staff recalculated (the reason); a manager does
+  ✓ Alex can't list Jordan's revisions (404), nor reach them through the manager route (no history permission: 404)
+  ✓ the Marketing head lists Taylor's revisions without any figures
+
+7. The scoped directory
+  ✓ an employee has no directory (403)
+  ✓ group management, November (latest month): every sample employee with a November result
+  ✓ …sorted by name, no rank or position field
+  ✓ …only the result eligible for review carries a grade, and the grade counts show only it
+  ✓ server-side pagination: 5, 5, 3 rows; 3 pages; no row twice
+  ✓ search by name or code
+  ✓ filters: department, designation (any segment), status, grade, coverage
+  ✓ a quarterly period and an earlier month are their own directory pages
+
+8. Managers and HR see only their scope, and partial periods stay partial
+  ✓ the Marketing head: Riley (wholly) and Taylor (only the Marketing half)
+  ✓ …Taylor's row has no score, grade or coverage; the counts show it as partial
+  ✓ …filtering by Sales (the hidden half) finds nobody, and by Marketing finds both
+  ✓ …status and coverage filters never match the partial row (they'd reveal its hidden result)
+  ✓ the Finance head: Nadia and Robin
+  ✓ the Inside Sales team manager: the team only (Alex, Jamie)
+  ✓ the company HR administrator: everyone in the first company, nobody from the second
+  ✓ the second company's administrator: Quinn only; filtering by the first company finds nobody
+  ✓ history across companies: refused as not found
+  ✓ the Marketing head's history of Taylor: one partial point, no score, no change, no trend
+  ✓ …and no KPI from the hidden Sales half in its trends
+  ✓ employees can't open others' history by URL (no history permission: 403); their own route only has theirs
+  ✓ an unknown or malformed employee id: not found
+
+9. Comparisons: comparable only, scoped, no rankings
+  ✓ two Finance results on the same template, period and policy: side by side, in the order asked
+  ✓ …with a warning when one is prorated or split, and no rank
+  ✓ different templates: refused, with the reason
+  ✓ different periods, an incomplete result, the same person: refused
+  ✓ the Marketing head can't compare a partly visible result (404)
+  ✓ an employee can't compare (403); the Finance head can compare Finance only
+
+10. Nothing incomplete, provisional or partial is shown as official
+  ✓ no response marks anything approved or official
+  ✓ grades appear only on eligible-for-review results
+
+11. At scale: 5,000 synthetic employees
+  ✓ the directory holds all 5,000 plus the 13 samples, 25 a page
+  ✓ filters at scale: one department, a search, a coverage band
+  ✓ a department head at scale sees only their department
+  ✓ a scorecard and a history open at scale
+  ✓ the directory's period query uses an index (5015 keys for 5015 results)
+  ⏱  {"directory_page1_group_median_ms":47,"directory_page1_group_max_ms":51,"directory_page150_group_median_ms":46,"directory_page150_group_max_ms":49,"directory_department_filter_group_median_ms":40,"directory_department_filter_group_max_ms":42,"directory_search_group_median_ms":34,"directory_search_group_max_ms":37,"directory_coverage_filter_group_median_ms":39,"directory_coverage_filter_group_max_ms":48,"directory_page1_department_head_median_ms":26,"directory_page1_department_head_max_ms":32,"scorecard_open_median_ms":21,"scorecard_open_max_ms":26,"history_open_median_ms":19,"history_open_max_ms":24}
+  PERF_JSON {"people":5000,"setupPeopleMs":60,"setupResultsMs":179,"directory_page1_group_median_ms":47,"directory_page1_group_max_ms":51,"directory_page150_group_median_ms":46,"directory_page150_group_max_ms":49,"directory_department_filter_group_median_ms":40,"directory_department_filter_group_max_ms":42,"directory_search_group_median_ms":34,"directory_search_group_max_ms":37,"directory_coverage_filter_group_median_ms":39,"directory_coverage_filter_group_max_ms":48,"directory_page1_department_head_median_ms":26,"directory_page1_department_head_max_ms":32,"scorecard_open_median_ms":21,"scorecard_open_max_ms":26,"history_open_median_ms":19,"history_open_max_ms":24,"periodQuery":{"index":true,"keys":5015,"docs":5015,"returned":5015},"pageBytes":20607,"rss":245}
+  ✓ a directory page is a small response (20 KB for 25 rows), never the whole population
+
+All 70 checks passed
+
+
+=== check:dpms-employee-scorecard (Task 08A, on the extended Task 08B fixture) ===
+
+1. My Performance: the employee's own scorecards, through the verified identity link
+  ✓ Alex sees three scorecards, newest first: December (live), November, October
+  ✓ November is the latest valid result (not the older revision, not the failed recalculation)
+  ✓ …every item is Alex's own
+  ✓ the DPMS menu offers My Performance (the Employee role holds perf.employee.view at SELF)
+  ✓ an employee without a verified identity link is told so, and sees nothing
+  ✓ a linked person whose role doesn't include their own performance is told so
+  ✓ …and can't open a scorecard of their own either (403)
+
+2. What each status may show: never an official grade
+  ✓ high performer, November: eligible for review; score and grade shown, the grade marked not approved
+  ✓ …with the grade's description from the policy's bands
+  ✓ October, calculated but not eligible: monitoring only, score shown, no grade
+  ✓ December, live: monitoring, no grade, labelled live
+  ✓ low performer: monitoring, the score shown as it is, no grade
+  ✓ incomplete: no score, no grade
+  ✓ provisional: the score, never a grade
+  ✓ blocked: no score, no grade
+  ✓ …although the stored low, provisional results have grades, none reaches the employee
+  ✓ the overview never shows a grade except for the eligible result
+
+3. Accuracy: exactly the stored result
+  ✓ each KPI's target, actual, points, maximum, weight and contribution are the stored values
+  ✓ achievement shown as a percentage of the stored ratio (107%, 108.33%, 75%)
+  ✓ target status follows achievement: met, met, below
+  ✓ the weighted contributions add up to the stored score (30 + 40 + 22.5 = 92.5)
+  ✓ assigned and measured KPI counts; weight with data
+  ✓ calculation date and data freshness come from the run and the result
+  ✓ each KPI has its name, category, description and measurement method from its exact version
+  ✓ …and an explanation, step by step
+  ✓ a lower-is-better KPI (response time 9.5 h against 4 h) scores below target
+
+4. Stored references, revisions, no switching, no recalculation
+  ✓ the scorecard cites its stored result, run, revision and KPI versions
+  ✓ an older revision still opens as it was, revision 1 of 2, and announces the newer one without switching
+  ✓ the failed recalculation is neither a revision nor openable
+  ✓ a newer KPI version doesn't change the scorecard: same version, same name, same figures
+  ✓ opening scorecards never calculates: no new result, run or plan
+
+5. Missing data, provisional and blocked views
+  ✓ incomplete: the KPI without data, and why
+  ✓ …the calculation's reasons and why it isn't eligible are given in words
+  ✓ provisional: the KPI's data quality says provisional
+  ✓ blocked: no plan, the reason, every day excluded with it
+
+6. Self-service is self only, and read-only
+  ✓ Alex opening Jordan's scorecard by its id: not found (404), like an id that doesn't exist
+  ✓ …and through the scoped route as well: an Employee role reaches only its own
+  ✓ each refused scorecard is recorded in the audit (4)
+  ✓ there is nothing to change: writing to a scorecard isn't a route (404)
+  ✓ an employee can't run, recalculate, approve or open calculations (403)
+  ✓ the scorecard says it is read-only and can't be approved by its subject
+  ✓ no source records, raw inputs, calculation steps or email addresses are sent
+
+7. A historical transfer, seen from one side
+  ✓ Taylor sees both halves of November and the whole score
+  ✓ the Marketing head (department scope) sees only the Marketing half
+  ✓ …and never the full-period score, grade, coverage, official eligibility or Sales contributions
+  ✓ …nor the Sales half's KPI versions or templates in the references
+  ✓ the Task 07 result endpoint redacts the same way now (a correction found here)
+  ✓ the Marketing head can't open people who were never in Marketing
+  ✓ …but sees Riley, who is in Marketing, in full
+
+8. Companies are isolated
+  ✓ the second company's administrator sees its people, never the first company's
+  ✓ …and the first company's department head never the second's
+  ✓ Quinn's scorecard is cut in the second company's time zone
+  ✓ Quinn's My Performance holds only Quinn's
+
+9. Restricted result references
+  ✓ a result of a run still running: not found, and not in My Performance
+  ✓ once Alex's identity link is removed, My Performance is empty and the scorecards are gone
+
+All 55 checks passed

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   ArrowLeft, Award, Building2, Calculator, ClipboardList, Database, FileCheck2, FileSignature, History, LayoutDashboard, RefreshCw, ShieldCheck,
-  SlidersHorizontal, Target, Users,
+  SlidersHorizontal, Target, Users, Users2,
 } from "lucide-react";
 import { ImpersonationBanner } from "@/components/shared/ImpersonationBanner";
 import { ThemeToggle } from "@/components/shared/ThemeToggle";
@@ -28,6 +28,7 @@ const ACCENT = { "--primary": "262 83% 58%", "--ring": "262 83% 58%" } as CSSPro
 const ALL_SECTIONS = [
   { href: "/dpms", label: "Overview", icon: LayoutDashboard, needs: "org.view" },
   { href: "/dpms/my-performance", label: "My Performance", icon: Award, needs: "perf.employee.view" },
+  { href: "/dpms/performance", label: "People performance", icon: Users2, needs: "perf.history.view" },
   { href: "/dpms/organization", label: "Organization", icon: Building2, needs: "org.view" },
   { href: "/dpms/employees", label: "Employees", icon: Users, needs: "org.view" },
   { href: "/dpms/sync", label: "HRMS sync", icon: RefreshCw, needs: "sync.view" },

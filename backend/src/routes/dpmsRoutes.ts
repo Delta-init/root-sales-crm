@@ -212,5 +212,13 @@ router.get("/calculations/audit", need("calc.audit"), calc.calcAuditH);
 router.get("/me/performance", view.myPerformanceH);
 router.get("/me/scorecards/:id", need("perf.employee.view"), view.myScorecardH);
 router.get("/scorecards/results/:id", need("perf.employee.view"), view.scorecardH);
+// Task 08B: history, revisions, the scoped directory and comparisons. Each service checks scope per result.
+router.get("/me/history", need("perf.employee.view"), view.myHistoryH);
+router.get("/me/scorecards/:id/revisions", need("perf.employee.view"), view.myRevisionsH);
+router.get("/performance/directory", need("perf.employee.view"), view.directoryH);
+router.get("/performance/options", need("perf.employee.view"), view.directoryOptionsH);
+router.get("/performance/employees/:id/history", view.historyH);
+router.get("/performance/results/:id/revisions", view.revisionsH);
+router.get("/performance/compare", need("perf.compare"), view.compareH);
 
 export default router;

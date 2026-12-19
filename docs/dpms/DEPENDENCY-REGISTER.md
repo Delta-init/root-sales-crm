@@ -1,6 +1,6 @@
 # DPMS technical dependency register
 
-**Status at Task 08A delivery (19 Dec 2026).** Two items are resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes, and **DEP-33 (assignments, overrides and weights)**, closed at the Task 07 review with the evidence supplied. Every other item is **open**. Task 08A adds DEP-39 and DEP-40. Task 05 added DEP-32 to DEP-35; Task 06 added DEP-36; Task 07 adds DEP-37 and DEP-38. Progress is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
+**Status at Task 08B delivery (19 Dec 2026).** Two items are resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes, and **DEP-33 (assignments, overrides and weights)**, closed at the Task 07 review with the evidence supplied. Every other item is **open**. Task 08A adds DEP-39 and DEP-40; Task 08B adds DEP-41. Task 05 added DEP-32 to DEP-35; Task 06 added DEP-36; Task 07 adds DEP-37 and DEP-38. Progress is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
 
 **Severity:**
 - **Blocker:** must be resolved before official KPI calculations or production use.
@@ -84,9 +84,15 @@
 | DEP-38 | **Per-company period days** | A run cuts its period in the group policy's time zone and pins it; every day-based decision of the run uses that zone. A company whose policy sets another zone (DEP-13) is calculated on the group's days. Task 06's plan resolver still decides "today" and "has the period ended" (freezing) by Dubai's day (`scorecard/common.ts`, `scorecard/plans.ts`). | For a company outside the group's time zone, a period's first and last days can differ by a few hours from its local days. | DPMS (Root) | Medium | Official results for a company in another time zone |
 | DEP-39 | **Grading a period that spans several policy versions** | A period whose days fall under more than one policy version is graded by the policy in force on the period's last day (`POLICY_AT_PERIOD_END`), recorded on the result (`grading`) with every version involved. Such a result carries a limitation and an official blocker until management approves the rule. | Results in a period where a policy changed can't be eligible for official review. | Management (policy owner) | Medium | Official results across a policy change |
 | DEP-40 | **Employee photos** | The scorecard has a place for an authorized photo; HRMS doesn't share photos with DPMS, so initials are shown. | Scorecards show initials, not photos. | HRMS owner, then DPMS | Low | Scorecard header |
+| DEP-41 | **When two periods count as comparable** | History, trends, insights and comparisons treat two results as comparable only with the same kind of period, template versions, policy and score range (and, in history, adjacent periods). Any template revision, even a small target change, makes periods non-comparable, so no change is shown across it. | Fewer trends across template revisions. Management may prefer a looser rule (for example, same template code, with a warning). | Management (policy owner) | Low | Trends across template revisions |
 
 ### Progress notes (items still open)
 
+- **Task 08B (Performance History, Management Views and Advanced Features).** No dependency closes. DEP-41 is added.
+  - **DEP-06, DEP-36, DEP-37:** unchanged. History, the directory and comparisons show synthetic results only; no real person has a published plan or result, and no worker runs.
+  - **DEP-38:** unchanged (implementation done; production verification open). The directory and history use each result's stored time zone and organization.
+  - **DEP-39:** unchanged. A result spanning policy versions isn't comparable with its neighbours (different policies), and the reason says so.
+  - **DEP-40:** unchanged (initials, not photos, in the directory and scorecards).
 - **Task 08A (Employee Scorecard and Self-Service), with the Task 07 corrections.** DEP-33 closes. DEP-39 and DEP-40 are added.
   - **DEP-33:** **closed** at the Task 07 review, with the evidence supplied there (`check:dpms-calc` sections 1–3).
   - **DEP-38, per-company period days:** resolved at implementation level. Each employee's period is cut in their company's own time zone (from the snapshot), used for plan resolution, freezing and the period-end decision; a group-level result counts its period as ended only once it has ended in every company's zone. Checked in `check:dpms-calc` section A1. **Kept open** for production verification: no real company in another zone has been calculated.

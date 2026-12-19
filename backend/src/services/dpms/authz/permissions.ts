@@ -27,6 +27,9 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "sync.view", label: "View HRMS sync status", module: "Sync", live: true, scopes: ["GROUP"] },
   { key: "sync.run", label: "Run the HRMS sync", module: "Sync", live: true, scopes: ["GROUP"] },
   { key: "perf.employee.view", label: "View employee scorecards (SELF: one's own, by a verified identity link)", module: "Performance", live: true, scopes: ALL },
+  // Task 08B: history and comparison are separate from viewing a scorecard.
+  { key: "perf.history.view", label: "View other employees' performance history and calculation revisions", module: "Performance", live: true, scopes: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "perf.compare", label: "Compare employees' results (comparable ones only; no rankings)", module: "Performance", live: true, scopes: ["TEAM", "DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "perf.team.view", label: "View team performance", module: "Performance", live: false, scopes: UNITS },
   { key: "perf.department.view", label: "View department performance", module: "Performance", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "perf.company.view", label: "View company performance", module: "Performance", live: false, scopes: ["COMPANY", "GROUP"] },
@@ -107,12 +110,12 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "group_management", name: "Group Management", description: "Sees every company's organization and performance; exports; reviews and publishes KPI definitions.",
-    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view", "kpi.view", "kpi.test", "kpi.review", "kpi.publish", "kpi.retire", "kpi.history", "kpi.audit", "approval.view", "approval.record", "approval.verify", "template.view", "template.review", "template.publish", "template.history", "assignment.view", "assignment.approve", "override.approve", "plan.view", "calc.view", "calc.history", "calc.audit"],
+    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view", "kpi.view", "kpi.test", "kpi.review", "kpi.publish", "kpi.retire", "kpi.history", "kpi.audit", "approval.view", "approval.record", "approval.verify", "template.view", "template.review", "template.publish", "template.history", "assignment.view", "assignment.approve", "override.approve", "plan.view", "calc.view", "calc.history", "calc.audit", "perf.history.view", "perf.compare"],
     scopes: ["GROUP"],
   },
   {
     key: "company_admin", name: "Company Administrator", description: "Runs DPMS for one company: its people, policies, assignments and access.",
-    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "policy.view", "policy.manage", "assignment.manage", "report.export", "audit.view", "security.manage", "datasource.view", "data.view", "data.approve", "approval.view", "approval.record", "template.view", "template.history", "assignment.view", "assignment.assign", "assignment.approve", "override.manage", "override.approve", "plan.view", "calc.view", "calc.run", "calc.cancel", "calc.recalculate", "calc.history", "calc.audit"],
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "policy.view", "policy.manage", "assignment.manage", "report.export", "audit.view", "security.manage", "datasource.view", "data.view", "data.approve", "approval.view", "approval.record", "template.view", "template.history", "assignment.view", "assignment.assign", "assignment.approve", "override.manage", "override.approve", "plan.view", "calc.view", "calc.run", "calc.cancel", "calc.recalculate", "calc.history", "calc.audit", "perf.history.view", "perf.compare"],
     scopes: ["COMPANY"],
   },
   {
@@ -122,17 +125,17 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "hr_admin", name: "HR Administrator", description: "Organization records, assignments and HR exports.",
-    permissions: ["org.view", "perf.employee.view", "assignment.manage", "report.export", "datasource.view", "mapping.manage", "template.view", "assignment.view", "assignment.assign", "override.manage", "plan.view", "calc.view"],
+    permissions: ["org.view", "perf.employee.view", "assignment.manage", "report.export", "datasource.view", "mapping.manage", "template.view", "assignment.view", "assignment.assign", "override.manage", "plan.view", "calc.view", "perf.history.view", "perf.compare"],
     scopes: ["DEPARTMENT", "COMPANY", "GROUP"],
   },
   {
     key: "department_hod", name: "Department HOD", description: "Their department's people and performance; reviews assessments.",
-    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "assessment.review", "kpi.view", "kpi.test", "kpi.history", "template.view", "assignment.view", "plan.view", "calc.view", "calc.history"],
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "assessment.review", "kpi.view", "kpi.test", "kpi.history", "template.view", "assignment.view", "plan.view", "calc.view", "calc.history", "perf.history.view", "perf.compare"],
     scopes: ["DEPARTMENT"],
   },
   {
     key: "team_manager", name: "Team Manager", description: "Their team's people and performance; submits assessments.",
-    permissions: ["org.view", "perf.employee.view", "perf.team.view", "assessment.submit"],
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "assessment.submit", "perf.history.view"],
     scopes: ["TEAM"],
   },
   {
@@ -152,7 +155,7 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "auditor", name: "Auditor", description: "Reads audit records and organization data; changes nothing.",
-    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view", "kpi.view", "kpi.history", "kpi.audit", "approval.view", "template.view", "template.history", "assignment.view", "plan.view", "calc.view", "calc.history", "calc.audit"],
+    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view", "kpi.view", "kpi.history", "kpi.audit", "approval.view", "template.view", "template.history", "assignment.view", "plan.view", "calc.view", "calc.history", "calc.audit", "perf.history.view"],
     scopes: ["COMPANY", "GROUP"],
   },
 ];

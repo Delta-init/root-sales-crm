@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { Award, ChevronRight, Link2Off, Lock, Radio } from "lucide-react";
+import { Award, ChevronRight, Link2Off, Lock, Radio, TrendingUp } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState, Notice, PageHeader, QueryState } from "@/components/dpms/parts";
 import { get, when } from "@/components/dpms/api";
@@ -26,7 +26,10 @@ export default function MyPerformancePage() {
       {d && d.state === "NO_RESULTS" && <EmptyState title="No scorecards yet">{d.message}</EmptyState>}
       {d && d.state === "OK" && (
         <>
-          <p className="text-sm text-muted-foreground">Signed in as <span className="font-medium text-foreground">{d.identity.employee?.name}</span>. You see only your own scorecards.</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">Signed in as <span className="font-medium text-foreground">{d.identity.employee?.name}</span>. You see only your own scorecards.</p>
+            <Link href="/dpms/my-performance/history" className="inline-flex items-center gap-1 text-sm text-primary hover:underline"><TrendingUp className="h-4 w-4" />History and trends</Link>
+          </div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {d.items.map((it) => <PeriodCard key={it.resultId} it={it} />)}
           </div>
