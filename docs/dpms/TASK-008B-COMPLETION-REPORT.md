@@ -35,7 +35,7 @@ For Task 08A see [TASK-008A-COMPLETION-REPORT.md](TASK-008A-COMPLETION-REPORT.md
   - New `check:dpms-performance`: **70/70**, including the scale run.
   - `check:dpms-employee-scorecard` (08A): **55/55** on the extended fixture.
   - `check:dpms-calc`: 122/122.
-  - Full regression: running at commit time; see [Regression](#regression).
+  - Full regression: 41 of 43 suites pass (3,605 of 3,608 checks). The two failures are the known DEP-09 commission suites.
 
 Nothing was deployed and nothing connects to production. No real result was published, and no worker or schedule was enabled. All demonstration data is synthetic.
 
@@ -254,7 +254,15 @@ See [TASK-008B-PERFORMANCE-RESULTS.md](TASK-008B-PERFORMANCE-RESULTS.md).
 
 ## Regression
 
-The full regression (all 43 isolated suites) was still running when this was committed. Its results follow in a separate docs commit, as [TASK-008B-REGRESSION-SUMMARY.txt](TASK-008B-REGRESSION-SUMMARY.txt).
+All 43 isolated suites were run: **41 pass, 3,605 of 3,608 checks**. Every DPMS suite passes, including 08A and 08B.
+
+The only failures are the two known pre-DPMS commission suites (DEP-09), unchanged since Task 05:
+- `commission-engine` 165/167
+- `crm-commission` 41/42
+
+In the full run, `dpms-performance` failed one check because it compared the *order* of keys in a count object, which MongoDB doesn't guarantee. That was a test flaw; the counts were right. The check now compares the counts regardless of order, and the suite was rerun: 70/70.
+
+Details: [TASK-008B-REGRESSION-SUMMARY.txt](TASK-008B-REGRESSION-SUMMARY.txt).
 
 ## Limitations and open items
 
@@ -267,4 +275,4 @@ The full regression (all 43 isolated suites) was still running when this was com
 
 ## Commit
 
-Committed and pushed to `main` on instruction. The follow-up docs commit adding the regression results records the commit id here.
+`b3db5c8` on `main` (pushed): "DPMS Task 08B: performance history, management views and insights", 56 files. A follow-up commit adds the regression results and the order-independent count check.

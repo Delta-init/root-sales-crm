@@ -5,7 +5,7 @@ Task 08 was delivered in two parts:
 | Part | Brief | Completion report | Commit |
 |---|---|---|---|
 | **08A**: employee scorecard and self-service, with the Task 07 corrections | [TASK-008A.md](TASK-008A.md) | [TASK-008A-COMPLETION-REPORT.md](TASK-008A-COMPLETION-REPORT.md), [TASK-007-CORRECTION-REPORT.md](TASK-007-CORRECTION-REPORT.md) | `2063466`, `c5bed3e` |
-| **08B**: history, responsibilities, lifecycle, manager and HR views, comparison, insights | [TASK-008B.md](TASK-008B.md) | [TASK-008B-COMPLETION-REPORT.md](TASK-008B-COMPLETION-REPORT.md) (consolidated report for Task 08) | see that report |
+| **08B**: history, responsibilities, lifecycle, manager and HR views, comparison, insights | [TASK-008B.md](TASK-008B.md) | [TASK-008B-COMPLETION-REPORT.md](TASK-008B-COMPLETION-REPORT.md) (consolidated report for Task 08) | `b3db5c8` (+ follow-up docs commit) |
 
 ## What Task 08 delivers, end to end
 

@@ -154,7 +154,7 @@ step("8. Managers and HR see only their scope, and partial periods stay partial"
 const names = (d: { items: { employee: { name: string } }[] }) => d.items.map((i) => i.employee.name);
 const mk = (await call("mkthod", "/performance/directory")).data;
 eq("the Marketing head: Riley (wholly) and Taylor (only the Marketing half)", [names(mk), mk.items.map((i: { status: string }) => i.status)], [["Riley Sample", "Taylor Sample"], ["INCOMPLETE", "PARTIAL"]]);
-eq("…Taylor's row has no score, grade or coverage; the counts show it as partial", [mk.items[1].score, mk.items[1].grade, mk.items[1].coverage, mk.byStatus], [null, null, null, { INCOMPLETE: 1, PARTIAL: 1 }]);
+eq("…Taylor's row has no score, grade or coverage; the counts show it as partial", [mk.items[1].score, mk.items[1].grade, mk.items[1].coverage, Object.entries(mk.byStatus).sort()], [null, null, null, [["INCOMPLETE", 1], ["PARTIAL", 1]]]);
 eq("…filtering by Sales (the hidden half) finds nobody, and by Marketing finds both", [(await call("mkthod", `/performance/directory?department=${did("Sales")}`)).data.total, (await call("mkthod", `/performance/directory?department=${did("Marketing")}`)).data.total], [0, 2]);
 eq("…status and coverage filters never match the partial row (they'd reveal its hidden result)", [(await call("mkthod", "/performance/directory?status=MONITORING")).data.total, (await call("mkthod", "/performance/directory?coverageMin=0")).data.total], [0, 1]);
 eq("the Finance head: Nadia and Robin", names((await call("finhod", "/performance/directory")).data), ["Nadia Sample", "Robin Sample"]);
