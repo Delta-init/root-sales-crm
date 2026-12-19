@@ -27,6 +27,7 @@ const ACCENT = { "--primary": "262 83% 58%", "--ring": "262 83% 58%" } as CSSPro
 /** Each section shows for the permission its API needs. Hiding is courtesy; the API refuses regardless. */
 const ALL_SECTIONS = [
   { href: "/dpms", label: "Overview", icon: LayoutDashboard, needs: "org.view" },
+  { href: "/dpms/my-performance", label: "My Performance", icon: Award, needs: "perf.employee.view" },
   { href: "/dpms/organization", label: "Organization", icon: Building2, needs: "org.view" },
   { href: "/dpms/employees", label: "Employees", icon: Users, needs: "org.view" },
   { href: "/dpms/sync", label: "HRMS sync", icon: RefreshCw, needs: "sync.view" },

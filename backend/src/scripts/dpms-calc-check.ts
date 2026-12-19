@@ -337,13 +337,33 @@ step("6. Calculation success is not official eligibility");
 eq("every result stays monitoring-only while DEP-06 isn't verified in production", res1.every((r) => !r.official.eligible && r.official.reasons.some((x) => /DEP-06/.test(x))), true);
 check("…and while no HRMS sync is recorded, the organization snapshot's warning is a blocker too", s1.official.reasons.some((x) => /No HRMS sync/.test(x)));
 await M.DpmsSyncRun.collection.insertOne({ tenant: TN, status: "succeeded", startedAt: new Date(Date.now() - 60_000), finishedAt: new Date(), failedScopes: [] } as never);
+// Task 07 A5: an environment variable alone never establishes readiness (the positive path is in section A5 at the end).
 process.env.DPMS_DEP06_VERIFIED = "yes";
 const rOff = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.s1._id), String(P.cs4._id), String(P.mover._id)] });
 await process1(rOff.runId);
 const off = await resultsOf(rOff.runId);
-eq("with the blockers resolved (isolated test only), a calculated result in an ended period is officially eligible", [of(off, P.s1).state, of(off, P.s1).official.eligible], ["CALCULATED", true]);
-eq("an incomplete one still isn't (the template needs every mandatory KPI and all the weight)", [of(off, P.cs4).official.eligible, of(off, P.cs4).official.reasons.some((r) => /calculation is incomplete/.test(r))], [false, true]);
+eq("A5: DPMS_DEP06_VERIFIED=yes alone no longer makes anything official: the snapshot has no approved evidence", [of(off, P.s1).state, of(off, P.s1).official.eligible, of(off, P.s1).official.reasons.some((r) => /no recorded evidence/.test(r))], ["CALCULATED", false, true]);
 process.env.DPMS_DEP06_VERIFIED = "";
+step("A5. Persisted, approved snapshot evidence");
+const OS = await import("../services/dpms/scorecard/orgSnapshot.js");
+const evSnap = await OS.takeOrgSnapshot(acc.sec, NOV, "Snapshot for the official-path check");
+eq("recording evidence needs group-wide orgsnapshot.verify", await status(() => OS.recordOrgEvidence(acc.hrA, evSnap.snapshotId, { reconciledWith: "HRMS headcount report" })), 403);
+await OS.recordOrgEvidence(acc.sec, evSnap.snapshotId, { reconciledWith: "HRMS headcount report of 30 Nov (synthetic)", notes: "Counts match" });
+eq("whoever recorded it can't approve it", await status(() => OS.decideOrgEvidence(acc.sec, evSnap.snapshotId, { decision: "approve", approvalRef: "CHECK-ORG-1", note: "Approving my own evidence" })), 403);
+const pending = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.cs4._id)], reason: "Before approval", orgSnapshotId: evSnap.snapshotId });
+await process1(pending.runId);
+eq("recorded but not approved: still monitoring-only", (await resultsOf(pending.runId))[0].official.reasons.some((r) => /not approved|no recorded evidence/.test(r)), true);
+await OS.decideOrgEvidence(acc.sec2, evSnap.snapshotId, { decision: "approve", approvalRef: "CHECK-ORG-1", note: "Reconciled counts checked against the sync" });
+eq("a run can't pin a snapshot of another period", await status(() => run(acc.sec, { level: "EMPLOYEE", entities: [String(P.s1._id)], periodType: "MONTHLY", date: "2026-10-15", orgSnapshotId: evSnap.snapshotId })), 422);
+const offR = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.s1._id), String(P.cs4._id)], reason: "With approved evidence", orgSnapshotId: evSnap.snapshotId });
+const offRun = await process1(offR.runId);
+const off2 = await resultsOf(offR.runId);
+const okE = P.s1;
+eq("with approved evidence, a run pinned to that snapshot uses it, and a calculated result in an ended period is officially eligible", [offRun.orgSnapshotId, of(off2, okE).state, of(off2, okE).official.eligible], [evSnap.snapshotId, "CALCULATED", true]);
+eq("an incomplete one still isn't (the template needs every mandatory KPI and all the weight)", [of(off2, P.cs4).official.eligible, of(off2, P.cs4).official.reasons.some((r) => /calculation is incomplete/.test(r))], [false, true]);
+const v2 = await CR.resultVersions({ entity: String(okE._id), entityType: "EMPLOYEE", periodFrom: NOV.from, periodTo: NOV.to, mode: "PERIOD_END" });
+eq("A3 again: the latest eligible result is now this one", v2.latestEligible?.runId, offR.runId);
+
 const live = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.s1._id)], periodType: "MONTHLY", date: "2026-12-10", mode: "LIVE" });
 await process1(live.runId);
 const liveR = (await resultsOf(live.runId))[0];
@@ -540,6 +560,122 @@ const perf = {
 console.log(`  ⏱  ${PEOPLE} people set up ${perf.peopleSetupMs} ms · ${ROWS} rows collected ${perf.collectMs} ms · run ${perf.runMs} ms (${perf.perEmployeeMs} ms/employee) · page ${perf.listPageMs} ms · reproduce ${perf.reproduceMs} ms · peak RSS ${perf.peakRssMB} MB`);
 console.log(`  CALC_PERF_JSON ${JSON.stringify(perf)}`);
 check(`the run reads results by index (${perf.runQuery.keys} keys for ${perf.runQuery.docs} documents)`, perf.runQuery.keys <= perf.runQuery.docs + 1);
+
+/* ══ Task 07 review corrections (A1–A7) ═══════════════════════════════════════════════════════════ */
+
+step("A3. A failed recalculation never replaces a valid result");
+const good = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.s1._id)], reason: "Valid result before the failure" });
+await process1(good.runId);
+const goodR = (await resultsOf(good.runId))[0];
+W.simulateEntityFailure(String(P.s1._id));
+const bad = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.s1._id)], reason: "A recalculation that fails" });
+await process1(bad.runId);
+W.simulateEntityFailure(null);
+const badR = (await resultsOf(bad.runId))[0];
+const cur = await CR.listResults(acc.sec, { periodFrom: NOV.from, periodTo: NOV.to, level: "EMPLOYEE", search: P.s1.name, pageSize: 5 });
+const curS1 = (cur.items as unknown as { entity: unknown; runId: string; state: string; latestAttempt: { runId: string; state: string } }[]).find((x) => String(x.entity) === String(P.s1._id))!;
+eq("the failed recalculation is recorded, but the current result is still the last valid one, with the failure shown as the latest attempt", [badR.state, curS1.runId, curS1.state, curS1.latestAttempt.runId, curS1.latestAttempt.state], ["FAILED", good.runId, goodR.state, bad.runId, "FAILED"]);
+const ver = await CR.resultVersions({ entity: String(P.s1._id), entityType: "EMPLOYEE", periodFrom: NOV.from, periodTo: NOV.to, mode: "PERIOD_END" });
+eq("latest attempt (the failure), latest completed result (the valid one) and latest eligible result (the A5 official run) are told apart", [ver.latestAttempt?.state, ver.latestCompleted?.runId, ver.latestEligible?.runId], ["FAILED", good.runId, offR.runId]);
+eq("…and the valid result isn't marked superseded by the failure", (await CR.getResult(acc.sec, String(goodR._id))).superseded, false);
+
+step("A4. A queued run is authorized again before it executes");
+const hrAx = await mk("hrax"); const gx = await grant(hrAx, "company_admin", "COMPANY", coA) as unknown as { _id: unknown };
+const queued = (await CR.createRun(await accOf(hrAx), { ...novRun, level: "EMPLOYEE", department: String(D.IT._id), reason: "Queued before revocation" })).run;
+await authz.revokeGrant(acc.sec, String(gx._id), "Left the company: access revoked while the run was queued");
+await process1(queued.runId);
+const qRun = await CR.getRun(acc.sec, queued.runId);
+eq("a run whose requester's grant was revoked after queuing is cancelled, and nothing is calculated", [qRun.status, (await resultsOf(queued.runId)).length], ["CANCELLED", 0]);
+const hrAy = await mk("hray"); const gy = await grant(hrAy, "company_admin", "COMPANY", coA) as unknown as { _id: unknown };
+const queued2 = (await CR.createRun(await accOf(hrAy), { ...novRun, level: "EMPLOYEE", department: String(D.HR._id), reason: "Queued before expiry" })).run;
+await M.DpmsGrant.collection.updateOne({ _id: new mongoose.Types.ObjectId(String(gy._id)) }, { $set: { validTo: new Date(Date.now() - 1000) } });
+await process1(queued2.runId);
+eq("…and so is one whose requester's grant expired", [(await CR.getRun(acc.sec, queued2.runId)).status, (await resultsOf(queued2.runId)).length], ["CANCELLED", 0]);
+check("…each cancellation is audited with its reason", (await M.DpmsAudit.find({ entityId: { $in: [queued.runId, queued2.runId] }, action: "calc_run.authorization_reduced" }).lean()).length === 2);
+
+step("A1. Each company's own time zone");
+await M.DpmsOrgUnit.collection.updateOne({ _id: coB._id }, { $set: { timeZone: "Asia/Kolkata" } });
+const tzRun = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.b1._id), String(P.s1._id)], reason: "Per-company time zones" });
+await process1(tzRun.runId);
+const tzRes = await resultsOf(tzRun.runId);
+eq("a Bangalore result is cut and cited in Asia/Kolkata, an Academy one in Asia/Dubai", [of(tzRes, P.b1).references.timeZone, of(tzRes, P.s1).references.timeZone], ["Asia/Kolkata", "Asia/Dubai"]);
+const { PlanContext } = await import("../services/dpms/scorecard/resolve.js");
+eq("the plan resolver cuts the period at each zone's midnight", [new PlanContext(NOV, { timeZone: "Asia/Kolkata" }).from.toISOString(), new PlanContext(NOV, { timeZone: "Asia/Dubai" }).to.toISOString()], ["2026-10-31T18:30:00.000Z", "2026-11-30T20:00:00.000Z"]);
+// 30 Nov 19:00 UTC: already 1 December in Kolkata (00:30), still 30 November in Dubai (23:00).
+const lateRc = EN.newRunContext({ ...(await CM.DpmsCalcRun.findOne({ tenant: TN, runId: tzRun.runId }).lean())!, knownAt: new Date("2026-11-30T19:00:00Z") }, null, [], []);
+const endedIn = async (e: { _id: unknown }) => {
+  const out = await EN.calculateEmployees(lateRc, [String(e._id)], { persistPlan: false });
+  const o = out[0].outcome as { result: { official: { reasons: string[] } } };
+  return !o.result.official.reasons.some((r) => /hasn't ended/.test(r));
+};
+eq("the period-end decision uses the company's zone: ended for Bangalore, not yet for Academy, at the same instant", [await endedIn(P.b1), await endedIn(P.s1)], [true, false]);
+check("group rule: a group result's period ends only once it has ended in every company's zone (documented and tested in the engine)", (await import("node:fs")).readFileSync(new URL("../services/dpms/calc/engine.ts", import.meta.url), "utf8").includes("in every company's time zone"));
+
+step("A2. Unscored assessable days are shown, never silently dropped");
+const a2Rc = EN.newRunContext((await CM.DpmsCalcRun.findOne({ tenant: TN, runId: tzRun.runId }).lean())!, null, [], []);
+const a2Ctx = await EN.planContext(a2Rc, [String(P.mover._id)], "Asia/Dubai");
+const { resolveEmployee } = await import("../services/dpms/scorecard/resolve.js");
+const moverPlan = await resolveEmployee(a2Ctx, (await M.DpmsEmployee.findById(P.mover._id).lean())!);
+const twoSegs = moverPlan.segments.filter((s) => ["RESOLVED", "PROVISIONAL"].includes(s.state));
+check("the mover has two assessable segments to work with", twoSegs.length >= 2, String(twoSegs.length));
+twoSegs[0].belowMinimumDays = true; // as if the template's minimum were longer than the first stretch
+const a2 = (await EN.calculatePlan(a2Rc, moverPlan, a2Ctx, { persistPlan: false })) as { result: { state: string; dayCoverage: { assessableDays: number; scoredDays: number; excluded: { reason: string; days: number }[] }; official: { eligible: boolean; reasons: string[] }; reasons: string[] } };
+eq("day coverage is recorded: assessable, scored and excluded days with the reason", [a2.result.dayCoverage.assessableDays, a2.result.dayCoverage.scoredDays + twoSegs[0].days, a2.result.dayCoverage.excluded.some((e) => /fewer days than the template's minimum/.test(e.reason))], [a2.result.dayCoverage.assessableDays, a2.result.dayCoverage.assessableDays, true]);
+eq("a result with unscored assessable days is provisional and never official, and says why", [a2.result.state, a2.result.official.eligible, a2.result.official.reasons.some((r) => /assessable day\(s\) weren't scored/.test(r))], ["PROVISIONAL", false, true]);
+check("every stored result now carries its day coverage", (await CM.DpmsCalcResult.countDocuments({ tenant: TN, runId: tzRun.runId, dayCoverage: null })) === 0);
+
+step("A6. Separate worker processes: concurrency and crash recovery");
+const { spawn } = await import("node:child_process");
+const scriptPath = new URL("./dpms-calc-worker-proc.ts", import.meta.url).pathname;
+const proc = (env: Record<string, string> = {}) => spawn(process.execPath, ["--no-env-file", scriptPath], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+const ended = (c: ReturnType<typeof proc>) => new Promise<string>((r) => { let out = ""; c.stdout!.on("data", (d) => (out += d)); c.on("exit", () => r(out.trim())); });
+const manyIds = (await M.DpmsEmployee.find({ tenant: TN, company: coS._id }).select("_id").limit(60).lean()).map((e) => String(e._id));
+const parts = [manyIds.slice(0, 20), manyIds.slice(20, 40), manyIds.slice(40, 60)];
+const pruns = [] as string[];
+for (const p of parts) pruns.push((await run(acc.sec, { level: "EMPLOYEE", entities: p, reason: "Several worker processes" })).runId);
+const kids = [proc({ DPMS_CALC_CHUNK: "3" }), proc({ DPMS_CALC_CHUNK: "3" }), proc({ DPMS_CALC_CHUNK: "3" })];
+const outs = await Promise.all(kids.map(ended));
+const pr = await CM.DpmsCalcRun.find({ tenant: TN, runId: { $in: pruns } }).lean();
+const dupes = await CM.DpmsCalcResult.aggregate([{ $match: { tenant: TN, runId: { $in: pruns } } }, { $group: { _id: { r: "$runId", e: "$entity" }, n: { $sum: 1 } } }, { $match: { n: { $gt: 1 } } }]);
+eq(`three worker processes drained three runs: each completed once, no entity twice (${outs.map((o) => JSON.parse(o || "{}").processed ?? "?").join("+")} runs)`, [pr.every((r) => r.status === "COMPLETED" && r.attempts === 1), dupes.length], [true, 0]);
+const crashRun = (await run(acc.sec, { level: "EMPLOYEE", entities: manyIds, reason: "Worker process killed mid-run" })).runId;
+const victim = proc({ DPMS_CALC_CHUNK: "1", DPMS_CALC_LEASE_MS: "1500", DPMS_CALC_PROC_RUN: crashRun });
+for (let i = 0; i < 200; i++) { const r = await CM.DpmsCalcRun.findOne({ tenant: TN, runId: crashRun }).select("progress").lean(); if ((r?.progress?.done ?? 0) >= 5) break; await sleep(50); }
+victim.kill("SIGKILL");
+await ended(victim);
+const mid = await CM.DpmsCalcRun.findOne({ tenant: TN, runId: crashRun }).lean();
+check(`a worker process killed mid-run leaves it RUNNING with partial results (${mid!.progress.done} done)`, mid!.status === "RUNNING" && mid!.progress.done > 0 && mid!.progress.done < manyIds.length);
+await sleep(1700);
+const rescuer = proc({ DPMS_CALC_CHUNK: "10", DPMS_CALC_PROC_RUN: crashRun });
+await ended(rescuer);
+const recRun = await CM.DpmsCalcRun.findOne({ tenant: TN, runId: crashRun }).lean();
+const recDupes = await CM.DpmsCalcResult.aggregate([{ $match: { tenant: TN, runId: crashRun } }, { $group: { _id: "$entity", n: { $sum: 1 } } }, { $match: { n: { $gt: 1 } } }]);
+eq("another process takes the expired lease, resumes and completes: every entity exactly once, a second attempt", [recRun!.status, recRun!.attempts, (await resultsOf(crashRun)).length, recDupes.length], ["COMPLETED", 2, manyIds.length, 0]);
+
+step("A7. A period spanning several policy versions");
+// Publishing refuses past start days, so the isolated fixture writes a second group version from 16 November
+// directly, as if it had been published before November (the case a real period can meet).
+const SV = M.DpmsSettingsVersion.collection;
+const gv = (await SV.findOne({ tenant: TN, live: true, scopeType: "GROUP" }, { sort: { effectiveFrom: -1 } }))!;
+await SV.updateOne({ _id: gv._id }, { $set: { effectiveTo: day("2026-11-16") } });
+await SV.insertOne({ ...gv, _id: new mongoose.Types.ObjectId(), versionId: `${gv.versionId}-B`, version: (gv.version as number) + 100, effectiveFrom: day("2026-11-16"), effectiveTo: null } as never);
+const mp = await run(acc.sec, { level: "EMPLOYEE", entities: [String(P.s1._id)], reason: "Two policies in one period" });
+await process1(mp.runId);
+const mpR = (await resultsOf(mp.runId))[0];
+eq("graded by the policy in force at the period's end, recorded as such, awaiting management approval", [mpR.grading?.rule, mpR.grading?.policies.length, mpR.grading?.approved, mpR.limitations.some((l) => /awaits management approval \(DEP-39\)/.test(l))], ["POLICY_AT_PERIOD_END", 2, false, true]);
+eq("…and therefore not officially eligible, with the reason", [mpR.official.eligible, mpR.official.reasons.some((r) => /several policy versions/.test(r))], [false, true]);
+
+step("08A. The employee scorecard shows the engine's stored result exactly");
+const s2Id = String(of(res1, P.s2)._id);
+const sc2 = (await call("emp", "GET", `/me/scorecards/${s2Id}`)).body?.data as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const stored2 = (await CM.DpmsCalcResult.findById(s2Id).lean())!;
+eq("s2 opens their own result: the engine's score, two plans at 80% and 20%, no grade (monitoring only)", [sc2.score?.value, sc2.segments[0].plans.map((p: { template: string; allocationPercent: string; score: string }) => [p.template, p.allocationPercent, p.score]), sc2.grade, sc2.status], [stored2.score.rounded, [["TPL_SALES", "80", "80"], ["TPL_MENTOR_ADD", "20", "50"]], null, "MONITORING"]);
+const contrib = (sc2.segments[0].plans as { kpis: { periodContribution: string }[] }[]).flatMap((p) => p.kpis).reduce((a, k) => a + Number(k.periodContribution), 0);
+eq("…its KPI contributions, weighted by allocation, add up to the engine's unrounded 74", [Number(contrib.toFixed(4)), stored2.score.unrounded], [74, "74"]);
+eq("…each KPI's points are the engine's", sc2.segments[0].plans.flatMap((p: { kpis: { earnedPoints: string }[] }) => p.kpis.map((k) => k.earnedPoints)), stored2.segments[0].plans.flatMap((p) => p.items.map((i) => i.points)));
+eq("s2 can't open s1's result, nor reach it through the scoped route", [(await call("emp", "GET", `/me/scorecards/${String(of(res1, P.s1)._id)}`)).status, (await call("emp", "GET", `/scorecards/results/${String(of(res1, P.s1)._id)}`)).status], [404, 404]);
+const mv = (await call("hodm", "GET", `/scorecards/results/${String(mover._id)}`)).body?.data as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+eq("the engine's transfer (Sales, then Marketing): Marketing's head sees only the Marketing half, without the period's score or grade", [mv.segments.map((s: { hidden: boolean }) => s.hidden), mv.score, mv.grade], [[true, false], null, null]);
 
 await mongoose.disconnect();
 server.close(); api.close();

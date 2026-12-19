@@ -11,6 +11,19 @@ import { dataAudit, httpError, tenant, type DataEntity } from "../data/common.js
 import * as D from "../kpi/decimal.js";
 
 export const oidOf = (s: string | mongoose.Types.ObjectId) => new mongoose.Types.ObjectId(String(s));
+/**
+ * The instant a YYYY-MM-DD day starts in a time zone, and the day an instant falls on there (Task 07 A1: periods are
+ * cut in each company's own zone; Dubai is the default).
+ */
+export function startOfDayInZone(day: string, timeZone: string): Date {
+  const guess = Date.parse(`${day}T00:00:00Z`);
+  const offset = (t: number) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t;
+  };
+  return new Date(guess - offset(guess - offset(guess)));
+}
+export const dayInZone = (d: Date | null, timeZone: string) => (d ? new Intl.DateTimeFormat("en-CA", { timeZone }).format(d) : null);
 export const dayOf = (d: Date | null) => (d ? new Date(d.getTime() + 4 * 3_600_000).toISOString().slice(0, 10) : null);
 export const todayStart = () => new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai" }).format(new Date())}T00:00:00+04:00`);
 export const audit = (acc: Access | null, action: string, entity: DataEntity, id: string, before: Record<string, unknown> | null, after: Record<string, unknown> | null, reason = "", correlation = "") =>

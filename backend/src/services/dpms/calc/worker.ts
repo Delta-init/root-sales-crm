@@ -15,7 +15,7 @@ import { tenant } from "../data/common.js";
 import { audit } from "../scorecard/common.js";
 import { loadOrgSnapshot, takeOrgSnapshot } from "../scorecard/orgSnapshot.js";
 import { calculateEmployees, calculateUnits, newRunContext, type CalcDraft } from "./engine.js";
-import { createRun, globalBlockers, runPeriod } from "./runs.js";
+import { createRun, globalBlockers, revalidateRun, runPeriod } from "./runs.js";
 
 /** A positive whole number from the environment, or the default: a blank or bad value never means zero. */
 const envInt = (name: string, fallback: number, max: number) => { const n = Math.floor(Number(process.env[name])); return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback; };
@@ -87,17 +87,27 @@ export async function processNext(opts: { owner?: string; runId?: string } = {})
 
     // The organization is frozen once per run, on its first attempt; a resumed run reads the same snapshot.
     if (!run.orgSnapshotId) {
+      // No snapshot chosen: freeze a new one. It has no evidence, so its results stay monitoring-only (Task 07 A5).
       const snap = await takeOrgSnapshot(null, { from: run.periodFrom, to: run.periodTo }, `Calculation ${run.runId}`);
       await DpmsCalcRun.updateOne({ tenant: tenant(), runId: run.runId, orgSnapshotId: null }, { $set: { orgSnapshotId: snap.snapshotId } });
       run = { ...run, orgSnapshotId: (await DpmsCalcRun.findOne({ tenant: tenant(), runId: run.runId }).select("orgSnapshotId").lean())!.orgSnapshotId };
     }
     const snap = await loadOrgSnapshot(run.orgSnapshotId!);
     const rejected = snap.header.status !== "VALIDATED";
-    const rc = newRunContext(run, rejected ? null : snap, rejected ? snap.header.problems : [], globalBlockers(snap.header.warnings));
+    const rc = newRunContext(run, rejected ? null : snap, rejected ? snap.header.problems : [], await globalBlockers(snap.header.warnings, run.orgSnapshotId));
 
+    // Task 07 A4: authorize again now, before anything is calculated (grants may have been revoked or expired).
+    const auth = await revalidateRun(run);
+    if (auth.dropped.length) await audit(null, "calc_run.authorization_reduced", "calc_run", run.runId, { entities: run.entities.length }, { allowed: auth.ok.length, dropped: auth.dropped.length }, auth.reason, run.runId);
+    if (!auth.ok.length) {
+      await DpmsCalcRun.updateOne({ tenant: tenant(), runId: run.runId, "lease.owner": owner }, { $set: { cancelRequested: true, cancelReason: auth.reason, cancelledByEmail: "authorization check" } });
+      await finish({ ...run, cancelReason: auth.reason }, owner, "CANCELLED", { [auth.reason]: run.entities.length });
+      return run.runId;
+    }
+    const allowedNow = new Set(auth.ok);
     const done = new Set((await DpmsCalcResult.distinct("entity", { tenant: tenant(), runId: run.runId })).map(String));
-    const todo = run.entities.map(String).filter((e) => !done.has(e));
-    const skippedByReason: Record<string, number> = {};
+    const todo = run.entities.map(String).filter((e) => !done.has(e) && allowedNow.has(e));
+    const skippedByReason: Record<string, number> = auth.dropped.length ? { [auth.reason]: auth.dropped.length } : {};
     const size = run.level === "EMPLOYEE" ? CHUNK() : Math.max(1, Math.floor(CHUNK() / 10));
     let chunks = 0;
     for (let i = 0; i < todo.length; i += size) {

@@ -30,11 +30,11 @@ import {
   DpmsPlanAssignment, DpmsPlanOverride, DpmsTemplateVersion,
   type IDpmsPlanAssignment, type IDpmsPlanOverride, type IDpmsTemplateVersion,
 } from "../../../models/dpms/scorecardModels.js";
-import { startOfDubaiDay, tenant } from "../data/common.js";
+import { tenant } from "../data/common.js";
 import { resolveFor } from "../policy/service.js";
 import { targetProblems, type TargetConfig } from "../kpi/targets.js";
 import * as D from "../kpi/decimal.js";
-import { OrgAt, dayOf, oidOf } from "./common.js";
+import { OrgAt, dayInZone, oidOf, startOfDayInZone } from "./common.js";
 import { DEFAULT_PERIOD_RULES, DEFAULT_REQUIREMENTS, weightProblems } from "./templates.js";
 import { knownRules } from "./visibility.js";
 import type { OrgSnapshotData } from "./orgSnapshot.js";
@@ -50,7 +50,6 @@ export const OVERRIDE_ORDER = ["COMPANY", "DEPARTMENT", "TEAM", "EMPLOYEE"] as c
 const ACTIVE_STATUSES = new Set(["active", "probation", "confirmed"]);
 
 export interface Period { from: string; to: string }
-const endOf = (day: string) => new Date(startOfDubaiDay(day).getTime() + 86_400_000);
 
 /* ── Context: everything a batch of resolutions reads, loaded once ────────── */
 
@@ -72,13 +71,23 @@ export class PlanContext {
 
   /** A frozen organization snapshot (A3): when set, the organization and HRMS history come from it, never live. */
   readonly snapshot: OrgSnapshotData | null;
-  constructor(readonly period: Period, opts: { knownAt?: Date | null; orgSnapshot?: OrgSnapshotData | null } = {}) {
-    this.from = startOfDubaiDay(period.from);
-    this.to = endOf(period.to);
+  /** The time zone the period's days are cut in (Task 07 A1): the company's own; Dubai by default. */
+  readonly zone: string;
+  constructor(readonly period: Period, opts: { knownAt?: Date | null; orgSnapshot?: OrgSnapshotData | null; timeZone?: string | null } = {}) {
+    this.zone = opts.timeZone || "Asia/Dubai";
+    this.from = this.start(period.from);
+    this.to = this.start(period.to, 1);
     this.asOf = !!opts.knownAt;
     this.knownAt = opts.knownAt ?? new Date();
     this.snapshot = opts.orgSnapshot ?? null;
   }
+
+  /** The instant a day starts in this context's zone (plus whole days). */
+  start(day: string, plusDays = 0) { return startOfDayInZone(plusDays ? new Date(Date.parse(`${day}T00:00:00Z`) + plusDays * 86_400_000).toISOString().slice(0, 10) : day, this.zone); }
+  /** The day an instant falls on in this context's zone. */
+  day(d: Date | null) { return dayInZone(d, this.zone); }
+  /** The last day of an end-exclusive interval. */
+  lastDay(to: Date) { return dayInZone(new Date(to.getTime() - 1), this.zone)!; }
 
   /** Loads for the given employees (or units only, with an empty list). */
   async load(employeeIds: string[], extra: ExtraRecords = {}) {
@@ -220,7 +229,6 @@ function split(from: Date, to: Date, bounds: (Date | null | undefined)[]) {
   return out;
 }
 const days = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 86_400_000);
-const lastDay = (to: Date) => dayOf(new Date(to.getTime() - 86_400_000))!;
 function canonical(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(canonical);
   if (v instanceof Date) return v.toISOString();
@@ -295,7 +303,7 @@ async function planFor(ctx: PlanContext, rule: IDpmsPlanAssignment, o: OrgSlice,
   const reasons: string[] = [];
   const base = { role: rule.role, ruleVersionId: rule.versionId, level: rule.targetType, allocationPercent: allocation, templateCode: rule.templateCode, categories: [], items: [] };
   const tv = ctx.templateAt(rule.templateCode, from);
-  if (!tv) return { ...base, templateVersionId: null, templateName: "", state: "BLOCKED", reasons: [`Template ${rule.templateCode} has no published version in force on ${dayOf(from)}`] };
+  if (!tv) return { ...base, templateVersionId: null, templateName: "", state: "BLOCKED", reasons: [`Template ${rule.templateCode} has no published version in force on ${ctx.day(from)}`] };
   const result: ResolvedTemplatePlan = { ...base, templateVersionId: tv.versionId, templateName: tv.name, state: "RESOLVED", reasons };
   // Who the template is for.
   if (tv.departments.length && !(o.department && ctx.org.chain(o.department, from).some((u) => tv.departments.some((d) => String(d) === u)))) {
@@ -330,9 +338,9 @@ async function planFor(ctx: PlanContext, rule: IDpmsPlanAssignment, o: OrgSlice,
     // The plan splits where the KPI changes version (A2); each segment uses the version in force in it.
     const inForce = ctx.kpiAt(i.kpi, from);
     const k = inForce ?? pinned;
-    if (!inForce) { reasons.push(`${i.kpi}: no version is in force on ${dayOf(from)}`); result.state = "BLOCKED"; }
+    if (!inForce) { reasons.push(`${i.kpi}: no version is in force on ${ctx.day(from)}`); result.state = "BLOCKED"; }
     else if (inForce.versionId !== pinned.versionId) {
-      reasons.push(`${i.kpi}: ${inForce.versionId} is in force from ${dayOf(inForce.effectiveFrom)}, but ${tv.versionId} was approved against ${pinned.versionId}. Provisional until the template is published again against it.`);
+      reasons.push(`${i.kpi}: ${inForce.versionId} is in force from ${ctx.day(inForce.effectiveFrom)}, but ${tv.versionId} was approved against ${pinned.versionId}. Provisional until the template is published again against it.`);
       if (result.state === "RESOLVED") result.state = "PROVISIONAL";
     }
     const tReasons: string[] = [];
@@ -360,7 +368,7 @@ export async function resolveEmployee(ctx: PlanContext, emp: IDpmsEmployee): Pro
     subjectType: "EMPLOYEE" as const, subject, subjectLabel: emp.name, employeeCode: emp.employeeCode,
     company: hrms.at(-1) ? String(hrms.at(-1)!.company) : String(emp.company), department: hrms.at(-1)?.department ? String(hrms.at(-1)!.department) : null,
     period: ctx.period, knownAt: ctx.knownAt.toISOString(),
-    lifecycle: { joiningDate: dayOf(emp.joiningDate), employmentStatus: emp.employmentStatus ?? null, coverageFrom: dayOf(emp.coverageFrom), flags },
+    lifecycle: { joiningDate: ctx.day(emp.joiningDate), employmentStatus: emp.employmentStatus ?? null, coverageFrom: ctx.day(emp.coverageFrom), flags },
   };
   const finish = (segments: Segment[], state: PlanState): ResolvedPlan => {
     const refs = {
@@ -378,20 +386,20 @@ export async function resolveEmployee(ctx: PlanContext, emp: IDpmsEmployee): Pro
   // Who they were in the period, from HRMS; nothing is guessed.
   let start = ctx.from;
   if (emp.joiningDate) {
-    if (emp.joiningDate >= ctx.to) { reasons.push(`Joins on ${dayOf(emp.joiningDate)}, after the period`); return finish([], "NOT_IN_PERIOD"); }
-    if (emp.joiningDate > ctx.from) { start = startOfDubaiDay(dayOf(emp.joiningDate)!); flags.push(`JOINER: joined on ${dayOf(emp.joiningDate)}, mid-period`); }
+    if (emp.joiningDate >= ctx.to) { reasons.push(`Joins on ${ctx.day(emp.joiningDate)}, after the period`); return finish([], "NOT_IN_PERIOD"); }
+    if (emp.joiningDate > ctx.from) { start = ctx.start(ctx.day(emp.joiningDate)!); flags.push(`JOINER: joined on ${ctx.day(emp.joiningDate)}, mid-period`); }
   } else flags.push("NO_JOINING_DATE: HRMS has no joining date");
   const status = (emp.employmentStatus ?? "").toLowerCase();
-  if (emp.missingSince) { reasons.push(`HRMS no longer lists this person (since ${dayOf(emp.missingSince)})`); return finish([], "BLOCKED"); }
+  if (emp.missingSince) { reasons.push(`HRMS no longer lists this person (since ${ctx.day(emp.missingSince)})`); return finish([], "BLOCKED"); }
   if (!ACTIVE_STATUSES.has(status) && !status.includes("notice")) {
     reasons.push(`Employment status is "${emp.employmentStatus}". HRMS gives no leaving date, so the periods they worked can't be told apart (DEP-05)`);
     return finish([], "BLOCKED");
   }
   if (status.includes("notice")) flags.push("NOTICE: serving notice; the leaving date isn't in HRMS (DEP-05)");
   let provisional = false;
-  if (!emp.coverageFrom || emp.coverageFrom > start) { provisional = true; flags.push(`HISTORY_BEFORE_RECORDS: DPMS's organization history starts ${emp.coverageFrom ? `on ${dayOf(emp.coverageFrom)}` : "nowhere"} (DEP-01, DEP-22)`); }
+  if (!emp.coverageFrom || emp.coverageFrom > start) { provisional = true; flags.push(`HISTORY_BEFORE_RECORDS: DPMS's organization history starts ${emp.coverageFrom ? `on ${ctx.day(emp.coverageFrom)}` : "nowhere"} (DEP-01, DEP-22)`); }
   const synced = (ctx.observed.get(emp.sourceId) ?? []).filter((d) => d > start && d < ctx.to);
-  if (synced.length) { provisional = true; flags.push(`SYNC_DATED_CHANGE: an organization change on ${synced.map((d) => dayOf(d)).join(", ")} is dated by the sync day, not the real day (DEP-01)`); }
+  if (synced.length) { provisional = true; flags.push(`SYNC_DATED_CHANGE: an organization change on ${synced.map((d) => ctx.day(d)).join(", ")} is dated by the sync day, not the real day (DEP-01)`); }
   const concurrent = hrms.filter((a) => !a.primary);
   if (concurrent.length) flags.push("HRMS_MULTIPLE: HRMS shows more than one responsibility; only explicitly approved additional plans count");
   // Slices with one organization each, then segments by plan rules, overrides and template versions.
@@ -400,7 +408,7 @@ export async function resolveEmployee(ctx: PlanContext, emp: IDpmsEmployee): Pro
   for (const [sFrom, sTo] of split(start, ctx.to, bounds)) {
     const at = covering(hrms.filter((a) => a.primary), sFrom, sTo);
     if (!at.length) {
-      segments.push({ from: dayOf(sFrom)!, to: lastDay(sTo), days: days(sFrom, sTo), share: null, belowMinimumDays: false, org: null, policyKey: null, candidates: [], shadowed: [], plans: [], state: "BLOCKED", reasons: ["No organization record in HRMS for these days: the plan can't be determined (DEP-22)"] });
+      segments.push({ from: ctx.day(sFrom)!, to: ctx.lastDay(sTo), days: days(sFrom, sTo), share: null, belowMinimumDays: false, org: null, policyKey: null, candidates: [], shadowed: [], plans: [], state: "BLOCKED", reasons: ["No organization record in HRMS for these days: the plan can't be determined (DEP-22)"] });
       continue;
     }
     const a = at[at.length - 1];
@@ -420,7 +428,7 @@ export async function resolveEmployee(ctx: PlanContext, emp: IDpmsEmployee): Pro
   // Template period rules: a change inside the period that the template says to block on.
   if (segments.length > 1) {
     for (const s of segments) for (const p of s.plans) {
-      const tv = p.templateVersionId ? ctx.templateAt(p.templateCode, startOfDubaiDay(s.from)) : null;
+      const tv = p.templateVersionId ? ctx.templateAt(p.templateCode, ctx.start(s.from)) : null;
       if (tv && (tv.periodRules ?? DEFAULT_PERIOD_RULES).midPeriodChange === "BLOCK") { s.state = "BLOCKED"; s.reasons.push(`${tv.versionId} blocks a period with a change inside it: review it`); }
     }
   }
@@ -433,7 +441,7 @@ async function segmentFor(ctx: PlanContext, o: OrgSlice, from: Date, to: Date, s
   const reasons: string[] = [];
   const total = days(ctx.from, ctx.to);
   const policy = await ctx.policy(o.company, from);
-  const seg: Segment = { from: dayOf(from)!, to: lastDay(to), days: days(from, to), share: null, belowMinimumDays: false, org: o, policyKey: policy.policyKey, candidates: [], shadowed: [], plans: [], state: "RESOLVED", reasons };
+  const seg: Segment = { from: ctx.day(from)!, to: ctx.lastDay(to), days: days(from, to), share: null, belowMinimumDays: false, org: o, policyKey: policy.policyKey, candidates: [], shadowed: [], plans: [], state: "RESOLVED", reasons };
   if (o.teamDerived) reasons.push("The team is derived from HRMS names (DEP-02): team rules and overrides don't apply");
   const live = relevant.filter((r) => r.validFrom <= from && (!r.validTo || r.validTo >= to));
   // Primary: precedence, then depth for departments.
@@ -539,7 +547,7 @@ export async function resolveUnit(ctx: PlanContext, unitId: string): Promise<Res
     const best = live.length ? Math.min(...live.map(rank)) : -1;
     const winners = live.filter((r) => rank(r) === best);
     const policy = await ctx.policy(company, from);
-    const seg: Segment = { from: dayOf(from)!, to: lastDay(to), days: days(from, to), share: null, belowMinimumDays: false, org: o, policyKey: policy.policyKey, candidates: winners.map((r) => ({ level: r.targetType, ruleVersionId: r.versionId, templateCode: r.templateCode })), shadowed: live.filter((r) => !winners.includes(r)).map((r) => ({ level: r.targetType, ruleVersionId: r.versionId, templateCode: r.templateCode })), plans: [], state: "RESOLVED", reasons: [] };
+    const seg: Segment = { from: ctx.day(from)!, to: ctx.lastDay(to), days: days(from, to), share: null, belowMinimumDays: false, org: o, policyKey: policy.policyKey, candidates: winners.map((r) => ({ level: r.targetType, ruleVersionId: r.versionId, templateCode: r.templateCode })), shadowed: live.filter((r) => !winners.includes(r)).map((r) => ({ level: r.targetType, ruleVersionId: r.versionId, templateCode: r.templateCode })), plans: [], state: "RESOLVED", reasons: [] };
     if (!winners.length) { seg.state = "UNASSIGNED"; seg.reasons.push(`No ${level.toLowerCase()}-level template is assigned`); }
     else if (winners.length > 1) { seg.state = "CONFLICT"; seg.reasons.push(`${winners.length} rules apply at the same level (${winners.map((r) => r.versionId).join(", ")})`); }
     else {

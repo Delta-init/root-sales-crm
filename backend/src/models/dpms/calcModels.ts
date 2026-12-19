@@ -179,6 +179,10 @@ export interface IDpmsCalcResult {
   official: { eligible: boolean; reasons: string[] };
   score: { unrounded: string | null; rounded: string | null; grade: string | null; gradeLabel: string | null; minScore: number; maxScore: number; precision: number; rounding: string; gradeOn: string; clamped: string | null; coverage: string | null };
   segments: CalcSegment[];
+  /** Task 07 A2: which days of the period were assessable, which were scored, and why the others weren't. */
+  dayCoverage?: { periodDays: number; assessableDays: number; scoredDays: number; excluded: { from: string; to: string; days: number; reason: string }[] };
+  /** Task 07 A7: how a period spanning several policy versions was graded. */
+  grading?: { rule: "POLICY_AT_PERIOD_END"; policies: string[]; approved: boolean };
   reasons: string[];
   limitations: string[];
   references: {
@@ -213,6 +217,8 @@ const resultSchema = new Schema<IDpmsCalcResult>(
     segments: { type: Schema.Types.Mixed, default: () => [] },
     reasons: { type: [String], default: [] },
     limitations: { type: [String], default: [] },
+    dayCoverage: { type: Schema.Types.Mixed, default: null },
+    grading: { type: Schema.Types.Mixed, default: null },
     references: { type: Schema.Types.Mixed, required: true },
     engineVersion: { type: String, required: true },
     hash: { type: String, required: true },

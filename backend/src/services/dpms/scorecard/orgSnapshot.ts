@@ -17,6 +17,8 @@ import { DpmsSyncRun } from "../../../models/dpms/syncModels.js";
 import { DpmsOrgSnapshot, DpmsOrgSnapshotPart, ORG_SNAPSHOT_KINDS, PART_ROWS, type IDpmsOrgSnapshot, type OrgSnapshotKind } from "../../../models/dpms/orgSnapshotModels.js";
 import { httpError, startOfDubaiDay, tenant } from "../data/common.js";
 import { OrgAt, audit, dayOf } from "./common.js";
+import { DpmsOrgEvidence } from "../../../models/dpms/orgSnapshotModels.js";
+import { denied } from "../authz/admin.js";
 
 export interface OrgSnapshotData {
   header: IDpmsOrgSnapshot;
@@ -156,4 +158,73 @@ export async function latestValidated(period: { from: string; to: string }) {
 
 export function describeSnapshot(s: IDpmsOrgSnapshot) {
   return { snapshotId: s.snapshotId, period: { from: s.periodFrom, to: s.periodTo }, takenAt: s.takenAt, takenDay: dayOf(s.takenAt), status: s.status, problems: s.problems, warnings: s.warnings, counts: s.counts, sync: s.sync, hash: s.hash, takenByEmail: s.takenByEmail, reason: s.reason };
+}
+
+/* ── Task 07 A5: persisted evidence that a snapshot is fit for official results ─ */
+
+
+const SYNC_DONE = new Set(["success", "completed", "succeeded"]);
+
+/**
+ * Records the evidence for a VALIDATED snapshot: it must have been taken after a completed HRMS sync (not loaded
+ * directly), with nothing running and no failed company. Who records it can't approve it.
+ */
+export async function recordOrgEvidence(acc: Access, snapshotId: string, input: { reconciledWith?: unknown; notes?: unknown }) {
+  if (!acc.hasGroup("orgsnapshot.verify")) { await denied(acc, "orgsnapshot.verify", { snapshot: snapshotId }); throw httpError("Recording snapshot evidence needs group-wide orgsnapshot.verify", 403); }
+  const s = await DpmsOrgSnapshot.findOne({ tenant: tenant(), snapshotId }).lean();
+  if (!s) throw httpError("Snapshot not found", 404);
+  if (s.status !== "VALIDATED") throw httpError("Only a validated snapshot can be evidenced", 409);
+  if (!s.sync?.lastRunId || !SYNC_DONE.has(String(s.sync.lastStatus))) throw httpError("The snapshot wasn't taken after a completed HRMS sync: there is nothing to evidence it against (DEP-06)", 409);
+  if (s.sync.running || s.sync.failedCompanies?.length) throw httpError("A sync was running or a company failed when it was taken", 409);
+  const reconciledWith = String(input.reconciledWith ?? "").trim();
+  if (reconciledWith.length < 5) throw httpError("Say what the snapshot was reconciled with (e.g. the HRMS headcount report and its date)");
+  try {
+    const e = await DpmsOrgEvidence.create({
+      tenant: tenant(), snapshotId, syncRunId: s.sync.lastRunId, syncStatus: String(s.sync.lastStatus), syncFinishedAt: s.sync.lastFinishedAt ?? null,
+      checks: { people: s.counts.employees ?? 0, records: s.counts.assignments ?? 0, reconciledWith, notes: String(input.notes ?? "").slice(0, 1000) },
+      recordedByEmail: acc.principal.email,
+    });
+    await audit(acc, "org_snapshot.evidence_recorded", "org_snapshot", snapshotId, null, { snapshot: snapshotId, sync: s.sync.lastRunId, people: e.checks.people, reconciledWith }, "", snapshotId);
+    return e.toObject();
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) throw httpError("Evidence is already recorded for this snapshot", 409);
+    throw err;
+  }
+}
+
+/** Approves (or rejects) recorded evidence: a different person, with a reference. */
+export async function decideOrgEvidence(acc: Access, snapshotId: string, input: { decision?: unknown; approvalRef?: unknown; note?: unknown }) {
+  if (!acc.hasGroup("orgsnapshot.verify")) { await denied(acc, "orgsnapshot.verify", { snapshot: snapshotId }); throw httpError("Approving snapshot evidence needs group-wide orgsnapshot.verify", 403); }
+  const e = await DpmsOrgEvidence.findOne({ tenant: tenant(), snapshotId }).lean();
+  if (!e) throw httpError("No evidence recorded for this snapshot", 404);
+  if (e.status !== "RECORDED") throw httpError(`The evidence is already ${e.status.toLowerCase()}`, 409);
+  if (e.recordedByEmail.toLowerCase() === acc.principal.email.toLowerCase()) { await denied(acc, "orgsnapshot.self_approve", { snapshot: snapshotId }); throw httpError("Whoever recorded the evidence can't approve it", 403); }
+  const approve = input.decision === "approve";
+  if (!approve && input.decision !== "reject") throw httpError("The decision is approve or reject");
+  const approvalRef = String(input.approvalRef ?? "").trim();
+  if (approve && approvalRef.length < 5) throw httpError("Give the approval reference");
+  const note = String(input.note ?? "").trim();
+  if (note.length < 10) throw httpError("Say what you checked (at least 10 characters)");
+  const r = await DpmsOrgEvidence.updateOne({ tenant: tenant(), snapshotId, status: "RECORDED", revision: e.revision }, { $set: { status: approve ? "APPROVED" : "REJECTED", approvedByEmail: acc.principal.email, approvedAt: new Date(), approvalRef, decisionNote: note, revision: e.revision + 1 } });
+  if (!r.modifiedCount) throw httpError("It changed at the same moment", 409);
+  await audit(acc, approve ? "org_snapshot.evidence_approved" : "org_snapshot.evidence_rejected", "org_snapshot", snapshotId, { status: "RECORDED" }, { status: approve ? "APPROVED" : "REJECTED", approvalRef }, note, snapshotId);
+  return { snapshotId, status: approve ? "APPROVED" : "REJECTED" };
+}
+
+/** Why a run's snapshot can't support official results; empty when its evidence is approved. */
+export async function orgEvidenceBlockers(snapshotId: string | null): Promise<string[]> {
+  if (!snapshotId) return ["The run has no organization snapshot yet"];
+  const e = await DpmsOrgEvidence.findOne({ tenant: tenant(), snapshotId }).lean();
+  if (!e) return [`DEP-06: organization snapshot ${snapshotId} has no recorded evidence of a verified HRMS sync; results are monitoring-only until evidence is recorded and approved by a second person`];
+  if (e.status !== "APPROVED") return [`DEP-06: the evidence for organization snapshot ${snapshotId} is ${e.status.toLowerCase()}, not approved`];
+  return [];
+}
+export const orgEvidenceOf = (snapshotId: string) => DpmsOrgEvidence.findOne({ tenant: tenant(), snapshotId }).lean();
+
+/** The latest VALIDATED snapshot of exactly this period whose evidence is APPROVED, if any (its id). */
+export async function evidencedSnapshot(period: { from: string; to: string }): Promise<string | null> {
+  const snaps = await DpmsOrgSnapshot.find({ tenant: tenant(), periodFrom: period.from, periodTo: period.to, status: "VALIDATED" }).sort({ takenAt: -1 }).select("snapshotId").lean();
+  if (!snaps.length) return null;
+  const ok = await DpmsOrgEvidence.findOne({ tenant: tenant(), snapshotId: { $in: snaps.map((s) => s.snapshotId) }, status: "APPROVED" }).lean();
+  return ok ? snaps.find((s) => s.snapshotId === ok.snapshotId)!.snapshotId : null;
 }

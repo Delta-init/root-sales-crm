@@ -10,7 +10,7 @@ import { DpmsAudit } from "../../../models/dpms/syncModels.js";
 import { DpmsPlanAssignment, DpmsPlanOverride, DpmsPlanSnapshot, DpmsTemplateVersion } from "../../../models/dpms/scorecardModels.js";
 import { DAY, httpError, isId, reasonOf, startOfDubaiDay, tenant } from "../data/common.js";
 import { consumeHistorical, releaseHistorical } from "../approvals.js";
-import { OrgAt, audit as auditOf, covers, oidOf, pageOf, paged, scopeQuery, todayStart, type ScopeRef } from "./common.js";
+import { OrgAt, audit as auditOf, covers, oidOf, pageOf, paged, scopeQuery, type ScopeRef } from "./common.js";
 import { PlanContext, resolveEmployee, resolveUnit, PLAN_STATES, type Period, type ResolvedPlan } from "./resolve.js";
 
 export function periodOf(q: { from?: unknown; to?: unknown }): Period {
@@ -149,6 +149,14 @@ export async function coverage(acc: Access, q: { from?: unknown; to?: unknown; c
 
 /* ── Frozen plans ─────────────────────────────────────────────────────────── */
 
+/** A company's time zone (Task 07 A1): its policy's, else its HRMS record's, else the group's home. */
+export async function zoneOfCompany(company: string | null): Promise<string> {
+  const { resolveFor } = await import("../policy/service.js");
+  const { DpmsOrgUnit } = await import("../../../models/dpms/orgModels.js");
+  const unit = company ? await DpmsOrgUnit.findOne({ tenant: tenant(), _id: company }).lean() : null;
+  return (await resolveFor((unit as never) ?? null, new Date())).config.general.timeZone || "Asia/Dubai";
+}
+
 /**
  * Freezes a person's plan for a period with every reference it came from and a hash. Only a usable plan is frozen
  * (resolved, or provisional where every template allows provisional history). A plan already frozen is never
@@ -164,7 +172,9 @@ export async function freezePlan(acc: Access, input: { employee?: unknown; from?
   const reason = reasonOf(input.reason, 10);
   const emp = await DpmsEmployee.findOne({ _id: employee, tenant: tenant() }).lean();
   if (!emp) throw httpError("Not found", 404);
-  const ctx = await new PlanContext(period).load([employee]);
+  // Task 07 A1: the person's company's time zone decides the period's days and whether it has ended.
+  const zone = await zoneOfCompany(emp.company ? String(emp.company) : null);
+  const ctx = await new PlanContext(period, { timeZone: zone }).load([employee]);
   const plan = await resolveEmployee(ctx, emp);
   if (!["RESOLVED", "PROVISIONAL"].includes(plan.state)) throw httpError(`The plan is ${plan.state.toLowerCase().replace("_", " ")}: fix it before freezing`, 409, { reasons: [...plan.reasons, ...plan.segments.flatMap((s) => s.reasons)] });
   if (plan.state === "PROVISIONAL") {
@@ -177,7 +187,7 @@ export async function freezePlan(acc: Access, input: { employee?: unknown; from?
   if (current) {
     if (input.supersede !== true) throw httpError(`${current.snapshotId} is already the frozen plan for this period. A frozen plan is never replaced silently: supersede it explicitly, with a reason.`, 409);
     if (current.hash === plan.hash) throw httpError(`Nothing changed since ${current.snapshotId}`, 409);
-    if (period.to < new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai" }).format(todayStart())) {
+    if (period.to < new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(new Date())) {
       const used = await consumeHistorical(acc, { approvalId: input.historicalApprovalId, subjectType: "plan_assignment", subjectCode: emp.employeeCode || employee, day: period.from, usedFor: `re-freeze ${current.snapshotId}`, excluded: [current.createdByEmail] });
       if (!used.ok) { await denied(acc, "plan.refreeze", { snapshot: current.snapshotId, why: used.reason }); throw httpError(`The period has ended: replacing its frozen plan changes history and needs a verified historical-change approval. ${used.reason}.`, 403); }
       hist = used.approvalId;

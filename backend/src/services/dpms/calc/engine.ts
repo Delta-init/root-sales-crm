@@ -316,6 +316,8 @@ export async function calculatePlan(rc: RunContext, plan: ResolvedPlan, ctx: Pla
   if (!inScope.length) return { skipped: plan.state === "NOT_IN_PERIOD" || !plan.segments.length ? "Not in the period" : "Excluded from assessment by the plan" };
 
   const segs: CalcSegment[] = [];
+  const zone = ctx.zone; // A1: the entity's company's zone (the group's for group results)
+  const excludedDays: { from: string; to: string; days: number; reason: string }[] = [];
   let blocked = false, incomplete = false, provisional = false;
   const officialReasons: string[] = [];
   let lastPolicy: Policy | null = null;
@@ -324,14 +326,19 @@ export async function calculatePlan(rc: RunContext, plan: ResolvedPlan, ctx: Pla
 
   for (const s of plan.segments) {
     const company = s.org?.company || plan.company || null;
-    const policy = await ctx.policy(company, startOfDayIn(s.from, zoneOf(run)));
+    const policy = await ctx.policy(company, startOfDayIn(s.from, zone));
     const wd = await workingDaysOf(rc, s.from, s.to);
     const eligibleDays = basis === "WORKING_DAYS" ? wd.count : s.days;
     const seg: CalcSegment = { from: s.from, to: s.to, days: s.days, eligibleDays, share: s.share, planState: s.state, org: s.org, policyKey: s.policyKey, scored: false, plans: [], score: null, reasons: [...s.reasons] };
     segs.push(seg);
-    if (NOT_ASSESSED.includes(s.state)) { seg.reasons.push("Not assessed for these days"); continue; }
+    if (NOT_ASSESSED.includes(s.state)) { seg.reasons.push("Not assessed for these days"); excludedDays.push({ from: s.from, to: s.to, days: s.days, reason: `Not assessed (${s.state.toLowerCase().replace(/_/g, " ")})` }); continue; }
     if (!SCORABLE.includes(s.state)) { blocked = true; reasons.push(`${s.from} to ${s.to}: the plan is ${s.state.toLowerCase().replace(/_/g, " ")} (${s.reasons[0] ?? ""})`); continue; }
-    if (s.belowMinimumDays) { seg.reasons.push("Fewer days than the template's minimum: not scored"); continue; }
+    if (s.belowMinimumDays) {
+      // A2: an assessable stretch that isn't scored must not silently leave the score to the other days.
+      seg.reasons.push("Fewer days than the template's minimum: not scored");
+      excludedDays.push({ from: s.from, to: s.to, days: s.days, reason: "Assessable, but fewer days than the template's minimum: not scored" });
+      continue;
+    }
     if (s.state === "PROVISIONAL") { provisional = true; reasons.push(`${s.from} to ${s.to}: the plan is provisional (${s.reasons[0] ?? ""})`); }
     lastPolicy = policy;
     const share = basis === "WORKING_DAYS"
@@ -390,6 +397,19 @@ export async function calculatePlan(rc: RunContext, plan: ResolvedPlan, ctx: Pla
     seg.score = seg.scored ? D.str(q(segScore!)) : null;
   }
 
+  // A2: day coverage. Days that were assessable but not scored make the result provisional and never official.
+  const assessable = segs.filter((s) => SCORABLE.includes(s.planState as never));
+  const assessableDays = assessable.reduce((a, s) => a + s.days, 0);
+  const scoredDays = segs.filter((s) => s.scored).reduce((a, s) => a + s.days, 0);
+  const unscoredAssessable = assessableDays - scoredDays;
+  const dayCoverage = { periodDays, assessableDays, scoredDays, excluded: excludedDays };
+  const coverageReasons: string[] = [];
+  if (unscoredAssessable > 0 && !blocked) {
+    provisional = true;
+    coverageReasons.push(`${unscoredAssessable} of ${assessableDays} assessable day(s) weren't scored (${excludedDays.filter((e) => e.reason.startsWith("Assessable")).map((e) => `${e.from}..${e.to}`).join(", ")}): the score reflects only the ${scoredDays} scored day(s)`);
+    reasons.push(coverageReasons[0]);
+  }
+
   // Segments combine by their share of the eligible days (calendar days, or working days when asked).
   let combined: D.Dec | null = null;
   const scoredSegs = segs.filter((s) => s.scored);
@@ -399,9 +419,15 @@ export async function calculatePlan(rc: RunContext, plan: ResolvedPlan, ctx: Pla
     else combined = q(D.div(scoredSegs.reduce((a, s) => D.add(a, D.mul(D.dec(s.score!), D.dec(String(s.eligibleDays)))), D.ZERO), D.dec(String(days))));
     if (scoredSegs.length > 1) reasons.push(`${scoredSegs.length} segments combined by their ${basis === "WORKING_DAYS" ? "working" : "calendar"} days: ${scoredSegs.map((s) => `${s.from}..${s.to} ${s.eligibleDays}d`).join(", ")}`);
   }
-  const policy = lastPolicy ?? (await ctx.policy(plan.company, startOfDayIn(run.periodTo, zoneOf(run))));
-  const policies = [...new Set(segs.filter((s) => s.scored).map((s) => s.policyKey))];
-  if (policies.length > 1) reasons.push(`The period spans policies ${policies.join(", ")}: the score range, rounding and grades are those in force at the end (${policy.policyKey})`);
+  const policy = lastPolicy ?? (await ctx.policy(plan.company, startOfDayIn(run.periodTo, zone)));
+  const policies = [...new Set(segs.filter((s) => s.scored).map((s) => s.policyKey).filter((x): x is string => !!x))];
+  // A7: a period spanning several policy versions is graded by the policy in force at its end. That rule awaits
+  // management approval (DEP-39): until then such a result is never official.
+  const grading = { rule: "POLICY_AT_PERIOD_END" as const, policies, approved: false };
+  if (policies.length > 1) {
+    reasons.push(`The period spans policies ${policies.join(", ")}: the score range, rounding and grades are those in force at the end (${policy.policyKey})`);
+    limitations.push("Grading across several policy versions uses the policy in force at the period's end; this rule awaits management approval (DEP-39)");
+  }
   const score: IDpmsCalcResult["score"] = { unrounded: null, rounded: null, grade: null, gradeLabel: null, minScore: policy.config.scoring.minScore, maxScore: policy.config.scoring.maxScore, precision: policy.config.scoring.precision, rounding: policy.config.scoring.rounding, gradeOn: policy.config.scoring.gradeOn, clamped: null, coverage: null };
   const weights = segs.flatMap((s) => s.plans);
   const wTotal = weights.reduce((a, p) => D.add(a, D.dec(p.weightTotal)), D.ZERO), wData = weights.reduce((a, p) => D.add(a, D.dec(p.weightWithData)), D.ZERO);
@@ -419,7 +445,14 @@ export async function calculatePlan(rc: RunContext, plan: ResolvedPlan, ctx: Pla
   const official: string[] = [];
   if (state !== "CALCULATED") official.push(`The calculation is ${state.toLowerCase()}`);
   if (run.mode === "LIVE") official.push("Live monitoring of a period in progress is never official");
-  if (run.mode === "PERIOD_END" && run.periodTo >= dayIn(run.knownAt, zoneOf(run))) official.push("The period hasn't ended");
+  // A1: the period has ended in the entity's company's zone; a group result only once it has ended in every zone.
+  if (run.mode === "PERIOD_END") {
+    const zones = level === "GROUP" ? await groupZones(rc) : [zone];
+    const open = zones.filter((z) => run.periodTo >= dayIn(run.knownAt, z));
+    if (open.length) official.push(`The period hasn't ended${level === "GROUP" && zones.length > 1 ? ` in every company's time zone (${open.join(", ")})` : ""}`);
+  }
+  official.push(...coverageReasons);
+  if (policies.length > 1) official.push("The period spans several policy versions, and grading across them awaits management approval (DEP-39)");
   if (policy.unconfigured) official.push("No group policy is published: the built-in defaults are for preview only");
   official.push(...rc.globalBlockers, ...officialReasons);
 
@@ -432,11 +465,11 @@ export async function calculatePlan(rc: RunContext, plan: ResolvedPlan, ctx: Pla
     scopeDepartments: [...new Set([plan.department, ...segs.map((s) => (s.org as { department?: string } | null)?.department)].filter((x): x is string => !!x))].map(oid),
     periodType: run.periodType, periodFrom: run.periodFrom, periodTo: run.periodTo, periodKey: run.periodKey,
     state, official: { eligible: !official.length, reasons: [...new Set(official)] },
-    score, segments: segs, reasons: [...new Set(reasons)], limitations: [...new Set(limitations)],
+    score, segments: segs, dayCoverage, grading, reasons: [...new Set(reasons)], limitations: [...new Set(limitations)],
     references: {
       ...references, orgSnapshotId: run.orgSnapshotId, dataSeq: run.dataSeq, knownAt: run.knownAt.toISOString(),
       kpiVersions: plan.references.kpiVersions, templateVersions: plan.references.templateVersions, policies: [...new Set([...plan.references.policies, policy.policyKey])],
-      assignmentRules: plan.references.assignmentRules, overrides: plan.references.overrides, prorateBasis: basis, timeZone: zoneOf(run),
+      assignmentRules: plan.references.assignmentRules, overrides: plan.references.overrides, prorateBasis: basis, timeZone: zone,
     },
     engineVersion: CALC_ENGINE_VERSION,
   };
@@ -465,20 +498,56 @@ export function failedDraft(rc: RunContext, entity: { id: string; label: string;
 }
 
 /** A shared plan context for a chunk of employees (or for units), against the run's snapshot and "known at". */
-export async function planContext(rc: RunContext, employeeIds: string[]) {
-  return new PlanContext({ from: rc.run.periodFrom, to: rc.run.periodTo }, { knownAt: rc.run.knownAt, orgSnapshot: rc.org }).load(employeeIds);
+export async function planContext(rc: RunContext, employeeIds: string[], timeZone?: string | null) {
+  return new PlanContext({ from: rc.run.periodFrom, to: rc.run.periodTo }, { knownAt: rc.run.knownAt, orgSnapshot: rc.org, timeZone: timeZone ?? zoneOf(rc.run) }).load(employeeIds);
+}
+
+/**
+ * A1: a company's time zone, from the policy in force for it at the period's end (its own policy's zone, else its
+ * HRMS record's, else the group's home). Cached per run.
+ */
+const zoneCache = new WeakMap<RunContext, Map<string, Promise<string>>>();
+export function companyZone(rc: RunContext, company: string | null): Promise<string> {
+  if (!company) return Promise.resolve(zoneOf(rc.run));
+  let m = zoneCache.get(rc);
+  if (!m) { m = new Map(); zoneCache.set(rc, m); }
+  if (!m.has(company)) {
+    m.set(company, (async () => {
+      const { resolveFor: rf } = await import("../policy/service.js");
+      const { DpmsOrgUnit } = await import("../../../models/dpms/orgModels.js");
+      const unit = await DpmsOrgUnit.findOne({ tenant: tenant(), _id: company }).lean();
+      if (!unit) return zoneOf(rc.run);
+      const p = await rf(unit as never, startOfDayIn(rc.run.periodTo, zoneOf(rc.run)));
+      return p.config.general.timeZone || zoneOf(rc.run);
+    })());
+  }
+  return m.get(company)!;
+}
+/** Every company's zone: a group result's period ends only when it has ended in all of them. */
+async function groupZones(rc: RunContext): Promise<string[]> {
+  const { DpmsOrgUnit } = await import("../../../models/dpms/orgModels.js");
+  const companies = await DpmsOrgUnit.find({ tenant: tenant(), type: "COMPANY", status: { $ne: "inactive" } }).select("_id").lean();
+  return [...new Set([zoneOf(rc.run), ...(await Promise.all(companies.map((c) => companyZone(rc, String(c._id)))))])];
 }
 
 /** Calculates a chunk of employees with one plan context: entity failures are isolated. */
 export async function calculateEmployees(rc: RunContext, ids: string[], opts: { persistPlan?: boolean; failOn?: string | null } = {}) {
-  const ctx = await planContext(rc, ids);
   const wanted = new Set(ids);
   const { DpmsEmployee } = await import("../../../models/dpms/peopleModels.js");
   const emps = rc.org ? rc.org.employees.filter((e) => wanted.has(String(e._id))) : await DpmsEmployee.find({ tenant: tenant(), _id: { $in: ids.map(oid) } }).lean();
   const found = new Set(emps.map((e) => String(e._id)));
   const out: { id: string; outcome: Outcome }[] = [];
   for (const id of ids) if (!found.has(id)) out.push({ id, outcome: { skipped: rc.org ? "Not in the organization snapshot" : "No such employee" } });
+  // A1: each employee's period is cut in their company's zone (their company in the snapshot, at the period's end).
+  const byZone = new Map<string, typeof emps>();
   for (const e of emps) {
+    const z = await companyZone(rc, e.company ? String(e.company) : null);
+    byZone.set(z, [...(byZone.get(z) ?? []), e]);
+  }
+  const contexts = new Map<string, PlanContext>();
+  for (const [z, list] of byZone) contexts.set(z, await planContext(rc, list.map((e) => String(e._id)), z));
+  for (const [z, list] of byZone) for (const e of list) {
+    const ctx = contexts.get(z)!;
     const id = String(e._id);
     try {
       if (opts.failOn === id) throw new Error("Simulated failure of one entity");
@@ -488,14 +557,33 @@ export async function calculateEmployees(rc: RunContext, ids: string[], opts: { 
       out.push({ id, outcome: { result: failedDraft(rc, { id, label: e.name ?? id, type: "EMPLOYEE" }, (err as Error).message) } });
     }
   }
+  // Keep the caller's order.
+  const order = new Map(ids.map((id, i) => [id, i]));
+  out.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   return out;
 }
 
 /** Calculates units with their own plans and KPI definitions, on the unit's own data: never an average of employees. */
 export async function calculateUnits(rc: RunContext, ids: string[], opts: { persistPlan?: boolean } = {}) {
-  const ctx = await planContext(rc, []);
   const out: { id: string; outcome: Outcome }[] = [];
+  const contexts = new Map<string, PlanContext>();
   for (const id of ids) {
+    // A1: a company or department in its company's zone; the group in the group policy's zone.
+    const company = rc.run.level === "GROUP" ? null : rc.run.level === "COMPANY" ? id : await (async () => {
+      const { DpmsOrgLink, DpmsOrgUnit } = await import("../../../models/dpms/orgModels.js");
+      let cur = id;
+      for (let i = 0; i < 6; i++) {
+        const u = await DpmsOrgUnit.findOne({ tenant: tenant(), _id: oid(cur) }).select("type").lean();
+        if (u?.type === "COMPANY") return cur;
+        const up = await DpmsOrgLink.findOne({ tenant: tenant(), child: oid(cur), isOpen: true, primary: true }).select("parent").lean();
+        if (!up) return null;
+        cur = String(up.parent);
+      }
+      return null;
+    })();
+    const z = await companyZone(rc, company);
+    if (!contexts.has(z)) contexts.set(z, await planContext(rc, [], z));
+    const ctx = contexts.get(z)!;
     try {
       const plan = await resolveUnit(ctx, id);
       out.push({ id, outcome: await calculatePlan(rc, plan, ctx, opts) });

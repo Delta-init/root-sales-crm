@@ -11,6 +11,7 @@ import * as data from "../controllers/dpmsDataController.js";
 import * as kpi from "../controllers/dpmsKpiController.js";
 import * as sc from "../controllers/dpmsScorecardController.js";
 import * as calc from "../controllers/dpmsCalcController.js";
+import * as view from "../controllers/dpmsScorecardViewController.js";
 import { authenticate } from "../middleware/auth.js";
 import { dpmsAccess, notImpersonating, requirePermission as need } from "../middleware/dpmsAuth.js";
 
@@ -205,5 +206,11 @@ router.get("/calculations/schedules", need("calc.view"), calc.listSchedulesH);
 router.post("/calculations/schedules", need("calc.schedule"), calc.createScheduleH);
 router.put("/calculations/schedules/:id", need("calc.schedule"), calc.updateScheduleH);
 router.get("/calculations/audit", need("calc.audit"), calc.calcAuditH);
+
+// Employee scorecards (Task 08A). Read-only: stored results only, never recalculated on open. "My Performance" explains
+// a missing identity link or permission instead of refusing, so it needs no permission to ask.
+router.get("/me/performance", view.myPerformanceH);
+router.get("/me/scorecards/:id", need("perf.employee.view"), view.myScorecardH);
+router.get("/scorecards/results/:id", need("perf.employee.view"), view.scorecardH);
 
 export default router;

@@ -26,7 +26,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "org.view", label: "View organization records", module: "Organization", live: true, scopes: ALL },
   { key: "sync.view", label: "View HRMS sync status", module: "Sync", live: true, scopes: ["GROUP"] },
   { key: "sync.run", label: "Run the HRMS sync", module: "Sync", live: true, scopes: ["GROUP"] },
-  { key: "perf.employee.view", label: "View employee performance", module: "Performance", live: false, scopes: ALL },
+  { key: "perf.employee.view", label: "View employee scorecards (SELF: one's own, by a verified identity link)", module: "Performance", live: true, scopes: ALL },
   { key: "perf.team.view", label: "View team performance", module: "Performance", live: false, scopes: UNITS },
   { key: "perf.department.view", label: "View department performance", module: "Performance", live: false, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "perf.company.view", label: "View company performance", module: "Performance", live: false, scopes: ["COMPANY", "GROUP"] },
@@ -43,6 +43,8 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "kpi.retire", label: "Retire KPI definitions", module: "KPIs", live: true, scopes: ["COMPANY", "GROUP"] },
   { key: "kpi.history", label: "View KPI version history", module: "KPIs", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "kpi.audit", label: "View KPI audit history", module: "KPIs", live: true, scopes: ["COMPANY", "GROUP"] },
+  // Task 07 A5: recording and approving the evidence that an organization snapshot is fit for official results.
+  { key: "orgsnapshot.verify", label: "Record and approve organization snapshot evidence", module: "Organization", live: true, scopes: ["GROUP"] },
   // Task 05 review (A2, A4): change approvals are records, recorded by one person and verified by another.
   { key: "approval.view", label: "View change approvals", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
   { key: "approval.record", label: "Record management change approvals", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },

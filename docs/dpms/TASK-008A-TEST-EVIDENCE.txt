@@ -1,0 +1,248 @@
+DPMS Task 08A — test evidence (19 Dec 2026)
+
+=== check:dpms-employee-scorecard ===
+
+1. My Performance: the employee's own scorecards, through the verified identity link
+  ✓ Alex sees three scorecards, newest first: December (live), November, October
+  ✓ November is the latest valid result (not the older revision, not the failed recalculation)
+  ✓ …every item is Alex's own
+  ✓ the DPMS menu offers My Performance (the Employee role holds perf.employee.view at SELF)
+  ✓ an employee without a verified identity link is told so, and sees nothing
+  ✓ a linked person whose role doesn't include their own performance is told so
+  ✓ …and can't open a scorecard of their own either (403)
+
+2. What each status may show: never an official grade
+  ✓ high performer, November: eligible for review; score and grade shown, the grade marked not approved
+  ✓ …with the grade's description from the policy's bands
+  ✓ October, calculated but not eligible: monitoring only, score shown, no grade
+  ✓ December, live: monitoring, no grade, labelled live
+  ✓ low performer: monitoring, the score shown as it is, no grade
+  ✓ incomplete: no score, no grade
+  ✓ provisional: the score, never a grade
+  ✓ blocked: no score, no grade
+  ✓ …although the stored low, provisional results have grades, none reaches the employee
+  ✓ the overview never shows a grade except for the eligible result
+
+3. Accuracy: exactly the stored result
+  ✓ each KPI's target, actual, points, maximum, weight and contribution are the stored values
+  ✓ achievement shown as a percentage of the stored ratio (107%, 108.33%, 75%)
+  ✓ target status follows achievement: met, met, below
+  ✓ the weighted contributions add up to the stored score (30 + 40 + 22.5 = 92.5)
+  ✓ assigned and measured KPI counts; weight with data
+  ✓ calculation date and data freshness come from the run and the result
+  ✓ each KPI has its name, category, description and measurement method from its exact version
+  ✓ …and an explanation, step by step
+  ✓ a lower-is-better KPI (response time 9.5 h against 4 h) scores below target
+
+4. Stored references, revisions, no switching, no recalculation
+  ✓ the scorecard cites its stored result, run, revision and KPI versions
+  ✓ an older revision still opens as it was, revision 1 of 2, and announces the newer one without switching
+  ✓ the failed recalculation is neither a revision nor openable
+  ✓ a newer KPI version doesn't change the scorecard: same version, same name, same figures
+  ✓ opening scorecards never calculates: no new result, run or plan
+
+5. Missing data, provisional and blocked views
+  ✓ incomplete: the KPI without data, and why
+  ✓ …the calculation's reasons and why it isn't eligible are given in words
+  ✓ provisional: the KPI's data quality says provisional
+  ✓ blocked: no plan, the reason, every day excluded with it
+
+6. Self-service is self only, and read-only
+  ✓ Alex opening Jordan's scorecard by its id: not found (404), like an id that doesn't exist
+  ✓ …and through the scoped route as well: an Employee role reaches only its own
+  ✓ each refused scorecard is recorded in the audit (4)
+  ✓ there is nothing to change: writing to a scorecard isn't a route (404)
+  ✓ an employee can't run, recalculate, approve or open calculations (403)
+  ✓ the scorecard says it is read-only and can't be approved by its subject
+  ✓ no source records, raw inputs, calculation steps or email addresses are sent
+
+7. A historical transfer, seen from one side
+  ✓ Taylor sees both halves of November and the whole score
+  ✓ the Marketing head (department scope) sees only the Marketing half
+  ✓ …and never the full-period score, grade, coverage, official eligibility or Sales contributions
+  ✓ …nor the Sales half's KPI versions or templates in the references
+  ✓ the Task 07 result endpoint redacts the same way now (a correction found here)
+  ✓ the Marketing head can't open people who were never in Marketing
+  ✓ …but sees Riley, who is in Marketing, in full
+
+8. Companies are isolated
+  ✓ the second company's administrator sees its people, never the first company's
+  ✓ …and the first company's department head never the second's
+  ✓ Quinn's scorecard is cut in the second company's time zone
+  ✓ Quinn's My Performance holds only Quinn's
+
+9. Restricted result references
+  ✓ a result of a run still running: not found, and not in My Performance
+  ✓ once Alex's identity link is removed, My Performance is empty and the scorecards are gone
+
+All 55 checks passed
+
+
+=== check:dpms-calc (Task 07 + corrections A1–A7 + 08A section) ===
+  ✓ synthetic data collected and committed through the Task 04 engine
+
+1. Weighted scoring: normalize, weigh once, allocate
+  ✓ a run is queued, with its data sequence and the engine version pinned
+  ✓ the worker completes it
+  ✓ s1: calls 80/100 → 8 of 10 points (0.8 × 60) and deals 10/10 → 10 of 10 (1.0 × 40): 88
+  ✓ …each KPI normalized by its own maximum (10), not the template's item points (60, 40)
+  ✓ …weights applied once: had the category weight been applied again, s1 would score 0.8×60×0.6 + 1×40×0.4 = 44.8, not 88
+  ✓ …graded on the policy's bands
+  ✓ multiple responsibilities: s2's Sales plan 80 (80% allocation) and Mentoring plan 50 (20%): 0.8 × 80 + 0.2 × 50 = 74
+  ✓ one business result never counts twice: dup's second plan measures DEALS again without an approved sharing: BLOCKED
+  ✓ no plan assigned (Legal): BLOCKED, never scored
+
+2. Missing data, genuine zeros, mandatory KPIs
+  ✓ cs1: no cases, and the cases system covers the whole month: a genuine zero, scored 0 (not missing)
+  ✓ cs2: the cases system doesn't know cs2: missing, never zero; the KPI is mandatory: INCOMPLETE, no score
+  ✓ cs4: an optional KPI (calls) missing under a policy that waits: INCOMPLETE, the weight not redistributed
+  ✓ cs3: both present: 40/50 cases (0.8 × 70) and 60/100 calls (0.6 × 30): 74
+  ✓ Bangalore's approved policy redistributes b1's missing optional calls over deals: 100, citing the approval
+  ✓ b2 has both: 8/10 deals (0.8 × 40) and 70/100 calls (0.7 × 60): 74
+
+3. Segments, prorating and transfers
+  ✓ the mover has two segments, Sales to the 15th and Marketing from the 16th
+  ✓ Sales half: counted targets prorated to half (calls 40/50 → 8 × 6 = 48; deals 3/5 → 6 × 4 = 24): 72
+  ✓ Marketing half: ratio targets never prorated (CPL 250 vs 250, CPQL 500 vs 500): 100
+  ✓ …combined by calendar days (72 × 15 + 100 × 15) ÷ 30 = 86, and the person is in both departments' scope
+  ✓ the joiner from the 16th: one 15-day segment, targets halved (calls 40/50, deals 5/5): 88
+  ✓ prorating by working days without a holiday calendar: PROVISIONAL, saying why (DEP-27)
+
+4. Above employees: units' own KPIs, ratio of sums
+  ✓ Marketing's CPL is the ratio of sums (4,500 ÷ 17 = 264.7058), never the average of people's CPLs (200, 300, 250)
+  ✓ Marketing's CPQL likewise (4,500 ÷ 6 = 750, not an average): 750
+  ✓ the department's result is its own plan, not an average of its employees' scores
+  ✓ the company's deals are read at company level from the events (10+5+5+6+3+5 = 34, each deal once), not added up from results
+  ✓ the group reads the group's events (Academy 34 + Bangalore 18 = 52 deals, December excluded)
+
+5. Rounding, caps and grades (the policy's)
+  ✓ a tie at 74.125: HALF_UP 74.13, HALF_EVEN 74.12, FLOOR 74.12, CEIL 74.13; unrounded kept exactly
+  ✓ grade boundary: 89.995 grades B on the unrounded score, A on the rounded one (90.00)
+  ✓ above the policy's maximum (authorized stretch, 112): clamped to 100 under CLAMP, refused under REJECT
+  ✓ the policy's score range maps the 0–100 weighted total (range 0–5: 88 → 4.4)
+  ✓ intermediate values are kept to 10 places, free of division noise (no 40.00000000000000002)
+  ✓ a day starts in the period's time zone, not Dubai's (Dubai, Kolkata, New York on both daylight-saving switch days)
+  ✓ …each run pins the policy's time zone, and its results cite it
+
+6. Calculation success is not official eligibility
+  ✓ every result stays monitoring-only while DEP-06 isn't verified in production
+  ✓ …and while no HRMS sync is recorded, the organization snapshot's warning is a blocker too
+  ✓ A5: DPMS_DEP06_VERIFIED=yes alone no longer makes anything official: the snapshot has no approved evidence
+
+A5. Persisted, approved snapshot evidence
+  ✓ recording evidence needs group-wide orgsnapshot.verify
+  ✓ whoever recorded it can't approve it
+  ✓ recorded but not approved: still monitoring-only
+  ✓ a run can't pin a snapshot of another period
+  ✓ with approved evidence, a run pinned to that snapshot uses it, and a calculated result in an ended period is officially eligible
+  ✓ an incomplete one still isn't (the template needs every mandatory KPI and all the weight)
+  ✓ A3 again: the latest eligible result is now this one
+  ✓ live monitoring of December reads up to today and is never official
+
+7. Runs: idempotency, concurrency, cancellation
+  ✓ the same idempotency key and request return the same run
+  ✓ the same key for a different request is refused
+  ✓ a second run for the same level, period and scope while one is queued is refused
+  ✓ a queued run is cancelled at once, and the lock released
+  ✓ a cancelled run is never picked up
+
+8. Crash recovery, atomic visibility, concurrent readers
+  ✓ s1's current result reflects the correction: 100
+  ✓ a worker that dies mid-run leaves no status behind
+  ✓ …its first chunk is written but invisible: the run is RUNNING and readers still see the previous run
+  ✓ while its lease holds, no other worker takes it
+  ✓ the lease expired: it shows as stale
+  ✓ another worker resumes it where it stopped: every entity exactly once, attempts 2, COMPLETED
+  ✓ concurrent readers saw one complete run at a time, never a mix (4 reads: CR-000013-4780)
+  ✓ and now the recovered run's results are current
+  ✓ a running run cancelled: it stops at its next chunk, CANCELLED, and none of its results ever shows
+  ✓ one entity failing never stops the others: s2 FAILED, the rest calculated, the run COMPLETED
+  ✓ a run failing as a whole is retried up to its limit, then FAILED with the error
+  ✓ …and retried by hand once fixed, it completes
+
+9. Reproducibility and recalculation
+  ✓ a stored result reproduces exactly from what it pinned
+  ✓ after a source correction, an HRMS change and a new KPI version, the stored result still reproduces
+  ✓ affected entities: s2's data was corrected; everyone in Sales has a new KPI version; sself moved department
+  ✓ recalculation is a new revision; older ones are kept and marked superseded
+  ✓ s1 recalculated against K_CALLS V2 (target 120: 100 calls → 8.33 points): the new revision differs
+  ✓ run comparison: changed and unchanged per entity ({"SAME":1,"CHANGED":5})
+  ✓ right after recalculating, nothing more is affected for the recalculated people
+  ✓ results never change in place
+  ✓ runs are never deleted
+
+10. Permissions, scope and audit
+  ✓ Bangalore's administrator can't calculate an Academy person
+  ✓ …a run without a scope reaches only Bangalore's people
+  ✓ a run started by someone leaves their own result out (sself now sits in Media)
+  ✓ a run for only one's own result is refused
+  ✓ an employee can't start runs
+  ✓ Sales's head sees Sales's people, the mover included, and nobody else (6)
+  ✓ …the mover's Marketing days are hidden from Sales's head
+  ✓ …and so are the references of those days (only Sales's template and KPI versions, no frozen plan hash)
+  ✓ Bangalore's administrator sees no Academy result
+  ✓ someone else's run can't be cancelled from another company
+  ✓ schedules need calc.schedule across the group
+  ✓ a schedule is created disabled, whatever was asked
+  ✓ a schedule's time zone must be a real IANA zone
+  ✓ the scheduler is off in this environment: a tick queues nothing
+  ✓ an enabled schedule (forced on, isolated) queues one run per period and day; a repeated tick queues none
+  ✓ the worker is off by default
+  ✓ every step is audited (calc_result.reproduced, calc_run.cancel_requested, calc_run.cancelled, calc_run.completed, calc_run.failed, calc_run.queued, calc_run.requeued, calc_run.resumed, calc_run.retried, calc_run.started, calc_schedule.created, calc_schedule.enabled, org_snapshot.evidence_approved, org_snapshot.evidence_recorded, org_snapshot.validated)
+  ✓ routes: an employee gets 403 on starting a run; the auditor reads the audit; Bangalore's administrator can't open an Academy result
+  ✓ routes: nobody without a grant gets 403 everywhere
+
+11. Demonstration fixtures by department
+  DEMO_JSON {"Operations (Bangalore)":{"CALCULATED":2},"CS":{"CALCULATED":2,"INCOMPLETE":2},"Sales":{"BLOCKED":1,"PROVISIONAL":3},"Finance":{"CALCULATED":1},"HR":{"CALCULATED":1},"IT":{"CALCULATED":1},"Marketing":{"CALCULATED":2,"PROVISIONAL":1},"Media":{"CALCULATED":1,"INCOMPLETE":1},"Mentors":{"CALCULATED":1},"Legal":{"BLOCKED":1}}
+  ✓ Sales, Marketing, Media, IT, HR, Finance, Mentors and CS each have a calculated synthetic result
+  ✓ successful, incomplete and blocked results are all demonstrated (provisional in section 3)
+
+12. Performance at 5,000 employees and 100,000 observations
+  ✓ 100,000 synthetic observations collected and committed
+  ✓ all 5,000 employees calculated in one run
+  ✓ the 1 in 50 who joined mid-month are prorated in the same run
+  ✓ the current results page with an exact total
+  ✓ a result of the scale run reproduces
+  ⏱  5000 people set up 608 ms · 100000 rows collected 21845 ms · run 10970 ms (2.19 ms/employee) · page 66 ms · reproduce 2930 ms · peak RSS 1080 MB
+  CALC_PERF_JSON {"people":5000,"observations":100000,"peopleSetupMs":608,"collectMs":21845,"queueMs":24,"runMs":10970,"perEmployeeMs":2.19,"listPageMs":66,"reproduceMs":2930,"peakRssMB":1080,"peakHeapMB":175,"results":{"count":5061,"sizeMB":23.1,"avgObjBytes":4794,"indexMB":0.1,"indexes":7},"observationsColl":{"count":100124,"sizeMB":113.8,"avgObjBytes":1191,"indexMB":8.2,"indexes":11},"plans":{"count":5030,"sizeMB":16.7,"avgObjBytes":3479,"indexMB":0,"indexes":3},"runQuery":{"keys":5000,"docs":5000,"ms":5}}
+  ✓ the run reads results by index (5000 keys for 5000 documents)
+
+A3. A failed recalculation never replaces a valid result
+  ✓ the failed recalculation is recorded, but the current result is still the last valid one, with the failure shown as the latest attempt
+  ✓ latest attempt (the failure), latest completed result (the valid one) and latest eligible result (the A5 official run) are told apart
+  ✓ …and the valid result isn't marked superseded by the failure
+
+A4. A queued run is authorized again before it executes
+  ✓ a run whose requester's grant was revoked after queuing is cancelled, and nothing is calculated
+  ✓ …and so is one whose requester's grant expired
+  ✓ …each cancellation is audited with its reason
+
+A1. Each company's own time zone
+  ✓ a Bangalore result is cut and cited in Asia/Kolkata, an Academy one in Asia/Dubai
+  ✓ the plan resolver cuts the period at each zone's midnight
+  ✓ the period-end decision uses the company's zone: ended for Bangalore, not yet for Academy, at the same instant
+  ✓ group rule: a group result's period ends only once it has ended in every company's zone (documented and tested in the engine)
+
+A2. Unscored assessable days are shown, never silently dropped
+  ✓ the mover has two assessable segments to work with
+  ✓ day coverage is recorded: assessable, scored and excluded days with the reason
+  ✓ a result with unscored assessable days is provisional and never official, and says why
+  ✓ every stored result now carries its day coverage
+
+A6. Separate worker processes: concurrency and crash recovery
+  ✓ three worker processes drained three runs: each completed once, no entity twice (1+2+1 runs)
+  ✓ a worker process killed mid-run leaves it RUNNING with partial results (8 done)
+  ✓ another process takes the expired lease, resumes and completes: every entity exactly once, a second attempt
+
+A7. A period spanning several policy versions
+  ✓ graded by the policy in force at the period's end, recorded as such, awaiting management approval
+  ✓ …and therefore not officially eligible, with the reason
+
+08A. The employee scorecard shows the engine's stored result exactly
+  ✓ s2 opens their own result: the engine's score, two plans at 80% and 20%, no grade (monitoring only)
+  ✓ …its KPI contributions, weighted by allocation, add up to the engine's unrounded 74
+  ✓ …each KPI's points are the engine's
+  ✓ s2 can't open s1's result, nor reach it through the scoped route
+  ✓ the engine's transfer (Sales, then Marketing): Marketing's head sees only the Marketing half, without the period's score or grade
+
+All 122 checks passed

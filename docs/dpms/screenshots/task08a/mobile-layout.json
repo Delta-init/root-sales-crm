@@ -1,0 +1,68 @@
+{
+  "desktop:overview": [
+    1440,
+    1440
+  ],
+  "desktop:high-performing": [
+    1434,
+    1440
+  ],
+  "desktop:low-performing": [
+    1440,
+    1440
+  ],
+  "desktop:incomplete": [
+    1440,
+    1440
+  ],
+  "desktop:provisional": [
+    1440,
+    1440
+  ],
+  "desktop:blocked": [
+    1440,
+    1440
+  ],
+  "desktop:transfer-self": [
+    1440,
+    1440
+  ],
+  "desktop:no-link": [
+    1440,
+    1440
+  ],
+  "desktop:alex-api": 200,
+  "mobile:overview": [
+    390,
+    390
+  ],
+  "mobile:high-performing": [
+    390,
+    390
+  ],
+  "mobile:low-performing": [
+    390,
+    390
+  ],
+  "mobile:incomplete": [
+    390,
+    390
+  ],
+  "mobile:provisional": [
+    390,
+    390
+  ],
+  "mobile:blocked": [
+    390,
+    390
+  ],
+  "mobile:transfer-self": [
+    390,
+    390
+  ],
+  "mobile:no-link": [
+    390,
+    390
+  ],
+  "mobile:alex-api": 200
+}

@@ -74,4 +74,36 @@ for (const schema of [snapshotSchema, partSchema] as Schema[]) {
 }
 export const DpmsOrgSnapshot = mongoose.model<IDpmsOrgSnapshot>("DpmsOrgSnapshot", snapshotSchema);
 export const DpmsOrgSnapshotPart = mongoose.model<IDpmsOrgSnapshotPart>("DpmsOrgSnapshotPart", partSchema);
-export const ORG_SNAPSHOT_MODELS = [DpmsOrgSnapshot, DpmsOrgSnapshotPart] as const;
+
+/**
+ * Task 07 A5: the evidence that a validated organization snapshot is fit for official results. Recorded by one person
+ * against a completed HRMS sync and the snapshot's own counts, and approved by a different person with a reference.
+ * Only an APPROVED record makes a snapshot officially usable; an environment variable never does.
+ */
+export interface IDpmsOrgEvidence {
+  _id: Types.ObjectId; tenant: string; snapshotId: string;
+  status: "RECORDED" | "APPROVED" | "REJECTED";
+  syncRunId: string; syncStatus: string; syncFinishedAt: Date | null;
+  checks: { people: number; records: number; reconciledWith: string; notes: string };
+  recordedByEmail: string; recordedAt: Date;
+  approvedByEmail: string; approvedAt: Date | null; approvalRef: string; decisionNote: string;
+  revision: number;
+}
+const evidenceSchema = new Schema<IDpmsOrgEvidence>(
+  {
+    tenant: { type: String, required: true }, snapshotId: { type: String, required: true },
+    status: { type: String, enum: ["RECORDED", "APPROVED", "REJECTED"], default: "RECORDED" },
+    syncRunId: { type: String, required: true }, syncStatus: { type: String, required: true }, syncFinishedAt: { type: Date, default: null },
+    checks: { people: { type: Number, default: 0 }, records: { type: Number, default: 0 }, reconciledWith: { type: String, default: "", maxlength: 300 }, notes: { type: String, default: "", maxlength: 1000 } },
+    recordedByEmail: { type: String, required: true }, recordedAt: { type: Date, default: () => new Date() },
+    approvedByEmail: { type: String, default: "" }, approvedAt: { type: Date, default: null }, approvalRef: { type: String, default: "", maxlength: 200 }, decisionNote: { type: String, default: "", maxlength: 1000 },
+    revision: { type: Number, default: 1 },
+  },
+  { versionKey: false, collection: "dpms_org_snapshot_evidence" }
+);
+evidenceSchema.index({ tenant: 1, snapshotId: 1 }, { unique: true });
+for (const op of ["deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "updateMany"] as const) {
+  evidenceSchema.pre(op as "deleteOne", function (next) { next(Object.assign(new Error("Snapshot evidence is never deleted or rewritten"), { statusCode: 409 })); });
+}
+export const DpmsOrgEvidence = mongoose.model<IDpmsOrgEvidence>("DpmsOrgEvidence", evidenceSchema);
+export const ORG_SNAPSHOT_MODELS = [DpmsOrgSnapshot, DpmsOrgSnapshotPart, DpmsOrgEvidence] as const;

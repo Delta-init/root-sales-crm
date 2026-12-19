@@ -35,13 +35,15 @@ const RUN_FIELDS_LIST = "runId runSeq kind mode level periodType periodFrom peri
 /* ── Global blockers ──────────────────────────────────────────────────────── */
 
 /**
- * What keeps every result monitoring-only, whatever its data: DEP-06 stays open until frozen organization snapshots
- * are verified against production HRMS data. Isolated tests may declare the verification (DPMS_DEP06_VERIFIED=yes)
- * to exercise the official path; no deployment sets it.
+ * What keeps every result monitoring-only, whatever its data. DEP-06: a run's organization snapshot supports official
+ * results only once evidence of a verified HRMS sync is recorded against it and approved by a second person
+ * (Task 07 A5). No environment variable establishes that.
  */
-export function globalBlockers(orgWarnings: string[] = []): string[] {
+export async function globalBlockers(orgWarnings: string[] = [], snapshotId: string | null = null): Promise<string[]> {
   const out: string[] = [];
-  if (process.env.DPMS_DEP06_VERIFIED !== "yes") out.push("DEP-06: frozen organization snapshots are proven on isolated test data only; until they are verified against production HRMS data every result is monitoring-only");
+  // Task 07 A5: only persisted, approved evidence on the run's own snapshot lifts DEP-06; no environment variable does.
+  const { orgEvidenceBlockers } = await import("../scorecard/orgSnapshot.js");
+  out.push(...(snapshotId ? await orgEvidenceBlockers(snapshotId) : ["DEP-06: results are monitoring-only until the run's organization snapshot has evidence of a verified HRMS sync, approved by a second person"]));
   for (const w of orgWarnings) out.push(`Organization snapshot: ${w}`);
   return out;
 }
@@ -129,11 +131,44 @@ export async function runEntities(acc: Access | null, permission: string, level:
   return { ids, excludedSelf, companies: [...companies], departments: [...departments] };
 }
 
+/**
+ * Task 07 A4: a queued run is authorized again just before it executes. The requester must still be an active Root
+ * user holding the permission over each entity (grants revoked or expired since queuing take effect); entities they no
+ * longer cover are dropped. A scheduled run needs its schedule still enabled. Returns what may still be calculated.
+ */
+export async function revalidateRun(run: Pick<IDpmsCalcRun, "runId" | "kind" | "level" | "periodFrom" | "periodTo" | "scope" | "entities" | "requestedById" | "requestedByEmail" | "scheduleId" | "options">): Promise<{ ok: string[]; dropped: string[]; reason: string }> {
+  const all = run.entities.map(String);
+  if (run.scheduleId) {
+    const sch = await DpmsCalcSchedule.findOne({ tenant: tenant(), scheduleId: run.scheduleId }).select("enabled").lean();
+    return sch?.enabled ? { ok: all, dropped: [], reason: "" } : { ok: [], dropped: all, reason: `Schedule ${run.scheduleId} was disabled after the run was queued` };
+  }
+  if (!run.requestedById) return { ok: [], dropped: all, reason: "The run has no requester to authorize it" };
+  const { AdminUser } = await import("../../../models/AdminUser.js");
+  const u = await AdminUser.findById(run.requestedById).select("email role status").lean();
+  if (!u || u.status !== "active") return { ok: [], dropped: all, reason: `${run.requestedByEmail} is no longer an active Root user` };
+  const { accessFor, resolveMode } = await import("../authz/engine.js");
+  const mode = (await resolveMode()).mode;
+  if (!mode) return { ok: [], dropped: all, reason: "DPMS's authorization mode is misconfigured: nothing runs until it is fixed" };
+  const acc = await accessFor({ adminId: run.requestedById, email: u.email, role: u.role }, mode);
+  const permission = ["HISTORICAL", "AFFECTED"].includes(run.kind) ? "calc.recalculate" : "calc.run";
+  if (!acc.has(permission)) return { ok: [], dropped: all, reason: `${run.requestedByEmail} no longer holds ${permission}` };
+  let allowed: Set<string>;
+  try {
+    const r = await runEntities(acc, permission, run.level, { from: run.periodFrom, to: run.periodTo, timeZone: zoneOf(run) }, { company: run.scope?.company ?? undefined, department: run.scope?.department ?? undefined });
+    allowed = new Set(r.ids);
+  } catch { allowed = new Set(); }
+  const ok = all.filter((e) => allowed.has(e));
+  const dropped = all.filter((e) => !allowed.has(e));
+  return { ok, dropped, reason: dropped.length ? `${run.requestedByEmail} no longer covers ${dropped.length} of the run's entities (grants revoked or expired since it was queued)` : "" };
+}
+
 /* ── Creating, cancelling, retrying ───────────────────────────────────────── */
 
 export interface RunInput extends ScopeIn {
   kind?: unknown; mode?: unknown; level?: unknown; periodType?: unknown; date?: unknown; from?: unknown; to?: unknown;
   idempotencyKey?: unknown; reason?: unknown; prorateBasis?: unknown; recalcOf?: unknown; causes?: unknown; scheduleId?: unknown;
+  /** Task 07 A5: calculate on this validated snapshot of exactly the run's period (how a run can become official). */
+  orgSnapshotId?: unknown;
 }
 
 async function nextSeq() {
@@ -161,7 +196,18 @@ export async function createRun(acc: Access | null, input: RunInput, system: { e
   const ent = await runEntities(acc, permission, level, period, input);
   if (!ent.ids.length) throw httpError("Nothing to calculate: no one in this scope and period", 422);
   const scope = { company: input.company ? oid(String(input.company)) : null, department: input.department ? oid(String(input.department)) : null, entities: Array.isArray(input.entities) && input.entities.length ? ent.ids.map(oid) : null };
-  const request = { kind, mode, level, period: [period.type, period.from, period.to], scope: { c: scope.company && String(scope.company), d: scope.department && String(scope.department), e: [...ent.ids].sort() }, prorateBasis, recalcOf: input.recalcOf ?? null };
+  // Task 07 A5: a run is calculated on a chosen, validated snapshot of exactly its period only when asked to
+  // (that is how a run can become official); otherwise the worker freezes a new one, which has no evidence.
+  let pinnedSnapshot: string | null = null;
+  if (input.orgSnapshotId) {
+    const { DpmsOrgSnapshot } = await import("../../../models/dpms/orgSnapshotModels.js");
+    const snap = await DpmsOrgSnapshot.findOne({ tenant: tenant(), snapshotId: String(input.orgSnapshotId) }).select("snapshotId status periodFrom periodTo").lean();
+    if (!snap) throw httpError(`Organization snapshot ${input.orgSnapshotId} not found`, 404);
+    if (snap.status !== "VALIDATED") throw httpError(`Organization snapshot ${snap.snapshotId} isn't validated (${snap.status})`, 422);
+    if (snap.periodFrom !== period.from || snap.periodTo !== period.to) throw httpError(`Organization snapshot ${snap.snapshotId} covers ${snap.periodFrom} to ${snap.periodTo}, not this run's period`, 422);
+    pinnedSnapshot = snap.snapshotId;
+  }
+  const request = { kind, mode, level, period: [period.type, period.from, period.to], scope: { c: scope.company && String(scope.company), d: scope.department && String(scope.department), e: [...ent.ids].sort() }, prorateBasis, recalcOf: input.recalcOf ?? null, ...(pinnedSnapshot ? { orgSnapshotId: pinnedSnapshot } : {}) };
   const requestHash = sha(request);
   const idem = input.idempotencyKey ? String(input.idempotencyKey).slice(0, 200) : null;
   if (idem) {
@@ -182,7 +228,7 @@ export async function createRun(acc: Access | null, input: RunInput, system: { e
         scope, entities: ent.ids.map(oid), excludedSelf: ent.excludedSelf ? oid(ent.excludedSelf) : null,
         scopeCompanies: ent.companies.map(oid), scopeDepartments: ent.departments.map(oid),
         options: { prorateBasis, timeZone: period.timeZone }, status: "QUEUED", activeLock, idempotencyKey: idem, requestHash,
-        dataSeq: await visibleSeq(), knownAt: new Date(), orgSnapshotId: null, engineVersion: CALC_ENGINE_VERSION,
+        dataSeq: await visibleSeq(), knownAt: new Date(), orgSnapshotId: pinnedSnapshot, engineVersion: CALC_ENGINE_VERSION,
         progress: { total: ent.ids.length, done: 0, skipped: 0, failed: 0, byState: {}, skippedByReason: {} },
         recalcOf: input.recalcOf ? String(input.recalcOf) : null, causes: Array.isArray(input.causes) ? input.causes : [],
         scheduleId: input.scheduleId ? String(input.scheduleId) : null,
@@ -301,7 +347,7 @@ export async function overview(acc: Access) {
     runs: Object.fromEntries(byStatus.map((x) => [x._id, x.n])), recent, enabledSchedules: scheduled,
     worker: { enabled: process.env.DPMS_CALC_WORKER === "on", note: process.env.DPMS_CALC_WORKER === "on" ? "The worker processes queued runs" : "The worker is off in this environment: queued runs wait (DPMS_CALC_WORKER)" },
     scheduler: { enabled: process.env.DPMS_CALC_SCHEDULER === "on", note: process.env.DPMS_CALC_SCHEDULER === "on" ? "Enabled schedules queue runs" : "The scheduler is off in this environment: no schedule queues anything (DPMS_CALC_SCHEDULER)" },
-    engineVersion: CALC_ENGINE_VERSION, blockers: globalBlockers(),
+    engineVersion: CALC_ENGINE_VERSION, blockers: await globalBlockers(),
   };
 }
 
@@ -341,7 +387,14 @@ export async function listResults(acc: Access, q: Record<string, unknown>) {
   if (q.official === "1") after["official.eligible"] = true;
   if (q.official === "0") after["official.eligible"] = false;
   const pipeline: PipelineStage[] = [{ $match: match }];
-  if (current) pipeline.push({ $sort: { entity: 1, runSeq: -1 } }, { $group: { _id: "$entity", doc: { $first: "$$ROOT" }, revisions: { $sum: 1 } } }, { $replaceRoot: { newRoot: { $mergeObjects: ["$doc", { revisions: "$revisions" }] } } });
+  // Task 07 A3: the current result is the latest completed, valid one. A recalculation that failed for an entity
+  // never replaces its previous result; it shows as the latest attempt instead.
+  if (current) pipeline.push(
+    { $sort: { entity: 1, runSeq: -1 } },
+    { $group: { _id: "$entity", latestAttempt: { $first: { runId: "$runId", state: "$state", runSeq: "$runSeq" } }, any: { $first: "$$ROOT" }, valid: { $push: { $cond: [{ $ne: ["$state", "FAILED"] }, "$$ROOT", "$$REMOVE"] } }, revisions: { $sum: 1 } } },
+    // The latest valid result; only an entity that never had one shows its (failed) latest attempt.
+    { $replaceRoot: { newRoot: { $mergeObjects: [{ $ifNull: [{ $first: "$valid" }, "$any"] }, { revisions: "$revisions", latestAttempt: "$latestAttempt" }] } } },
+  );
   if (Object.keys(after).length) pipeline.push({ $match: after });
   pipeline.push({ $facet: {
     items: [{ $sort: { entityLabel: 1, entity: 1 } }, { $skip: p.skip }, { $limit: p.pageSize }, { $project: LIST_PROJECTION }],
@@ -366,7 +419,8 @@ export async function getResult(acc: Access, id: string) {
   if (!r || !run || run.status !== "COMPLETED") throw httpError("Not found", 404);
   const visible = await segmentsVisible(acc, r);
   if (!visible.some(Boolean)) { await denied(acc, "calc.view", { result: id }).catch(() => undefined); throw httpError("Not found", 404); }
-  const newer = await DpmsCalcResult.find({ tenant: tenant(), entity: r.entity, entityType: r.entityType, periodFrom: r.periodFrom, periodTo: r.periodTo, mode: r.mode, runSeq: { $gt: r.runSeq } }).select("runId").lean();
+  // A3: only a newer valid result supersedes this one; a failed recalculation doesn't.
+  const newer = await DpmsCalcResult.find({ tenant: tenant(), entity: r.entity, entityType: r.entityType, periodFrom: r.periodFrom, periodTo: r.periodTo, mode: r.mode, runSeq: { $gt: r.runSeq }, state: { $ne: "FAILED" } }).select("runId").lean();
   const committedNewer = newer.length ? await DpmsCalcRun.countDocuments({ tenant: tenant(), runId: { $in: newer.map((x) => x.runId) }, status: "COMPLETED" }) : 0;
   const segments = r.segments.map((s, i) => (visible[i] ? s : { from: s.from, to: s.to, days: s.days, eligibleDays: s.eligibleDays, share: s.share, redacted: true, plans: [], score: null, reasons: ["Outside your scope"], planState: "", org: null, policyKey: null, scored: s.scored }));
   // A reader who sees only part of the period sees only the references of that part (which templates, KPI versions
@@ -381,11 +435,26 @@ export async function getResult(acc: Access, id: string) {
     const pols = new Set(shown.map((s) => s.policyKey).filter(Boolean));
     references = { ...r.references, frozenPlanHash: null, kpiVersions: r.references.kpiVersions.filter((x) => kpis.has(x)), templateVersions: r.references.templateVersions.filter((x) => tpls.has(x)), assignmentRules: r.references.assignmentRules.filter((x) => rules.has(x)), policies: r.references.policies.filter((x) => pols.has(x)), overrides: [] };
   }
-  return { ...r, segments, references, redactedSegments: visible.filter((v) => !v).length, superseded: committedNewer > 0, run };
+  const versions = await resultVersions({ entity: String(r.entity), entityType: r.entityType, periodFrom: r.periodFrom, periodTo: r.periodTo, mode: r.mode });
+  // Task 08A: a reader who sees only part of the period never sees the whole period's score, grade or coverage.
+  if (visible.some((v) => !v)) {
+    const score = { ...r.score, unrounded: null, rounded: null, grade: null, gradeLabel: null, clamped: null, coverage: null };
+    return { ...r, score, dayCoverage: null, reasons: [], limitations: [], official: { eligible: false, reasons: ["Part of this period is outside your scope: its overall result isn't shown"] }, segments, references, redactedSegments: visible.filter((v) => !v).length, superseded: committedNewer > 0, run, versions };
+  }
+  return { ...r, segments, references, redactedSegments: 0, superseded: committedNewer > 0, run, versions };
 }
 
-async function segmentsVisible(acc: Access, r: Pick<IDpmsCalcResult, "segments" | "company" | "department" | "entity" | "entityType">) {
+async function segmentsVisible(acc: Access, r: Pick<IDpmsCalcResult, "segments" | "company" | "department" | "entity" | "entityType"> & { references?: { timeZone?: string } }) {
   if (acc.bypass || acc.hasGroup("calc.view")) return r.segments.length ? r.segments.map(() => true) : [true];
+  // Task 08A: an employee's segment is visible by that segment's own days (Access.employeeAt), never because of where
+  // the person is now: a department head doesn't see the days before someone joined their department.
+  if (r.entityType === "EMPLOYEE" && r.segments.length) {
+    const { startOfDayInZone } = await import("../scorecard/common.js");
+    const zone = r.references?.timeZone ?? "Asia/Dubai";
+    const out: boolean[] = [];
+    for (const s of r.segments) out.push((await acc.employeeAt("calc.view", String(r.entity), startOfDayInZone(s.from, zone))).allowed);
+    return out;
+  }
   const of = async (company: string | null, department: string | null) =>
     (r.entityType === "EMPLOYEE" && (await covers(acc, "calc.view", { company: null, department: null, employee: String(r.entity) }))) ||
     (company ? await covers(acc, "calc.view", { company, department }) : false);
@@ -463,7 +532,7 @@ export async function readiness(acc: Access, input: RunInput) {
   checks.push({ key: "data", ok: rows > 0, severity: rows ? "INFO" : "WARNING", message: `${rows.toLocaleString()} committed observations in the period at data sequence ${seq}` });
   if (ent.excludedSelf) checks.push({ key: "self", ok: true, severity: "INFO", message: "Your own result is left out: someone else calculates it" });
   if (mode === "PERIOD_END" && !period.complete) checks.push({ key: "period", ok: false, severity: "WARNING", message: "The period hasn't ended: results will be calculated but not official" });
-  for (const b of globalBlockers()) checks.push({ key: "official", ok: false, severity: "WARNING", message: b });
+  for (const b of await globalBlockers()) checks.push({ key: "official", ok: false, severity: "WARNING", message: b });
   let plans: Record<string, number> = {};
   if (level === "EMPLOYEE") {
     const sample = ent.ids.slice(0, 2000);
@@ -613,11 +682,31 @@ export async function reproduceResult(acc: Access, id: string) {
   if (!run) throw httpError("Not found", 404);
   const snap = r.references.orgSnapshotId ? await loadOrgSnapshot(r.references.orgSnapshotId) : null;
   const rejected = !!snap && snap.header.status !== "VALIDATED";
-  const rc = newRunContext(run, rejected ? null : snap, rejected ? snap!.header.problems : [], globalBlockers(snap?.header.warnings ?? []));
+  const rc = newRunContext(run, rejected ? null : snap, rejected ? snap!.header.problems : [], await globalBlockers(snap?.header.warnings ?? [], run.orgSnapshotId ?? null));
   const out = run.level === "EMPLOYEE" ? await calculateEmployees(rc, [String(r.entity)], { persistPlan: false }) : await calculateUnits(rc, [String(r.entity)], { persistPlan: false });
   const o = out[0]?.outcome;
   const again = o && "result" in o ? o.result : null;
   const reproduces = !!again && again.hash === r.hash;
   await audit(acc, reproduces ? "calc_result.reproduced" : "calc_result.differs", "calc_result", id, null, { run: r.runId, stored: r.hash, recalculated: again?.hash ?? null }, "", r.runId);
   return { reproduces, stored: { hash: r.hash, score: r.score.unrounded, state: r.state }, recalculated: again ? { hash: again.hash, score: again.score.unrounded, state: again.state } : null, pinned: { orgSnapshotId: r.references.orgSnapshotId, dataSeq: r.references.dataSeq, knownAt: r.references.knownAt } };
+}
+
+/**
+ * Task 07 A3: for one entity and period, the latest attempt (any run, whatever its outcome), the latest completed
+ * result (a completed run's valid result) and the latest result eligible for official review.
+ */
+export async function resultVersions(q: { entity: string; entityType: string; periodFrom: string; periodTo: string; mode: string }) {
+  const base = { tenant: tenant(), entity: oid(q.entity), entityType: q.entityType, periodFrom: q.periodFrom, periodTo: q.periodTo, mode: q.mode };
+  const results = await DpmsCalcResult.find(base).sort({ runSeq: -1 }).select("runId runSeq state official.eligible createdAt").lean();
+  const runs = new Map((await DpmsCalcRun.find({ tenant: tenant(), runId: { $in: results.map((r) => r.runId) } }).select("runId status completedAt").lean()).map((r) => [r.runId, r]));
+  const pending = await DpmsCalcRun.findOne({ tenant: tenant(), entities: oid(q.entity), level: q.entityType, periodFrom: q.periodFrom, periodTo: q.periodTo, mode: q.mode, status: { $in: ["QUEUED", "RUNNING", "FAILED", "CANCELLED"] } }).sort({ runSeq: -1 }).select("runId runSeq status error").lean();
+  const done = results.filter((r) => runs.get(r.runId)?.status === "COMPLETED");
+  const latestResult = done[0] ?? null;
+  const attempt = pending && (!latestResult || pending.runSeq > latestResult.runSeq)
+    ? { runId: pending.runId, status: pending.status, state: null as string | null, error: pending.error ?? "" }
+    : latestResult ? { runId: latestResult.runId, status: "COMPLETED", state: latestResult.state, error: "" } : null;
+  const completed = done.find((r) => r.state !== "FAILED") ?? null;
+  const eligible = done.find((r) => r.state !== "FAILED" && r.official?.eligible) ?? null;
+  const ref = (r: typeof completed) => (r ? { resultId: String(r._id), runId: r.runId, runSeq: r.runSeq, state: r.state, at: r.createdAt } : null);
+  return { latestAttempt: attempt, latestCompleted: ref(completed), latestEligible: ref(eligible), revisions: done.length };
 }

@@ -1,0 +1,49 @@
+DPMS Task 08A — full regression, 19 Dec 2026
+Every isolated suite in backend/scripts/*-check.sh (42), each on its own throwaway mongod (MongoDB 8.2.6), synthetic data, no production system.
+
+Result: 40 of 42 suites pass. 3535 of 3538 checks pass (counting the reruns noted below).
+The two failing suites are the known pre-DPMS commission failures (DEP-09), unchanged since Task 05:
+  commission-engine-check 165/167, crm-commission-check 41/42.
+
+access-check exit=0 4s :: All 115 checks passed
+backups-check exit=0 97s :: 106/106 checks passed
+bangalore-revenue-check exit=0 1s :: 15/15 passed
+booked-meetings-check exit=0 4s :: 15/15 checks passed
+calls-check exit=0 :: 27/27 checks passed (rerun on ports 27419/5419; the first run refused to start because the local demo held its default port 27095)
+class-tv-check exit=0 66s :: 53/53 checks passed
+commission-engine-check exit=1 693s :: 165/167 checks passed
+commission-plan-check exit=0 5s :: 57/57 checks passed
+crm-commission-check exit=1 33s :: 41/42 checks passed
+crm-lead-moves-check exit=0 3s :: 50/50 checks passed
+crm-leads-check exit=0 28s :: 27/27 checks passed
+cs-mentors-tv-check exit=0 25s :: 21/21 checks passed
+cs-tv-amounts-check exit=0 3s :: 56/56 checks passed
+cses-check exit=0 3s :: 56/56 checks passed
+dgo-achievers-check exit=0 5s :: 41/41 checks passed
+dgo-kpi-facts-check exit=0 3s :: 37/37 checks passed
+dpms-access-check exit=0 8s :: All 169 checks passed
+dpms-calc-check exit=0 75s :: All 122 checks passed
+dpms-check exit=0 3s :: All 207 checks passed
+dpms-data-check exit=0 9s :: All 212 checks passed
+dpms-data-scale-check exit=0 121s :: All 20 checks passed
+dpms-data04b-check exit=0 10s :: All 114 checks passed
+dpms-employee-scorecard-check exit=0 5s :: All 55 checks passed
+dpms-kpi-check exit=0 12s :: All 204 checks passed
+dpms-scorecard-check exit=0 24s :: All 206 checks passed
+dpms-settings-check exit=0 3s :: All 206 checks passed
+enrolment-flow-check exit=0 3s :: 7/7 checks passed
+meetings-report-check exit=0 5s :: 34/34 checks passed
+mentor-kpi-check exit=1 2s :: 90/94 checks passed  — transient: rerun twice on this tree 94/94, and 94/94 on the untouched b81d0b8
+mentors-tv-check exit=0 24s :: 19/19 checks passed
+move-close-to-draw-check exit=0 2s :: 28/28 checks passed
+office-lock-check exit=0 5s :: 138/138 checks passed
+old-books-check exit=0 1s :: 16/16 passed
+pending-check exit=0 13s :: 31/31 checks passed
+pocket-check exit=0 5s :: 86/86 checks passed
+sales-pending-check exit=0 56s :: 111/111 checks passed
+sales-report-check exit=0 40s :: 29/29 checks passed
+sales-tv-check exit=0 77s :: 124/124 checks passed
+salespeople-check exit=0 114s :: 39/39 checks passed
+traffic-check exit=0 65s :: 305/305 checks passed
+traffic-lead-detail-check exit=0 42s :: 47/47 passed
+tv-media-check exit=0 3s :: 30/30 checks passed
