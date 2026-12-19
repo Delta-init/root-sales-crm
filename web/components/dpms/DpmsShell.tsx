@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type CSSProper
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  ArrowLeft, Award, Building2, ClipboardList, Database, FileCheck2, FileSignature, History, LayoutDashboard, RefreshCw, ShieldCheck,
+  ArrowLeft, Award, Building2, Calculator, ClipboardList, Database, FileCheck2, FileSignature, History, LayoutDashboard, RefreshCw, ShieldCheck,
   SlidersHorizontal, Target, Users,
 } from "lucide-react";
 import { ImpersonationBanner } from "@/components/shared/ImpersonationBanner";
@@ -34,6 +34,7 @@ const ALL_SECTIONS = [
   { href: "/dpms/data-sources", label: "Data sources", icon: Database, needs: "datasource.view" },
   { href: "/dpms/kpis", label: "KPIs", icon: Target, needs: "kpi.view" },
   { href: "/dpms/scorecards", label: "Scorecards", icon: ClipboardList, needs: "template.view" },
+  { href: "/dpms/calculations", label: "Calculations", icon: Calculator, needs: "calc.view" },
   { href: "/dpms/approvals", label: "Change approvals", icon: FileSignature, needs: "approval.view" },
   { href: "/dpms/permissions", label: "Permissions", icon: ShieldCheck, needs: "security.manage" },
   { href: "/dpms/audit", label: "Audit history", icon: History, needs: "audit.view" },

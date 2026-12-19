@@ -1,6 +1,6 @@
 # DPMS technical dependency register
 
-**Status at Task 06 delivery (18 Dec 2026).** One item is resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes. Every other item is **open**. Task 05 added DEP-32 to DEP-35; Task 06 adds DEP-36. Progress is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
+**Status at Task 07 delivery (19 Dec 2026).** One item is resolved with verification evidence: **DEP-23 (Excel import)**, see the Task 04B notes. Every other item is **open**. Task 05 added DEP-32 to DEP-35; Task 06 added DEP-36; Task 07 adds DEP-37 and DEP-38. Progress is recorded in the progress notes below. The register stays with the DPMS documentation and is updated as each item is resolved. An item is closed only with evidence.
 
 **Severity:**
 - **Blocker:** must be resolved before official KPI calculations or production use.
@@ -76,7 +76,30 @@
 |---|---|---|---|---|---|---|
 | DEP-36 | **Management approval of scorecard templates and plan assignments** | The registry, workflow, assignment engine and 8 demonstration templates exist. No real template is published and nobody real is assigned. Demonstrations can't be published or assigned. Publication needs a management approval reference; assignments and overrides need a second person. | Nobody has an official KPI plan until each department's templates are approved, published and assigned. | Management, each department head, HR | **Blocker** | Any official scorecard |
 
+### Added with Task 07 (Automated KPI Calculation Engine)
+
+| ID | Dependency | Current state | Effect on DPMS | Owner | Severity | Needed before |
+|---|---|---|---|---|---|---|
+| DEP-37 | **Approval to run the calculation worker and schedules** | The worker, the scheduler and schedules are built and tested on isolated data. Both switches (`DPMS_CALC_WORKER`, `DPMS_CALC_SCHEDULER`) are off unless set; no environment sets them. Every schedule is saved disabled. | Runs can be queued, but no environment processes them. No result is produced outside the isolated checks. | Management (approve), then operations | **Blocker** | Periodic results in any environment |
+| DEP-38 | **Per-company period days** | A run cuts its period in the group policy's time zone and pins it; every day-based decision of the run uses that zone. A company whose policy sets another zone (DEP-13) is calculated on the group's days. Task 06's plan resolver still decides "today" and "has the period ended" (freezing) by Dubai's day (`scorecard/common.ts`, `scorecard/plans.ts`). | For a company outside the group's time zone, a period's first and last days can differ by a few hours from its local days. | DPMS (Root) | Medium | Official results for a company in another time zone |
+
 ### Progress notes (items still open)
+
+- **Task 07 (Automated KPI Calculation Engine).** No dependency closes. DEP-37 and DEP-38 are added.
+  - **DEP-33, assignments, overrides and weights:** the condition for closing is now met. The engine scores each KPI against the resolved plan's final target: template, then company, department and employee overrides, with additive targets prorated by segment. This is checked in `check:dpms-calc` sections 1–3. **Proposed for closure at the Task 07 review**; left open here, as the brief asks.
+  - **DEP-34, scheduled calculation engine:** built. It has a queue and worker, lease, heartbeat and recovery, retry and cancel, atomic visibility, failure isolation and schedules, with 92 checks at 5,000 employees and 100,000 observations. It stays open until the worker is switched on in an environment (DEP-37).
+  - **DEP-11, scorecards cite versions:** every calculation result now stores, with a hash:
+    - the frozen plan hash and the official plan snapshot (when one matches);
+    - the organization snapshot, the data commit sequence (`dataSeq`) and "known at";
+    - the KPI, template, policy, assignment-rule and override versions;
+    - the prorating basis and the time zone.
+    A stored result reproduces exactly after source corrections, HRMS changes and new KPI versions. It stays open until scorecards (a later task) cite results.
+  - **DEP-06, validated snapshots:** each run validates and pins a frozen organization snapshot (Task 06 A1). A rejected snapshot blocks every result of the run. **Every result is monitoring-only while DEP-06 is open**, and a missing HRMS sync record adds a blocker too. The official path is exercised only in isolated checks (`DPMS_DEP06_VERIFIED=yes`, which no deployment sets).
+  - **DEP-27, holidays:** prorating by working days counts weekends only, and makes the result PROVISIONAL, so it can't be official. Calendar days are the default.
+  - **DEP-10, policy approval:** with no group policy published, results use the built-in defaults and are not officially eligible.
+  - **DEP-02, team IDs:** no team-level result can exist while teams are derived.
+  - **DEP-05, leaving dates:** a leaver's plan is BLOCKED, and so is their result.
+
 
 - **Task 06 (Scorecard Templates and KPI Assignment Engine).** No dependency closes.
   - **DEP-33, assignments, overrides and weights:** built. Templates set categories, weights and template targets; assignment rules decide who gets which template; approved, expiring overrides layer targets and weights (company, department, team, employee). Plans show every layer. It stays open until Task 07's scoring reads the resolved plan's final targets: the Task 05 evaluator's own override provider is still empty.

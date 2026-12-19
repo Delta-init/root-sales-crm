@@ -1,0 +1,112 @@
+check:dpms-calc (backend/scripts/dpms-calc-check.sh), 19 Dec 2026, run during the full regression.
+Scratch mongod on 127.0.0.1, bun --no-env-file, grants mode, worker and scheduler off (the checks drive the worker directly).
+Default scale: DPMSCALC_PEOPLE=5000, DPMSCALC_ROWS=100000. Nothing connected to production.
+
+  ✓ synthetic data collected and committed through the Task 04 engine
+1. Weighted scoring: normalize, weigh once, allocate
+  ✓ a run is queued, with its data sequence and the engine version pinned
+  ✓ the worker completes it
+  ✓ s1: calls 80/100 → 8 of 10 points (0.8 × 60) and deals 10/10 → 10 of 10 (1.0 × 40): 88
+  ✓ …each KPI normalized by its own maximum (10), not the template's item points (60, 40)
+  ✓ …weights applied once: had the category weight been applied again, s1 would score 0.8×60×0.6 + 1×40×0.4 = 44.8, not 88
+  ✓ …graded on the policy's bands
+  ✓ multiple responsibilities: s2's Sales plan 80 (80% allocation) and Mentoring plan 50 (20%): 0.8 × 80 + 0.2 × 50 = 74
+  ✓ one business result never counts twice: dup's second plan measures DEALS again without an approved sharing: BLOCKED
+  ✓ no plan assigned (Legal): BLOCKED, never scored
+2. Missing data, genuine zeros, mandatory KPIs
+  ✓ cs1: no cases, and the cases system covers the whole month: a genuine zero, scored 0 (not missing)
+  ✓ cs2: the cases system doesn't know cs2: missing, never zero; the KPI is mandatory: INCOMPLETE, no score
+  ✓ cs4: an optional KPI (calls) missing under a policy that waits: INCOMPLETE, the weight not redistributed
+  ✓ cs3: both present: 40/50 cases (0.8 × 70) and 60/100 calls (0.6 × 30): 74
+  ✓ Bangalore's approved policy redistributes b1's missing optional calls over deals: 100, citing the approval
+  ✓ b2 has both: 8/10 deals (0.8 × 40) and 70/100 calls (0.7 × 60): 74
+3. Segments, prorating and transfers
+  ✓ the mover has two segments, Sales to the 15th and Marketing from the 16th
+  ✓ Sales half: counted targets prorated to half (calls 40/50 → 8 × 6 = 48; deals 3/5 → 6 × 4 = 24): 72
+  ✓ Marketing half: ratio targets never prorated (CPL 250 vs 250, CPQL 500 vs 500): 100
+  ✓ …combined by calendar days (72 × 15 + 100 × 15) ÷ 30 = 86, and the person is in both departments' scope
+  ✓ the joiner from the 16th: one 15-day segment, targets halved (calls 40/50, deals 5/5): 88
+  ✓ prorating by working days without a holiday calendar: PROVISIONAL, saying why (DEP-27)
+4. Above employees: units' own KPIs, ratio of sums
+  ✓ Marketing's CPL is the ratio of sums (4,500 ÷ 17 = 264.7058), never the average of people's CPLs (200, 300, 250)
+  ✓ Marketing's CPQL likewise (4,500 ÷ 6 = 750, not an average): 750
+  ✓ the department's result is its own plan, not an average of its employees' scores
+  ✓ the company's deals are read at company level from the events (10+5+5+6+3+5 = 34, each deal once), not added up from results
+  ✓ the group reads the group's events (Academy 34 + Bangalore 18 = 52 deals, December excluded)
+5. Rounding, caps and grades (the policy's)
+  ✓ a tie at 74.125: HALF_UP 74.13, HALF_EVEN 74.12, FLOOR 74.12, CEIL 74.13; unrounded kept exactly
+  ✓ grade boundary: 89.995 grades B on the unrounded score, A on the rounded one (90.00)
+  ✓ above the policy's maximum (authorized stretch, 112): clamped to 100 under CLAMP, refused under REJECT
+  ✓ the policy's score range maps the 0–100 weighted total (range 0–5: 88 → 4.4)
+  ✓ intermediate values are kept to 10 places, free of division noise (no 40.00000000000000002)
+  ✓ a day starts in the period's time zone, not Dubai's (Dubai, Kolkata, New York on both daylight-saving switch days)
+  ✓ …each run pins the policy's time zone, and its results cite it
+6. Calculation success is not official eligibility
+  ✓ every result stays monitoring-only while DEP-06 isn't verified in production
+  ✓ …and while no HRMS sync is recorded, the organization snapshot's warning is a blocker too
+  ✓ with the blockers resolved (isolated test only), a calculated result in an ended period is officially eligible
+  ✓ an incomplete one still isn't (the template needs every mandatory KPI and all the weight)
+  ✓ live monitoring of December reads up to today and is never official
+7. Runs: idempotency, concurrency, cancellation
+  ✓ the same idempotency key and request return the same run
+  ✓ the same key for a different request is refused
+  ✓ a second run for the same level, period and scope while one is queued is refused
+  ✓ a queued run is cancelled at once, and the lock released
+  ✓ a cancelled run is never picked up
+8. Crash recovery, atomic visibility, concurrent readers
+  ✓ s1's current result reflects the correction: 100
+  ✓ a worker that dies mid-run leaves no status behind
+  ✓ …its first chunk is written but invisible: the run is RUNNING and readers still see the previous run
+  ✓ while its lease holds, no other worker takes it
+  ✓ the lease expired: it shows as stale
+  ✓ another worker resumes it where it stopped: every entity exactly once, attempts 2, COMPLETED
+  ✓ concurrent readers saw one complete run at a time, never a mix (7 reads: CR-000011-C17A)
+  ✓ and now the recovered run's results are current
+  ✓ a running run cancelled: it stops at its next chunk, CANCELLED, and none of its results ever shows
+  ✓ one entity failing never stops the others: s2 FAILED, the rest calculated, the run COMPLETED
+  ✓ a run failing as a whole is retried up to its limit, then FAILED with the error
+  ✓ …and retried by hand once fixed, it completes
+9. Reproducibility and recalculation
+  ✓ a stored result reproduces exactly from what it pinned
+  ✓ after a source correction, an HRMS change and a new KPI version, the stored result still reproduces
+  ✓ affected entities: s2's data was corrected; everyone in Sales has a new KPI version; sself moved department
+  ✓ recalculation is a new revision; older ones are kept and marked superseded
+  ✓ s1 recalculated against K_CALLS V2 (target 120: 100 calls → 8.33 points): the new revision differs
+  ✓ run comparison: changed and unchanged per entity ({"CHANGED":5,"SAME":1})
+  ✓ right after recalculating, nothing more is affected for the recalculated people
+  ✓ results never change in place
+  ✓ runs are never deleted
+10. Permissions, scope and audit
+  ✓ Bangalore's administrator can't calculate an Academy person
+  ✓ …a run without a scope reaches only Bangalore's people
+  ✓ a run started by someone leaves their own result out (sself now sits in Media)
+  ✓ a run for only one's own result is refused
+  ✓ an employee can't start runs
+  ✓ Sales's head sees Sales's people, the mover included, and nobody else (6)
+  ✓ …the mover's Marketing days are hidden from Sales's head
+  ✓ …and so are the references of those days (only Sales's template and KPI versions, no frozen plan hash)
+  ✓ Bangalore's administrator sees no Academy result
+  ✓ someone else's run can't be cancelled from another company
+  ✓ schedules need calc.schedule across the group
+  ✓ a schedule is created disabled, whatever was asked
+  ✓ a schedule's time zone must be a real IANA zone
+  ✓ the scheduler is off in this environment: a tick queues nothing
+  ✓ an enabled schedule (forced on, isolated) queues one run per period and day; a repeated tick queues none
+  ✓ the worker is off by default
+  ✓ every step is audited (calc_result.reproduced, calc_run.cancel_requested, calc_run.cancelled, calc_run.completed, calc_run.failed, calc_run.queued, calc_run.requeued, calc_run.resumed, calc_run.retried, calc_run.started, calc_schedule.created, calc_schedule.enabled, org_snapshot.validated)
+  ✓ routes: an employee gets 403 on starting a run; the auditor reads the audit; Bangalore's administrator can't open an Academy result
+  ✓ routes: nobody without a grant gets 403 everywhere
+11. Demonstration fixtures by department
+  DEMO_JSON {"Operations (Bangalore)":{"CALCULATED":2},"CS":{"CALCULATED":2,"INCOMPLETE":2},"Sales":{"BLOCKED":1,"PROVISIONAL":3},"Finance":{"CALCULATED":1},"HR":{"CALCULATED":1},"IT":{"CALCULATED":1},"Marketing":{"CALCULATED":2,"PROVISIONAL":1},"Media":{"CALCULATED":1,"INCOMPLETE":1},"Mentors":{"CALCULATED":1},"Legal":{"BLOCKED":1}}
+  ✓ Sales, Marketing, Media, IT, HR, Finance, Mentors and CS each have a calculated synthetic result
+  ✓ successful, incomplete and blocked results are all demonstrated (provisional in section 3)
+12. Performance at 5,000 employees and 100,000 observations
+  ✓ 100,000 synthetic observations collected and committed
+  ✓ all 5,000 employees calculated in one run
+  ✓ the 1 in 50 who joined mid-month are prorated in the same run
+  ✓ the current results page with an exact total
+  ✓ a result of the scale run reproduces
+  ⏱  5000 people set up 886 ms · 100000 rows collected 38813 ms · run 15833 ms (3.17 ms/employee) · page 87 ms · reproduce 4717 ms · peak RSS 779 MB
+  CALC_PERF_JSON {"people":5000,"observations":100000,"peopleSetupMs":886,"collectMs":38813,"queueMs":44,"runMs":15833,"perEmployeeMs":3.17,"listPageMs":87,"reproduceMs":4717,"peakRssMB":779,"peakHeapMB":191,"results":{"count":5058,"sizeMB":22.2,"avgObjBytes":4603,"indexMB":0.2,"indexes":7},"observationsColl":{"count":100124,"sizeMB":113.8,"avgObjBytes":1191,"indexMB":9,"indexes":11},"plans":{"count":5030,"sizeMB":16.7,"avgObjBytes":3479,"indexMB":0.2,"indexes":3},"runQuery":{"keys":5000,"docs":5000,"ms":6}}
+  ✓ the run reads results by index (5000 keys for 5000 documents)
+All 92 checks passed

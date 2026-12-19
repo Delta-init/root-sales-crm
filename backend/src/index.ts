@@ -66,6 +66,8 @@ const start = async () => {
   startPocketWorker();
   // DPMS Task 04A: data collection on schedule, off unless DPMS_DATA_WORKER=true.
   void import("./services/dpms/data/sync.js").then((m) => m.startDataWorker());
+  // DPMS Task 07: the calculation worker and scheduler, each off unless DPMS_CALC_WORKER=on / DPMS_CALC_SCHEDULER=on.
+  void import("./services/dpms/calc/worker.js").then((m) => m.startCalcWorker());
   // DPMS: the organization read from HRMS once a day. DPMS_WORKER=false for a second process.
   startDpmsWorker();
 };

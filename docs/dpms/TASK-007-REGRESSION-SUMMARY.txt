@@ -1,0 +1,55 @@
+Root backend check suites with Task 07, 19 Dec 2026. Each suite on its own throwaway database (scratch mongod on 127.0.0.1, bun --no-env-file); nothing connected to production.
+Run on the working tree committed as Task 07 (dpms-calc at its default of 5,000 synthetic employees and 100,000 observations; dpms-scorecard at 5,000).
+
+Type-checks: backend (bunx tsc --noEmit -p .) clean; web (npx tsc --noEmit -p .) clean.
+
+   access-check exit=0 All 115 checks passed
+   backups-check exit=0 106/106 checks passed
+   bangalore-revenue-check exit=0 15/15 passed
+   booked-meetings-check exit=0 15/15 checks passed
+   calls-check exit=0 27/27 checks passed
+   class-tv-check exit=1 52/53 checks passed
+   commission-engine-check exit=1 165/167 checks passed
+   commission-plan-check exit=0 57/57 checks passed
+   crm-commission-check exit=1 41/42 checks passed
+   crm-lead-moves-check exit=0 50/50 checks passed
+   crm-leads-check exit=0 27/27 checks passed
+   cs-mentors-tv-check exit=0 21/21 checks passed
+   cs-tv-amounts-check exit=0 56/56 checks passed
+   cses-check exit=0 56/56 checks passed
+   dgo-achievers-check exit=0 41/41 checks passed
+   dgo-kpi-facts-check exit=0 37/37 checks passed
+   dpms-access-check exit=0 All 169 checks passed
+   dpms-calc-check exit=0 All 92 checks passed
+   dpms-check exit=0 All 207 checks passed
+   dpms-data-check exit=0 All 212 checks passed
+   dpms-data-scale-check exit=0 All 20 checks passed
+   dpms-data04b-check exit=0 All 114 checks passed
+   dpms-kpi-check exit=0 All 204 checks passed
+   dpms-scorecard-check exit=0 All 206 checks passed
+   dpms-settings-check exit=0 All 206 checks passed
+   enrolment-flow-check exit=0 7/7 checks passed
+   meetings-report-check exit=0 34/34 checks passed
+   mentor-kpi-check exit=0 94/94 checks passed
+   mentors-tv-check exit=0 19/19 checks passed
+   move-close-to-draw-check exit=0 28/28 checks passed
+   office-lock-check exit=0 138/138 checks passed
+   old-books-check exit=0 16/16 passed
+   pending-check exit=0 31/31 checks passed
+   pocket-check exit=0 86/86 checks passed
+   sales-pending-check exit=0 111/111 checks passed
+   sales-report-check exit=0 29/29 checks passed
+   sales-tv-check exit=1 122/124 checks passed
+   salespeople-check exit=0 39/39 checks passed
+   traffic-check exit=0 305/305 checks passed
+   traffic-lead-detail-check exit=0 47/47 passed
+   tv-media-check exit=0 30/30 checks passed
+
+Result: 41 suites; 37 pass. 3,453 checks run, 3,447 passed, 3,067 in the 37 passing suites (computed from the per-suite lines above).
+
+The 4 failing suites, none caused by Task 07:
+   commission-engine 165/167 and crm-commission 41/42: the known pre-DPMS failures (DEP-09), unchanged since Task 01.
+   class-tv 52/53 ("an LMS from before it said where…"): time-dependent. It passed at 21:06 on 18 Dec and has failed in every run since 23:05 that evening, including on the Task 06 commit 6192269. It touches no DPMS code.
+   sales-tv 122/124 (two "asked for each earlier month once" cache checks): fails identically on 167ee42, the pushed Task 06 corrections without any Task 07 code (re-run at 03:10, 122/124, the same two checks). It passed 124/124 on 18 Dec. It touches no DPMS code. Its cache-timing checks also vary with machine load: a re-run on the Task 07 tree under load gave 117/124 (five more "not asked again inside 30 s" checks).
+
+New this task: dpms-calc-check, 92/92. Every earlier DPMS suite passes with its earlier count: dpms 207, dpms-access 169, dpms-settings 206, dpms-data 212, dpms-data04b 114, dpms-data-scale 20, dpms-kpi 204, dpms-scorecard 206 (168 before the Task 06 corrections added section 13).

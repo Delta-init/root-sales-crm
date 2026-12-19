@@ -9,7 +9,7 @@
 export interface PermissionDef {
   key: string;
   label: string;
-  module: "Organization" | "Performance" | "KPIs" | "Assessments" | "Reports" | "Policy" | "Security" | "Sync" | "Data sources" | "Scorecards";
+  module: "Organization" | "Performance" | "KPIs" | "Assessments" | "Reports" | "Policy" | "Security" | "Sync" | "Data sources" | "Scorecards" | "Calculations";
   /** Enforced by an endpoint today. False: registered for a later task's module. */
   live: boolean;
   /** Which scopes the permission makes sense at. SELF/EMPLOYEE grants of a unit-level permission grant nothing. */
@@ -73,6 +73,15 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "override.manage", label: "Request target and weight overrides", module: "Scorecards", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "override.approve", label: "Approve target and weight overrides (never one's own)", module: "Scorecards", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
   { key: "plan.view", label: "View resolved KPI plans", module: "Scorecards", live: true, scopes: ["SELF", "EMPLOYEE", "DEPARTMENT", "COMPANY", "GROUP"] },
+  // Task 07: the calculation engine. Viewing, starting, cancelling, recalculating, scheduling and reading history and
+  // audit are separate. A run never includes the requester's own result; schedules are group-wide only.
+  { key: "calc.view", label: "View calculation runs and results", module: "Calculations", live: true, scopes: ["SELF", "EMPLOYEE", "DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "calc.run", label: "Start calculation runs (never for one's own result)", module: "Calculations", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "calc.cancel", label: "Cancel calculation runs", module: "Calculations", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "calc.recalculate", label: "Recalculate (historical and affected entities)", module: "Calculations", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "calc.schedule", label: "Configure calculation schedules", module: "Calculations", live: true, scopes: ["GROUP"] },
+  { key: "calc.history", label: "View recalculation history and compare runs", module: "Calculations", live: true, scopes: ["DEPARTMENT", "COMPANY", "GROUP"] },
+  { key: "calc.audit", label: "View the calculation audit", module: "Calculations", live: true, scopes: ["COMPANY", "GROUP"] },
   { key: "policy.view", label: "View grading and performance policies", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
   { key: "policy.manage", label: "Manage grading and performance policies", module: "Policy", live: true, scopes: ["COMPANY", "GROUP"] },
   { key: "assessment.submit", label: "Submit manual assessments", module: "Assessments", live: false, scopes: ["EMPLOYEE", "TEAM", "DEPARTMENT", "COMPANY", "GROUP"] },
@@ -96,27 +105,27 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "group_management", name: "Group Management", description: "Sees every company's organization and performance; exports; reviews and publishes KPI definitions.",
-    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view", "kpi.view", "kpi.test", "kpi.review", "kpi.publish", "kpi.retire", "kpi.history", "kpi.audit", "approval.view", "approval.record", "approval.verify", "template.view", "template.review", "template.publish", "template.history", "assignment.view", "assignment.approve", "override.approve", "plan.view"],
+    permissions: ["org.view", "sync.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "perf.group.view", "policy.view", "report.export", "audit.view", "kpi.view", "kpi.test", "kpi.review", "kpi.publish", "kpi.retire", "kpi.history", "kpi.audit", "approval.view", "approval.record", "approval.verify", "template.view", "template.review", "template.publish", "template.history", "assignment.view", "assignment.approve", "override.approve", "plan.view", "calc.view", "calc.history", "calc.audit"],
     scopes: ["GROUP"],
   },
   {
     key: "company_admin", name: "Company Administrator", description: "Runs DPMS for one company: its people, policies, assignments and access.",
-    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "policy.view", "policy.manage", "assignment.manage", "report.export", "audit.view", "security.manage", "datasource.view", "data.view", "data.approve", "approval.view", "approval.record", "template.view", "template.history", "assignment.view", "assignment.assign", "assignment.approve", "override.manage", "override.approve", "plan.view"],
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "perf.company.view", "policy.view", "policy.manage", "assignment.manage", "report.export", "audit.view", "security.manage", "datasource.view", "data.view", "data.approve", "approval.view", "approval.record", "template.view", "template.history", "assignment.view", "assignment.assign", "assignment.approve", "override.manage", "override.approve", "plan.view", "calc.view", "calc.run", "calc.cancel", "calc.recalculate", "calc.history", "calc.audit"],
     scopes: ["COMPANY"],
   },
   {
     key: "kpi_admin", name: "KPI Administrator", description: "Defines KPIs, data sources and scorecard templates.",
-    permissions: ["org.view", "kpi.manage", "kpi.view", "kpi.create", "kpi.edit", "kpi.test", "kpi.history", "datasource.view", "datasource.manage", "datasource.sync", "data.view", "template.manage", "policy.view", "template.view", "template.create", "template.edit", "template.history"],
+    permissions: ["org.view", "kpi.manage", "kpi.view", "kpi.create", "kpi.edit", "kpi.test", "kpi.history", "datasource.view", "datasource.manage", "datasource.sync", "data.view", "template.manage", "policy.view", "template.view", "template.create", "template.edit", "template.history", "calc.view", "calc.run", "calc.history"],
     scopes: ["DEPARTMENT", "COMPANY", "GROUP"],
   },
   {
     key: "hr_admin", name: "HR Administrator", description: "Organization records, assignments and HR exports.",
-    permissions: ["org.view", "perf.employee.view", "assignment.manage", "report.export", "datasource.view", "mapping.manage", "template.view", "assignment.view", "assignment.assign", "override.manage", "plan.view"],
+    permissions: ["org.view", "perf.employee.view", "assignment.manage", "report.export", "datasource.view", "mapping.manage", "template.view", "assignment.view", "assignment.assign", "override.manage", "plan.view", "calc.view"],
     scopes: ["DEPARTMENT", "COMPANY", "GROUP"],
   },
   {
     key: "department_hod", name: "Department HOD", description: "Their department's people and performance; reviews assessments.",
-    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "assessment.review", "kpi.view", "kpi.test", "kpi.history", "template.view", "assignment.view", "plan.view"],
+    permissions: ["org.view", "perf.employee.view", "perf.team.view", "perf.department.view", "assessment.review", "kpi.view", "kpi.test", "kpi.history", "template.view", "assignment.view", "plan.view", "calc.view", "calc.history"],
     scopes: ["DEPARTMENT"],
   },
   {
@@ -141,7 +150,7 @@ export const ROLE_TEMPLATES: { key: string; name: string; description: string; p
   },
   {
     key: "auditor", name: "Auditor", description: "Reads audit records and organization data; changes nothing.",
-    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view", "kpi.view", "kpi.history", "kpi.audit", "approval.view", "template.view", "template.history", "assignment.view", "plan.view"],
+    permissions: ["org.view", "audit.view", "sync.view", "policy.view", "datasource.view", "data.view", "kpi.view", "kpi.history", "kpi.audit", "approval.view", "template.view", "template.history", "assignment.view", "plan.view", "calc.view", "calc.history", "calc.audit"],
     scopes: ["COMPANY", "GROUP"],
   },
 ];

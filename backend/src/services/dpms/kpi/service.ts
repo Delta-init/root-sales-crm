@@ -449,6 +449,10 @@ export interface SimInput {
   checked?: string[];
   components?: Record<string, { points: string | null; maxPoints: string; state?: State }>;
   workingDays?: { count: number; authoritative: boolean } | null;
+  /** Task 07: inputs the calculation engine already read in bulk at its pinned sequence (SNAPSHOT mode only). */
+  preread?: { seq: number; inputs: Map<string, { operand: Operand; info: InputInfo }> } | null;
+  /** Task 07: the policy in force for the entity's company on the day, resolved once by the engine. */
+  policy?: Awaited<ReturnType<typeof resolveFor>> | null;
 }
 
 /** Working days in a period from the configured weekends; never authoritative while holidays are unavailable. */
@@ -470,7 +474,10 @@ export async function evaluateDefinition(acc: Access | null, def: Def & { code: 
   // A published version reads exactly the metric versions it was published against (A3).
   const dependencies = (def as { dependencies?: IDpmsKpiVersion["dependencies"] }).dependencies ?? [];
   const pins = Object.fromEntries(dependencies.filter((d) => d.kind === "METRIC").map((d) => [d.code, d.versionId]));
-  if (input.mode === "SNAPSHOT") {
+  if (input.mode === "SNAPSHOT" && input.preread) {
+    seq = input.preread.seq;
+    for (const r of refs) { const k = refKey(r.metric, r.agg); const v = input.preread.inputs.get(k); if (v) inputs.set(k, v); }
+  } else if (input.mode === "SNAPSHOT") {
     const r = await readInputs(acc, refs, { level, entityId: input.entityId ?? null, from: period.from, to: period.to, asOfSeq: input.asOfSeq, maxAgeHours: req.maxAgeHours, groupBy: null, pins });
     seq = r.seq;
     for (const [k, v] of r.groups.get("ALL") ?? new Map()) inputs.set(k, v);
@@ -496,7 +503,7 @@ export async function evaluateDefinition(acc: Access | null, def: Def & { code: 
   const ctx: TargetContext = { period, level, entityId: input.entityId ?? null, workingDays: input.workingDays ? { ...input.workingDays, note: input.workingDays.authoritative ? "" : "Working days without an authoritative holiday calendar" } : await workingDaysIn(period), direction: def.direction, formulaEnv: { metric: metricEnv, direction: def.direction } };
   const target = await resolveTarget(def.code, (input.target ?? def.target) as TargetConfig, ctx);
   const result = evaluate(def.formula as Node, { metric: metricEnv, target: () => target.target, direction: def.direction });
-  const policy = await resolveFor(null, startOfDubaiDay(period.from));
+  const policy = input.policy ?? (await resolveFor(null, startOfDubaiDay(period.from)));
   const components = new Map(Object.entries(input.components ?? {}).map(([k, v]) => [k.toUpperCase(), { points: v.points === null ? null : D.dec(v.points), maxPoints: D.dec(v.maxPoints), state: (v.state ?? "VALID") as State }]));
   const sc = score(def.scoring as ScoringConfig, { result, target, direction: def.direction, policy: { precision: policy.config.scoring.precision, rounding: policy.config.scoring.rounding as D.Rounding, policyVersionId: policy.unconfigured ? null : policy.policyKey }, manual: input.manual ?? null, checked: input.checked, components, resultIsAchievement: (def.formula as Node)?.type === "achievement" });
   const elig = eligibility(result, [...inputs.values()].map((i) => i.info), req, { targetState: target.target.state, scoreState: sc.state, simulated: input.mode === "SIMULATED" });
@@ -563,6 +570,24 @@ export async function evaluateAtLevel(acc: Access | null, k: Def & { code: strin
   }
   const value = method === "SUM_OF_RESULTS" ? total : D.isZeroDec(weights) ? null : D.div(total, weights);
   return { method, people, asOfSeq: r.seq, value: value ? D.str(value) : null, excludedStates: [...states] };
+}
+
+/**
+ * Task 07: scores a KPI value that was aggregated above employee level (SUM_OF_RESULTS, WEIGHTED_AVERAGE) the same
+ * way evaluateDefinition scores a formula result: target, scoring and the policy's precision. Nothing is stored.
+ */
+export async function scoreValue(k: Def & { code: string; versionId?: string }, value: { value: string | null; state: State; reasons: string[] }, q: { period: PeriodInfo; level: Level; entityId: string | null; target?: TargetConfig | null; policy: Awaited<ReturnType<typeof resolveFor>>; workingDays: { count: number; authoritative: boolean; note: string } }) {
+  const result: Operand = value.value === null ? noValue(value.state, value.reasons[0] ?? "No value") : { ...valueOf(D.dec(value.value)), reasons: value.reasons };
+  const ctx: TargetContext = { period: q.period, level: q.level, entityId: q.entityId, workingDays: q.workingDays, direction: k.direction, formulaEnv: null };
+  const target = await resolveTarget(k.code, (q.target ?? k.target) as TargetConfig, ctx);
+  const sc = score(k.scoring as ScoringConfig, { result, target, direction: k.direction, policy: { precision: q.policy.config.scoring.precision, rounding: q.policy.config.scoring.rounding as D.Rounding, policyVersionId: q.policy.unconfigured ? null : q.policy.policyKey } });
+  const req = { ...DEFAULT_REQUIREMENTS, ...(k.requirements as DataRequirements | null ?? {}) };
+  const elig = eligibility(result, [], req, { targetState: target.target.state, scoreState: sc.state });
+  return {
+    target: { ...target, target: { value: target.target.value ? D.str(target.target.value) : null, state: target.target.state, reasons: target.target.reasons } },
+    result: { value: result.value ? D.str(result.value) : null, state: result.state, reasons: result.reasons },
+    steps: [] as unknown[], score: sc, eligibility: elig, inputs: {} as Record<string, unknown>,
+  };
 }
 
 /* ── Demonstration KPIs ───────────────────────────────────────────────────── */

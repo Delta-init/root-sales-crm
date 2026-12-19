@@ -10,6 +10,7 @@ import {
 import * as data from "../controllers/dpmsDataController.js";
 import * as kpi from "../controllers/dpmsKpiController.js";
 import * as sc from "../controllers/dpmsScorecardController.js";
+import * as calc from "../controllers/dpmsCalcController.js";
 import { authenticate } from "../middleware/auth.js";
 import { dpmsAccess, notImpersonating, requirePermission as need } from "../middleware/dpmsAuth.js";
 
@@ -183,5 +184,26 @@ router.post("/scorecards/snapshots", need("assignment.assign"), sc.freezePlanH);
 router.get("/scorecards/snapshots/:id", need("plan.view"), sc.getSnapshotH);
 router.post("/scorecards/snapshots/:id/reproduce", need("plan.view"), sc.reproduceSnapshotH);
 router.get("/scorecards/audit", need("template.history"), sc.scorecardAuditH);
+
+// Calculations (Task 07). The worker and schedules are off unless the environment switches them on.
+router.get("/calculations/options", need("calc.view"), calc.optionsH);
+router.get("/calculations/overview", need("calc.view"), calc.overviewH);
+router.post("/calculations/readiness", need("calc.run"), calc.readinessH);
+router.get("/calculations/runs", need("calc.view"), calc.listRunsH);
+router.post("/calculations/runs", need("calc.view"), calc.createRunH);
+router.get("/calculations/runs/:id", need("calc.view"), calc.getRunH);
+router.post("/calculations/runs/:id/cancel", need("calc.cancel"), calc.cancelRunH);
+router.post("/calculations/runs/:id/retry", need("calc.run"), calc.retryRunH);
+router.get("/calculations/runs/:id/affected", need("calc.recalculate"), calc.affectedH);
+router.post("/calculations/runs/:id/recalculate", need("calc.recalculate"), calc.recalculateH);
+router.get("/calculations/results", need("calc.view"), calc.listResultsH);
+router.get("/calculations/results/:id", need("calc.view"), calc.getResultH);
+router.post("/calculations/results/:id/reproduce", need("calc.view"), calc.reproduceResultH);
+router.get("/calculations/entities/:id/history", need("calc.history"), calc.historyH);
+router.get("/calculations/compare", need("calc.history"), calc.compareH);
+router.get("/calculations/schedules", need("calc.view"), calc.listSchedulesH);
+router.post("/calculations/schedules", need("calc.schedule"), calc.createScheduleH);
+router.put("/calculations/schedules/:id", need("calc.schedule"), calc.updateScheduleH);
+router.get("/calculations/audit", need("calc.audit"), calc.calcAuditH);
 
 export default router;
