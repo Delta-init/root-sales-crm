@@ -192,4 +192,4 @@ Details: [TASK-008A-REGRESSION-SUMMARY.txt](TASK-008A-REGRESSION-SUMMARY.txt).
 
 ## Commit
 
-Not committed yet. Committing and pushing wait for your instruction. The commit will include the code, the tests, these documents and the screenshots.
+`2063466` on `main` (pushed to `Delta-init/root-sales-crm`): "DPMS Task 08A: employee scorecard and My Performance, with Task 07 corrections". It has 52 files, with the code, tests, documents and screenshots. Task 07 corrections are in the same commit, on top of `b81d0b8`. This line was added in a follow-up docs commit.
